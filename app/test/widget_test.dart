@@ -48,7 +48,7 @@ class FakeVaultController implements VaultController {
 }
 
 void main() {
-  test('EncryptedRelaySession increments epoch and builds non-empty frame', () {
+  test('EncryptedRelaySession increments epoch and parses back payload + AAD', () {
     final session = EphemeralChannelSession(
       channelId: 'chan-test-1',
       joinSecret: 'secret-1',
@@ -58,11 +58,17 @@ void main() {
     final enc = EncryptedRelaySession(session: session);
 
     final f0 = enc.buildFramedPayload(Uint8List.fromList('hello'.codeUnits), rotate: false);
-    final f1 = enc.buildFramedPayload(Uint8List.fromList('world'.codeUnits), rotate: true);
+    final decoded0 = EncryptedRelaySession.parseFramedPayload(f0);
+    expect(decoded0, isNotNull);
+    expect(decoded0!.aad, 'chan-test-1:epoch=0');
+    expect(decoded0.payloadAsText, 'hello');
 
+    final f1 = enc.buildFramedPayload(Uint8List.fromList('world'.codeUnits), rotate: true);
+    final decoded1 = EncryptedRelaySession.parseFramedPayload(f1);
     expect(enc.frameCounter, 1);
-    expect(f0.length, greaterThan(20));
-    expect(f1.length, greaterThan(20));
+    expect(decoded1, isNotNull);
+    expect(decoded1!.aad, 'chan-test-1:epoch=1');
+    expect(decoded1.payloadAsText, 'world');
   });
 
   testWidgets('Vault setup, real mode and fake pin decoy shred flow', (tester) async {

@@ -19,8 +19,22 @@ class EphemeralChannelSession {
   });
 }
 
-/// Kapselt den Versand von Frames über den ephemeren Relay-Kanal.
-/// Bindet `channelId` als AAD-Kontext und führt bei Bedarf eine Frame-Rotation durch.
+class DecodedRelayFrame {
+  final String aad;
+  final Uint8List nonce;
+  final Uint8List payload;
+
+  DecodedRelayFrame({
+    required this.aad,
+    required this.nonce,
+    required this.payload,
+  });
+
+  String get payloadAsText => utf8.decode(payload, allowMalformed: true);
+}
+
+/// Kapselt den Sende- und Empfangspfad über den ephemeren Relay-Kanal.
+/// Bindet `channelId` und die aktuelle `epoch` im AAD-Kontext.
 class EncryptedRelaySession {
   final EphemeralChannelSession session;
   final WebSocketChannel? channel;
@@ -55,6 +69,46 @@ class EncryptedRelaySession {
       ..add(nonce)
       ..add(plaintext);
     return out.toBytes();
+  }
+
+  static DecodedRelayFrame? parseFramedPayload(Uint8List raw) {
+    if (raw.length < 8) return null;
+    final view = ByteData.sublistView(raw);
+    final aadLen = view.getUint16(0, Endian.big);
+    final nonceLen = view.getUint16(2, Endian.big);
+    final payloadLen = view.getUint32(4, Endian.big);
+
+    final expectedTotal = 8 + aadLen + nonceLen + payloadLen;
+    if (raw.length != expectedTotal) return null;
+
+    var offset = 8;
+    final aadBytes = raw.sublist(offset, offset + aadLen);
+    offset += aadLen;
+    final nonce = raw.sublist(offset, offset + nonceLen);
+    offset += nonceLen;
+    final payload = raw.sublist(offset, offset + payloadLen);
+
+    return DecodedRelayFrame(
+      aad: utf8.decode(aadBytes, allowMalformed: true),
+      nonce: nonce,
+      payload: payload,
+    );
+  }
+
+  Stream<DecodedRelayFrame> get incomingFrames {
+    final ch = channel;
+    if (ch == null) return const Stream.empty();
+    return ch.stream.expand<DecodedRelayFrame>((event) {
+      if (event is List<int>) {
+        final parsed = parseFramedPayload(Uint8List.fromList(event));
+        return parsed != null ? [parsed] : const [];
+      }
+      if (event is Uint8List) {
+        final parsed = parseFramedPayload(event);
+        return parsed != null ? [parsed] : const [];
+      }
+      return const [];
+    });
   }
 
   Future<void> sendEncryptedFrame(Uint8List plaintext, {bool rotate = false}) async {

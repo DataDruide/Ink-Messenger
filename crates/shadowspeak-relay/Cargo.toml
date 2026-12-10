@@ -1,0 +1,20 @@
+[package]
+name = "shadowspeak-relay"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "shadowspeak_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shadowspeak-relay"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.7", features = ["ws", "json"] }
+futures-util = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+tokio = { version = "1.0", features = ["full"] }
+uuid = { version = "1.0", features = ["v4"] }
+zeroize = { version = "1.8", features = ["derive"] }

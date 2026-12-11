@@ -4,7 +4,14 @@ pub mod vault;
 use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::path::Path;
+use std::slice;
 use vault::{SecureVault, UnlockOutcome};
+
+use crypto::{decrypt_aead, derive_relay_session_key, encrypt_aead};
+use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use zeroize::Zeroize;
+
+const MAX_FFI_PAYLOAD_BYTES: u32 = 64 * 1024;
 
 #[no_mangle]
 pub extern "C" fn shadowspeak_vault_init(
@@ -27,10 +34,7 @@ pub extern "C" fn shadowspeak_vault_init(
 }
 
 #[no_mangle]
-pub extern "C" fn shadowspeak_vault_unlock(
-    base_dir: *const c_char,
-    pin: *const c_char,
-) -> i32 {
+pub extern "C" fn shadowspeak_vault_unlock(base_dir: *const c_char, pin: *const c_char) -> i32 {
     if base_dir.is_null() || pin.is_null() {
         return 0;
     }
@@ -52,7 +56,11 @@ pub extern "C" fn shadowspeak_vault_exists(base_dir: *const c_char) -> i32 {
     }
     let dir_str = unsafe { CStr::from_ptr(base_dir) }.to_str().unwrap_or("");
     let vault = SecureVault::new(Path::new(dir_str));
-    if vault.exists() { 1 } else { 0 }
+    if vault.exists() {
+        1
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
@@ -66,8 +74,497 @@ pub extern "C" fn shadowspeak_vault_enforce_inactivity(
     }
     let dir_str = unsafe { CStr::from_ptr(base_dir) }.to_str().unwrap_or("");
     let vault = SecureVault::new(Path::new(dir_str));
-    match vault.enforce_inactivity_kill(last_activity_unix_secs, now_unix_secs) {
-        Ok(shredded) => if shredded { 1 } else { 0 },
+    let elapsed_secs = now_unix_secs.saturating_sub(last_activity_unix_secs);
+    match vault.enforce_inactivity_kill(elapsed_secs, 60) {
+        Ok(shredded) => {
+            if shredded {
+                1
+            } else {
+                0
+            }
+        }
         Err(_) => 0,
     }
+}
+
+fn derive_identity(signing_secret: &str, context: &str) -> SigningKey {
+    let Ok(key) = derive_relay_session_key(signing_secret, context) else {
+        return SigningKey::from_bytes(&[0u8; 32]);
+    };
+    SigningKey::from_bytes(&key.0)
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_identity_public(
+    pin: *const c_char,
+    context: *const c_char,
+    output: *mut u8,
+    output_capacity: u32,
+) -> i32 {
+    if pin.is_null() || context.is_null() || output.is_null() || output_capacity < 32 {
+        return 0;
+    }
+    let Ok(pin_str) = unsafe { CStr::from_ptr(pin) }.to_str() else {
+        return 0;
+    };
+    let Ok(context_str) = unsafe { CStr::from_ptr(context) }.to_str() else {
+        return 0;
+    };
+    let signing_key = derive_identity(pin_str, context_str);
+    let public_key = signing_key.verifying_key();
+    unsafe {
+        std::ptr::copy_nonoverlapping(public_key.as_bytes().as_ptr(), output, 32);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_identity_sign(
+    pin: *const c_char,
+    context: *const c_char,
+    message: *const u8,
+    message_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+) -> i32 {
+    if message_len == 0 || message_len > MAX_FFI_PAYLOAD_BYTES {
+        return 0;
+    }
+    if pin.is_null()
+        || context.is_null()
+        || message.is_null()
+        || output.is_null()
+        || output_capacity < 64
+    {
+        return 0;
+    }
+    let Ok(pin_str) = unsafe { CStr::from_ptr(pin) }.to_str() else {
+        return 0;
+    };
+    let Ok(context_str) = unsafe { CStr::from_ptr(context) }.to_str() else {
+        return 0;
+    };
+    let message_bytes = unsafe { slice::from_raw_parts(message, message_len as usize) };
+    let signing_key = derive_identity(pin_str, context_str);
+    let signature = signing_key.sign(message_bytes);
+    unsafe {
+        std::ptr::copy_nonoverlapping(signature.to_bytes().as_ptr(), output, 64);
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_identity_verify(
+    public_key: *const u8,
+    public_key_len: u32,
+    signature: *const u8,
+    signature_len: u32,
+    message: *const u8,
+    message_len: u32,
+) -> i32 {
+    if message_len == 0 || message_len > MAX_FFI_PAYLOAD_BYTES {
+        return 0;
+    }
+    if public_key.is_null()
+        || public_key_len != 32
+        || signature.is_null()
+        || signature_len != 64
+        || message.is_null()
+    {
+        return 0;
+    }
+    let public_bytes = unsafe { slice::from_raw_parts(public_key, 32) };
+    let Ok(public_key) = VerifyingKey::from_bytes(&public_bytes.try_into().unwrap_or([0u8; 32]))
+    else {
+        return 0;
+    };
+    let signature_bytes = unsafe { slice::from_raw_parts(signature, 64) };
+    let Ok(signature) = ed25519_dalek::Signature::from_slice(signature_bytes) else {
+        return 0;
+    };
+    let message_bytes = unsafe { slice::from_raw_parts(message, message_len as usize) };
+    if public_key.verify(message_bytes, &signature).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_create_keypair() -> usize {
+    let keypair = crypto::HybridKeypair::generate();
+    Box::into_raw(Box::new(keypair)) as usize
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_free_keypair(handle: usize) {
+    if handle == 0 {
+        return;
+    }
+    unsafe {
+        drop(Box::from_raw(handle as *mut crypto::HybridKeypair));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_public_bundle(
+    handle: usize,
+    output: *mut u8,
+    output_capacity: u32,
+) -> i32 {
+    if handle == 0 || output.is_null() || output_capacity < 1600 {
+        return 0;
+    }
+    let keypair = unsafe { &*(handle as *const crypto::HybridKeypair) };
+    let bundle = keypair.public_bundle();
+    unsafe {
+        std::ptr::copy_nonoverlapping(bundle.x25519_public.as_ptr(), output, 32);
+        std::ptr::copy_nonoverlapping(
+            bundle.pq_encaps_bytes.as_ptr(),
+            output.add(32),
+            bundle.pq_encaps_bytes.len(),
+        );
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_encapsulate(
+    peer_bundle: *const u8,
+    peer_bundle_len: u32,
+    handshake_output: *mut u8,
+    handshake_output_capacity: u32,
+    session_output: *mut u8,
+    session_output_capacity: u32,
+    handshake_len_output: *mut u32,
+) -> i32 {
+    if peer_bundle.is_null()
+        || peer_bundle_len != 1600
+        || handshake_output.is_null()
+        || handshake_output_capacity < 1600
+        || session_output.is_null()
+        || session_output_capacity < 32
+        || handshake_len_output.is_null()
+    {
+        return 0;
+    }
+    let peer_bytes = unsafe { slice::from_raw_parts(peer_bundle, peer_bundle_len as usize) };
+    let Ok(x25519_public) = peer_bytes[..32].try_into() else {
+        return 0;
+    };
+    let peer = crypto::HybridPublicBundle {
+        x25519_public,
+        pq_encaps_bytes: peer_bytes[32..].to_vec(),
+    };
+    let Ok((handshake, mut session_key)) = crypto::HybridKeypair::encapsulate_to(&peer) else {
+        return 0;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            handshake.x25519_ephemeral_public.as_ptr(),
+            handshake_output,
+            32,
+        );
+        std::ptr::copy_nonoverlapping(
+            handshake.pq_ciphertext.as_ptr(),
+            handshake_output.add(32),
+            handshake.pq_ciphertext.len(),
+        );
+        std::ptr::copy_nonoverlapping(session_key.0.as_ptr(), session_output, 32);
+        *handshake_len_output = (32 + handshake.pq_ciphertext.len()) as u32;
+    }
+    session_key.0.zeroize();
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_decapsulate(
+    handle: usize,
+    handshake: *const u8,
+    handshake_len: u32,
+    session_output: *mut u8,
+    session_output_capacity: u32,
+) -> i32 {
+    if handle == 0
+        || handshake.is_null()
+        || handshake_len != 1600
+        || session_output.is_null()
+        || session_output_capacity < 32
+    {
+        return 0;
+    }
+    let keypair = unsafe { &*(handle as *const crypto::HybridKeypair) };
+    let handshake_bytes = unsafe { slice::from_raw_parts(handshake, handshake_len as usize) };
+    let Ok(x25519_ephemeral_public) = handshake_bytes[..32].try_into() else {
+        return 0;
+    };
+    let message = crypto::HybridHandshakeMessage {
+        x25519_ephemeral_public,
+        pq_ciphertext: handshake_bytes[32..].to_vec(),
+    };
+    let Ok(mut session_key) = keypair.decapsulate_from(&message) else {
+        return 0;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(session_key.0.as_ptr(), session_output, 32);
+    }
+    session_key.0.zeroize();
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_keypair_produces_matching_session_keys() {
+        let bob = crypto::HybridKeypair::generate();
+        let bundle = bob.public_bundle();
+        let (message, mut alice_key) = crypto::HybridKeypair::encapsulate_to(&bundle).unwrap();
+        let mut bob_key = bob.decapsulate_from(&message).unwrap();
+
+        assert_eq!(alice_key.0, bob_key.0);
+        alice_key.0.zeroize();
+        bob_key.0.zeroize();
+    }
+
+    #[test]
+    fn ratchet_changes_key_and_zeroizes_source() {
+        let mut first = crypto::SessionKey([7u8; 32]);
+        let mut second = first.clone();
+        crypto::rotate_key(&mut second).unwrap();
+
+        assert_ne!(first.0, second.0);
+        first.0.zeroize();
+        second.0.zeroize();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_relay_encrypt(
+    join_secret: *const c_char,
+    channel_id: *const c_char,
+    aad: *const c_char,
+    plaintext: *const u8,
+    plaintext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if plaintext_len == 0 || plaintext_len > MAX_FFI_PAYLOAD_BYTES {
+        return 0;
+    }
+    if join_secret.is_null()
+        || channel_id.is_null()
+        || aad.is_null()
+        || plaintext.is_null()
+        || output.is_null()
+        || output_len.is_null()
+    {
+        return 0;
+    }
+
+    let Ok(secret) = unsafe { CStr::from_ptr(join_secret) }.to_str() else {
+        return 0;
+    };
+    let Ok(channel) = unsafe { CStr::from_ptr(channel_id) }.to_str() else {
+        return 0;
+    };
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let plaintext_bytes = unsafe { slice::from_raw_parts(plaintext, plaintext_len as usize) };
+
+    let Ok(key) = derive_relay_session_key(secret, channel) else {
+        return 0;
+    };
+    let Ok(mut encrypted) = encrypt_aead(&key, aad_str.as_bytes(), plaintext_bytes) else {
+        return 0;
+    };
+    if encrypted.len() > output_capacity as usize {
+        encrypted.zeroize();
+        return 0;
+    }
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(encrypted.as_ptr(), output, encrypted.len());
+        *output_len = encrypted.len() as u32;
+    }
+    encrypted.zeroize();
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_relay_decrypt(
+    join_secret: *const c_char,
+    channel_id: *const c_char,
+    aad: *const c_char,
+    ciphertext: *const u8,
+    ciphertext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if ciphertext_len == 0 || ciphertext_len > MAX_FFI_PAYLOAD_BYTES + 28 {
+        return 0;
+    }
+    if join_secret.is_null()
+        || channel_id.is_null()
+        || aad.is_null()
+        || ciphertext.is_null()
+        || output.is_null()
+        || output_len.is_null()
+    {
+        return 0;
+    }
+
+    let Ok(secret) = unsafe { CStr::from_ptr(join_secret) }.to_str() else {
+        return 0;
+    };
+    let Ok(channel) = unsafe { CStr::from_ptr(channel_id) }.to_str() else {
+        return 0;
+    };
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let ciphertext_bytes = unsafe { slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
+
+    let Ok(key) = derive_relay_session_key(secret, channel) else {
+        return 0;
+    };
+    let Ok(mut decrypted) = decrypt_aead(&key, aad_str.as_bytes(), ciphertext_bytes) else {
+        return 0;
+    };
+    if decrypted.len() > output_capacity as usize {
+        decrypted.zeroize();
+        return 0;
+    }
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(decrypted.as_ptr(), output, decrypted.len());
+        *output_len = decrypted.len() as u32;
+    }
+    decrypted.zeroize();
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_session_encrypt(
+    session_key: *const u8,
+    aad: *const c_char,
+    plaintext: *const u8,
+    plaintext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if plaintext_len == 0 || plaintext_len > MAX_FFI_PAYLOAD_BYTES {
+        return 0;
+    }
+    if session_key.is_null()
+        || aad.is_null()
+        || plaintext.is_null()
+        || output.is_null()
+        || output_len.is_null()
+    {
+        return 0;
+    }
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let key_bytes = unsafe { slice::from_raw_parts(session_key, 32) };
+    let mut key_arr = [0u8; 32];
+    key_arr.copy_from_slice(key_bytes);
+    let mut key = crypto::SessionKey(key_arr);
+    key_arr.zeroize();
+    let plaintext_bytes = unsafe { slice::from_raw_parts(plaintext, plaintext_len as usize) };
+    let Ok(mut encrypted) = encrypt_aead(&key, aad_str.as_bytes(), plaintext_bytes) else {
+        key.0.zeroize();
+        return 0;
+    };
+    if encrypted.len() > output_capacity as usize {
+        encrypted.zeroize();
+        key.0.zeroize();
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(encrypted.as_ptr(), output, encrypted.len());
+        *output_len = encrypted.len() as u32;
+    }
+    encrypted.zeroize();
+    key.0.zeroize();
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_session_decrypt(
+    session_key: *const u8,
+    aad: *const c_char,
+    ciphertext: *const u8,
+    ciphertext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if ciphertext_len == 0 || ciphertext_len > MAX_FFI_PAYLOAD_BYTES + 28 {
+        return 0;
+    }
+    if session_key.is_null()
+        || aad.is_null()
+        || ciphertext.is_null()
+        || output.is_null()
+        || output_len.is_null()
+    {
+        return 0;
+    }
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let key_bytes = unsafe { slice::from_raw_parts(session_key, 32) };
+    let mut key_arr = [0u8; 32];
+    key_arr.copy_from_slice(key_bytes);
+    let mut key = crypto::SessionKey(key_arr);
+    key_arr.zeroize();
+    let ciphertext_bytes = unsafe { slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
+    let Ok(mut decrypted) = decrypt_aead(&key, aad_str.as_bytes(), ciphertext_bytes) else {
+        key.0.zeroize();
+        return 0;
+    };
+    if decrypted.len() > output_capacity as usize {
+        decrypted.zeroize();
+        key.0.zeroize();
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(decrypted.as_ptr(), output, decrypted.len());
+        *output_len = decrypted.len() as u32;
+    }
+    decrypted.zeroize();
+    key.0.zeroize();
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_session_ratchet(
+    current_key: *const u8,
+    next_key_output: *mut u8,
+    next_key_capacity: u32,
+) -> i32 {
+    if current_key.is_null() || next_key_output.is_null() || next_key_capacity < 32 {
+        return 0;
+    }
+    let current_bytes = unsafe { slice::from_raw_parts(current_key, 32) };
+    let mut current_arr = [0u8; 32];
+    current_arr.copy_from_slice(current_bytes);
+    let mut key = crypto::SessionKey(current_arr);
+    current_arr.zeroize();
+    if crypto::rotate_key(&mut key).is_err() {
+        key.0.zeroize();
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(key.0.as_ptr(), next_key_output, 32);
+    }
+    key.0.zeroize();
+    1
 }

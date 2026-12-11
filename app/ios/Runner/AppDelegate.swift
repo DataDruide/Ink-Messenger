@@ -1,16 +1,131 @@
 import Flutter
 import UIKit
+import Security
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate {
+  private var privacyCover: UIView?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self)
+    _keepShadowSpeakSymbols()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+  func configurePrivacyChannel(for controller: FlutterViewController) {
+    let privacyChannel = FlutterMethodChannel(
+      name: "shadowspeak/privacy",
+      binaryMessenger: controller.binaryMessenger
+    )
+    privacyChannel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "setSecureMode":
+        let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+        self?.setPrivacyCover(enabled)
+        result(true)
+      case "clearClipboard":
+        UIPasteboard.general.items = []
+        result(true)
+      case "excludeFromBackup":
+        guard let arguments = call.arguments as? [String: Any],
+              let path = arguments["path"] as? String else {
+          result(false)
+          return
+        }
+        var url = URL(fileURLWithPath: path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+          try url.setResourceValues(values)
+          result(true)
+        } catch {
+          result(false)
+        }
+      case "storeIdentitySeed":
+        guard let arguments = call.arguments as? [String: Any],
+              let seed = arguments["seed"] as? String,
+              let data = seed.data(using: .utf8) else {
+          result(FlutterError(code: "invalid_seed", message: nil, details: nil))
+          return
+        }
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_identity_seed",
+          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+          kSecValueData as String: data,
+        ]
+        SecItemDelete(query as CFDictionary)
+        let status = SecItemAdd(query as CFDictionary, nil)
+        result(status == errSecSuccess)
+      case "loadIdentitySeed":
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_identity_seed",
+          kSecReturnData as String: true,
+          kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess,
+           let data = item as? Data,
+           let seed = String(data: data, encoding: .utf8) {
+          result(seed)
+        } else {
+          result(nil)
+        }
+      case "deleteIdentitySeed":
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_identity_seed",
+        ]
+        SecItemDelete(query as CFDictionary)
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  override func applicationDidEnterBackground(_ application: UIApplication) {
+    setPrivacyCover(true)
+    super.applicationDidEnterBackground(application)
+  }
+
+  override func applicationWillEnterForeground(_ application: UIApplication) {
+    setPrivacyCover(false)
+    super.applicationWillEnterForeground(application)
+  }
+
+  private func setPrivacyCover(_ enabled: Bool) {
+    guard let window = window else { return }
+    if enabled {
+      if privacyCover == nil {
+        let cover = UIView(frame: window.bounds)
+        cover.backgroundColor = UIColor(red: 3/255, green: 7/255, blue: 4/255, alpha: 1)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        window.addSubview(cover)
+        privacyCover = cover
+      }
+      privacyCover?.isHidden = false
+      privacyCover?.frame = window.bounds
+    } else {
+      privacyCover?.isHidden = true
+    }
+  }
+
+  private func _keepShadowSpeakSymbols() {
+    let f1: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = shadowspeak_vault_init
+    let f2: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = shadowspeak_vault_unlock
+    let f3: @convention(c) (UnsafePointer<CChar>?) -> Int32 = shadowspeak_vault_exists
+    let f4: @convention(c) (UnsafePointer<CChar>?, UInt64, UInt64) -> Int32 = shadowspeak_vault_enforce_inactivity
+    if ProcessInfo.processInfo.environment["SHADOWSPEAK_FORCE_SYMBOL_CHECK"] == "NEVER_TRUE_RUNTIME_GUARD" {
+      _ = f1(nil, nil, nil)
+      _ = f2(nil, nil)
+      _ = f3(nil)
+      _ = f4(nil, 0, 0)
+    }
   }
 }

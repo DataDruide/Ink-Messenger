@@ -2,13 +2,16 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use shadowspeak_core::crypto::{decrypt_aead, encrypt_aead, rotate_key, HybridKeypair};
 use shadowspeak_core::vault::{SecureVault, UnlockOutcome};
-use shadowspeak_relay::{app_router, RelayState, StatsResponse};
+use shadowspeak_relay::{app_router, RelayState};
 use std::env;
 use std::fs;
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, http::HeaderValue, Message},
+};
 
 #[derive(Serialize)]
 struct CreateChannelReq {
@@ -91,20 +94,45 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
 
     assert_eq!(created.ttl_seconds, 5);
 
-    // 2. Fail-Closed prüfen: falsches Join-Secret wird abgewiesen
-    let bad_ws_url = format!(
-        "ws://{addr}/ws/{}?secret=wrong-secret",
-        created.channel_id
-    );
-    assert!(connect_async(bad_ws_url).await.is_err());
+    // 2. Channel-Close und Join bleiben secret-gebunden
+    let unauth_close = http
+        .post(format!("{base_url}/channels/{}/close", created.channel_id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth_close.status(), reqwest::StatusCode::UNAUTHORIZED);
 
-    // 3. Zwei WebSocket-Teilnehmer mit gültigem Secret verbinden
-    let good_ws_url = format!(
-        "ws://{addr}/ws/{}?secret={}",
-        created.channel_id, created.join_secret
+    let wrong_close = http
+        .post(format!("{base_url}/channels/{}/close", created.channel_id))
+        .header("x-shadow-secret", "wrong-secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_close.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    // 3. Fail-Closed prüfen: falsches Join-Secret wird abgewiesen
+    let bad_ws_url = format!("ws://{addr}/ws/{}", created.channel_id);
+    let mut bad_request = bad_ws_url.clone().into_client_request().unwrap();
+    bad_request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_static("shadow-v1-wrong-secret"),
     );
-    let (mut ws_sender, _) = connect_async(&good_ws_url).await.unwrap();
-    let (mut ws_receiver, _) = connect_async(&good_ws_url).await.unwrap();
+    assert!(connect_async(bad_request).await.is_err());
+
+    // 4. Zwei WebSocket-Teilnehmer mit gültigem Secret verbinden
+    let good_ws_url = format!("ws://{addr}/ws/{}", created.channel_id);
+    let mut sender_request = good_ws_url.clone().into_client_request().unwrap();
+    sender_request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+    );
+    let mut receiver_request = good_ws_url.clone().into_client_request().unwrap();
+    receiver_request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+    );
+    let (mut ws_sender, _) = connect_async(sender_request).await.unwrap();
+    let (mut ws_receiver, _) = connect_async(receiver_request).await.unwrap();
 
     // 4. Hybrid-Schlüssel ableiten und AEAD-Frame über Relay senden
     let bob = HybridKeypair::generate();
@@ -113,10 +141,7 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
 
     let aad = created.channel_id.as_bytes();
     let wire_frame = encrypt_aead(&alice_key, aad, b"Live-Relay-Payload").unwrap();
-    ws_sender
-        .send(Message::Binary(wire_frame))
-        .await
-        .unwrap();
+    ws_sender.send(Message::Binary(wire_frame)).await.unwrap();
 
     let received_bytes = loop {
         match ws_receiver.next().await.unwrap().unwrap() {
@@ -132,10 +157,7 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
     rotate_key(&mut alice_key).unwrap();
     rotate_key(&mut bob_key).unwrap();
     let wire_frame_2 = encrypt_aead(&alice_key, aad, b"Rotated-Key-Frame").unwrap();
-    ws_sender
-        .send(Message::Binary(wire_frame_2))
-        .await
-        .unwrap();
+    ws_sender.send(Message::Binary(wire_frame_2)).await.unwrap();
 
     let received_bytes_2 = loop {
         match ws_receiver.next().await.unwrap().unwrap() {
@@ -153,18 +175,14 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
     let expired = state.purge_expired().await;
     assert_eq!(expired, 1);
 
-    let stats: StatsResponse = http
-        .get(format!("{base_url}/stats"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(stats.active_channels, 0);
-    assert!(stats.channels_expired >= 1);
+    assert_eq!(state.active_channel_count().await, 0);
 
-    assert!(connect_async(&good_ws_url).await.is_err());
+    let mut expired_request = good_ws_url.into_client_request().unwrap();
+    expired_request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+    );
+    assert!(connect_async(expired_request).await.is_err());
 
     server_handle.abort();
 }

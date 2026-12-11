@@ -22,11 +22,13 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     final fakePin = _fakePinController.text.trim();
 
     if (realPin.length < 4 || fakePin.length < 4) {
-      setState(() => _errorText = 'Bitte beide PINs mit mindestens 4 Zeichen angeben.');
+      setState(() =>
+          _errorText = 'Bitte beide PINs mit mindestens 4 Zeichen angeben.');
       return;
     }
     if (realPin == fakePin) {
-      setState(() => _errorText = 'Real-PIN und Fake-PIN müssen unterschiedlich sein.');
+      setState(() =>
+          _errorText = 'Real-PIN und Fake-PIN müssen unterschiedlich sein.');
       return;
     }
 
@@ -35,7 +37,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
       _errorText = null;
     });
 
-    final ok = await widget.controller.initVault(realPin: realPin, fakePin: fakePin);
+    final ok =
+        await widget.controller.initVault(realPin: realPin, fakePin: fakePin);
     if (!mounted) return;
 
     setState(() => _saving = false);
@@ -93,7 +96,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
             ),
             if (_errorText != null) ...[
               const SizedBox(height: 12),
-              Text(_errorText!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              Text(_errorText!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
             const Spacer(),
             FilledButton(

@@ -162,6 +162,19 @@ pub fn rotate_key(current: &mut SessionKey) -> Result<(), CryptoError> {
     Ok(())
 }
 
+pub fn derive_relay_session_key(
+    join_secret: &str,
+    channel_id: &str,
+) -> Result<SessionKey, CryptoError> {
+    let hk = Hkdf::<Sha3_256>::new(Some(channel_id.as_bytes()), join_secret.as_bytes());
+    let mut okm = [0u8; 32];
+    hk.expand(b"shadowspeak-v0.1-relay-session", &mut okm)
+        .map_err(|_| CryptoError::KdfFailed)?;
+    let key = SessionKey(okm);
+    okm.zeroize();
+    Ok(key)
+}
+
 pub fn encrypt_aead(
     key: &SessionKey,
     aad: &[u8],
@@ -190,11 +203,7 @@ pub fn encrypt_aead(
     Ok(out)
 }
 
-pub fn decrypt_aead(
-    key: &SessionKey,
-    aad: &[u8],
-    wire: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
+pub fn decrypt_aead(key: &SessionKey, aad: &[u8], wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
     if wire.len() < 12 {
         return Err(CryptoError::InvalidInput);
     }

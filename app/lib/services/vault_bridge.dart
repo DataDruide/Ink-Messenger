@@ -5,6 +5,8 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'privacy_bridge.dart';
+
 enum PinMode {
   real,
   decoy,
@@ -72,30 +74,70 @@ class VaultBridge implements VaultController {
   DynamicLibrary _openLibrary() {
     if (_lib != null) return _lib!;
 
-    final candidates = <String>[
-      p.normalize(p.join(Directory.current.path, 'target/debug/libshadowspeak_core.dylib')),
-      p.normalize(p.join(Directory.current.path, '../target/debug/libshadowspeak_core.dylib')),
-      '/Users/marcelzimmermann/shadowspeak/target/debug/libshadowspeak_core.dylib',
-    ];
+    DynamicLibrary? loaded;
 
-    for (final path in candidates) {
-      if (File(path).existsSync()) {
-        final lib = DynamicLibrary.open(path);
-        _initVault = lib.lookupFunction<_VaultInitNative, _VaultInitDart>('shadowspeak_vault_init');
-        _unlockVault =
-            lib.lookupFunction<_VaultUnlockNative, _VaultUnlockDart>('shadowspeak_vault_unlock');
-        _vaultExists =
-            lib.lookupFunction<_VaultExistsNative, _VaultExistsDart>('shadowspeak_vault_exists');
-        _enforceInactivity = lib.lookupFunction<_VaultEnforceInactivityNative,
-            _VaultEnforceInactivityDart>('shadowspeak_vault_enforce_inactivity');
-        _lib = lib;
-        return lib;
+    if (Platform.isAndroid) {
+      for (final name in <String>[
+        'libshadowspeak_core.so',
+        'shadowspeak_core.so'
+      ]) {
+        try {
+          loaded = DynamicLibrary.open(name);
+          break;
+        } catch (_) {}
+      }
+    } else if (Platform.isIOS) {
+      final candidates = <DynamicLibrary Function()>[
+        () => DynamicLibrary.open('Runner.debug.dylib'),
+        () => DynamicLibrary.executable(),
+        () => DynamicLibrary.process(),
+        () => DynamicLibrary.open('libshadowspeak_core.dylib'),
+        () =>
+            DynamicLibrary.open('shadowspeak_core.framework/shadowspeak_core'),
+      ];
+      for (final loader in candidates) {
+        try {
+          final lib = loader();
+          lib.lookupFunction<_VaultUnlockNative, _VaultUnlockDart>(
+              'shadowspeak_vault_unlock');
+          loaded = lib;
+          break;
+        } catch (_) {}
+      }
+    } else {
+      final candidates = <String>[
+        p.normalize(p.join(
+            Directory.current.path, 'target/debug/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/debug/libshadowspeak_core.dylib')),
+        '/Users/marcelzimmermann/shadowspeak/target/debug/libshadowspeak_core.dylib',
+      ];
+
+      for (final path in candidates) {
+        if (File(path).existsSync()) {
+          loaded = DynamicLibrary.open(path);
+          break;
+        }
       }
     }
 
-    throw StateError(
-      'libshadowspeak_core.dylib nicht gefunden. Bitte zuerst `cargo build -p shadowspeak-core` ausführen.',
-    );
+    if (loaded == null) {
+      throw StateError(
+        'Native Bibliothek für shadowspeak-core auf ${Platform.operatingSystem} nicht gefunden. '
+        'Bitte shadowspeak-core für die Zielplattform bauen und einbinden.',
+      );
+    }
+
+    _initVault = loaded.lookupFunction<_VaultInitNative, _VaultInitDart>(
+        'shadowspeak_vault_init');
+    _unlockVault = loaded.lookupFunction<_VaultUnlockNative, _VaultUnlockDart>(
+        'shadowspeak_vault_unlock');
+    _vaultExists = loaded.lookupFunction<_VaultExistsNative, _VaultExistsDart>(
+        'shadowspeak_vault_exists');
+    _enforceInactivity = loaded.lookupFunction<_VaultEnforceInactivityNative,
+        _VaultEnforceInactivityDart>('shadowspeak_vault_enforce_inactivity');
+    _lib = loaded;
+    return loaded;
   }
 
   Future<String> _vaultDir() async {
@@ -104,6 +146,8 @@ class VaultBridge implements VaultController {
       if (!dir.existsSync()) {
         dir.createSync(recursive: true);
       }
+      await PrivacyBridge.excludeFromBackup(dir.path);
+      await PrivacyBridge.excludeFromBackup(dir.path);
       return dir.path;
     }
     final supportDir = await getApplicationSupportDirectory();

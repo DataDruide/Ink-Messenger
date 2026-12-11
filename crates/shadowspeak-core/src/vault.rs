@@ -63,6 +63,15 @@ impl SecureVault {
         if real_pin.is_empty() || fake_pin.is_empty() || real_pin == fake_pin {
             return Err(VaultError::InvalidPin);
         }
+        if let Some(parent) = self.vault_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if let Some(base_dir) = self.vault_file.parent() {
+            let contacts = base_dir.join("real_mode").join("contacts.json");
+            shred_file(&contacts)?;
+            let encrypted_contacts = base_dir.join("real_mode").join("contacts.enc");
+            shred_file(&encrypted_contacts)?;
+        }
 
         let real_hash = hash_pin(real_pin)?;
         let fake_hash = hash_pin(fake_pin)?;
@@ -86,15 +95,17 @@ impl SecureVault {
             .map_err(|_| VaultError::CryptoError)?;
 
         let wrap_key = derive_pin_wrapping_key(real_pin, &secrets.real_pin_hash)?;
-        let wrapped_master_key = encrypt_aead(&wrap_key, b"wrapped-master-key", &secrets.master_key)
-            .map_err(|_| VaultError::CryptoError)?;
+        let wrapped_master_key =
+            encrypt_aead(&wrap_key, b"wrapped-master-key", &secrets.master_key)
+                .map_err(|_| VaultError::CryptoError)?;
 
         if wrapped_master_key.len() > u16::MAX as usize {
             return Err(VaultError::CryptoError);
         }
         let wrap_len = (wrapped_master_key.len() as u16).to_be_bytes();
 
-        let mut meta_blob = Vec::with_capacity(32 + 2 + wrapped_master_key.len() + encrypted_meta.len());
+        let mut meta_blob =
+            Vec::with_capacity(32 + 2 + wrapped_master_key.len() + encrypted_meta.len());
         meta_blob.extend_from_slice(&meta_key.0);
         meta_blob.extend_from_slice(&wrap_len);
         meta_blob.extend_from_slice(&wrapped_master_key);
@@ -104,8 +115,8 @@ impl SecureVault {
         let encrypted_data = encrypt_aead(&vault_key, b"vault-data", initial_payload)
             .map_err(|_| VaultError::CryptoError)?;
 
-        fs::write(&self.meta_file, &meta_blob)?;
-        fs::write(&self.vault_file, &encrypted_data)?;
+        write_all_and_sync(&self.meta_file, &meta_blob)?;
+        write_all_and_sync(&self.vault_file, &encrypted_data)?;
 
         meta_blob.zeroize();
         secrets.zeroize();
@@ -117,7 +128,7 @@ impl SecureVault {
             return Err(VaultError::InvalidPin);
         }
 
-        let meta_blob = fs::read(&self.meta_file)?;
+        let mut meta_blob = fs::read(&self.meta_file)?;
         if meta_blob.len() < 34 {
             return Err(VaultError::CryptoError);
         }
@@ -133,27 +144,43 @@ impl SecureVault {
             return Err(VaultError::CryptoError);
         }
 
-        let wrapped_master_key = &meta_blob[34..wrap_end];
-        let encrypted_meta = &meta_blob[wrap_end..];
+        let mut wrapped_master_key = meta_blob[34..wrap_end].to_vec();
+        let mut encrypted_meta = meta_blob[wrap_end..].to_vec();
 
-        let plain_hashes_bytes = decrypt_aead(&meta_key, b"vault-meta", encrypted_meta)
+        let mut plain_hashes_bytes = decrypt_aead(&meta_key, b"vault-meta", &encrypted_meta)
             .map_err(|_| VaultError::CryptoError)?;
         let plain_hashes = String::from_utf8_lossy(&plain_hashes_bytes);
         let mut lines = plain_hashes.lines();
-        let real_hash = lines.next().ok_or(VaultError::CryptoError)?;
-        let fake_hash = lines.next().ok_or(VaultError::CryptoError)?;
+        let mut real_hash = lines.next().ok_or(VaultError::CryptoError)?.to_owned();
+        let mut fake_hash = lines.next().ok_or(VaultError::CryptoError)?.to_owned();
+        plain_hashes_bytes.zeroize();
+        encrypted_meta.zeroize();
+        meta_blob.zeroize();
 
-        if verify_pin(pin_attempt, fake_hash) {
+        if verify_pin(pin_attempt, &fake_hash) {
             self.crypto_shred()?;
+            wrapped_master_key.zeroize();
+            real_hash.zeroize();
+            fake_hash.zeroize();
             return Ok(UnlockOutcome::DecoyTriggered);
         }
 
-        if verify_pin(pin_attempt, real_hash) {
-            let wrap_key = derive_pin_wrapping_key(pin_attempt, real_hash)?;
-            let mut raw_master = decrypt_aead(&wrap_key, b"wrapped-master-key", wrapped_master_key)
-                .map_err(|_| VaultError::CryptoError)?;
+        if verify_pin(pin_attempt, &real_hash) {
+            let wrap_key = derive_pin_wrapping_key(pin_attempt, &real_hash)?;
+            let mut raw_master =
+                decrypt_aead(&wrap_key, b"wrapped-master-key", &wrapped_master_key).map_err(
+                    |_| {
+                        wrapped_master_key.zeroize();
+                        real_hash.zeroize();
+                        fake_hash.zeroize();
+                        VaultError::CryptoError
+                    },
+                )?;
             if raw_master.len() != 32 {
                 raw_master.zeroize();
+                wrapped_master_key.zeroize();
+                real_hash.zeroize();
+                fake_hash.zeroize();
                 return Err(VaultError::CryptoError);
             }
             let mut master_arr = [0u8; 32];
@@ -162,20 +189,31 @@ impl SecureVault {
 
             let vault_key = SessionKey(master_arr);
             master_arr.zeroize();
+            wrapped_master_key.zeroize();
 
-            let encrypted_data = fs::read(&self.vault_file)?;
+            let mut encrypted_data = fs::read(&self.vault_file)?;
             let decrypted_payload = decrypt_aead(&vault_key, b"vault-data", &encrypted_data)
                 .map_err(|_| VaultError::CryptoError)?;
-
+            encrypted_data.zeroize();
+            real_hash.zeroize();
+            fake_hash.zeroize();
             return Ok(UnlockOutcome::UnlockedReal(decrypted_payload));
         }
-
+        real_hash.zeroize();
+        fake_hash.zeroize();
+        wrapped_master_key.zeroize();
         Err(VaultError::InvalidPin)
     }
 
     pub fn crypto_shred(&self) -> Result<(), VaultError> {
         shred_file(&self.vault_file)?;
         shred_file(&self.meta_file)?;
+        if let Some(base_dir) = self.vault_file.parent() {
+            let contacts = base_dir.join("real_mode").join("contacts.json");
+            shred_file(&contacts)?;
+            let encrypted_contacts = base_dir.join("real_mode").join("contacts.enc");
+            shred_file(&encrypted_contacts)?;
+        }
         Ok(())
     }
 
@@ -209,9 +247,51 @@ fn shred_file(path: &Path) -> Result<(), VaultError> {
     let len = fs::metadata(path)?.len() as usize;
     let mut random_bytes = vec![0u8; len.max(64)];
     OsRng.fill_bytes(&mut random_bytes);
-    fs::write(path, &random_bytes)?;
+    write_all_and_sync(path, &random_bytes)?;
     random_bytes.zeroize();
     fs::remove_file(path)?;
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
+fn write_all_and_sync(path: &Path, data: &[u8]) -> Result<(), VaultError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp_path = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|v| v.to_str()).unwrap_or("bin")
+    ));
+    let mut temp_bytes = vec![0u8; 16];
+    OsRng.fill_bytes(&mut temp_bytes);
+    let nonce_suffix = temp_bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    temp_bytes.zeroize();
+    let temp_path = temp_path.with_file_name(format!(
+        ".{}.{}",
+        path.file_name().and_then(|v| v.to_str()).unwrap_or("vault"),
+        nonce_suffix
+    ));
+    let mut file = fs::File::create(&temp_path)?;
+    use std::io::Write;
+    file.write_all(data)?;
+    file.sync_all()?;
+    drop(file);
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    fs::rename(&temp_path, path)?;
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
     Ok(())
 }
 

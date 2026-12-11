@@ -1,9 +1,9 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        Path, State,
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
@@ -13,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
 };
+use subtle::ConstantTimeEq;
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -25,12 +26,19 @@ use zeroize::Zeroize;
 pub const DEFAULT_TTL_SECS: u64 = 900;
 pub const MAX_TTL_SECS: u64 = 3600;
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_CHANNELS: usize = 1024;
+pub const MAX_CONNECTIONS_PER_CHANNEL: usize = 8;
+pub const MAX_FRAMES_PER_WINDOW: usize = 256;
+pub const FRAME_WINDOW_SECS: u64 = 10;
 
 #[derive(Clone)]
 struct EphemeralChannel {
     join_secret: String,
     expires_at: Instant,
     tx: broadcast::Sender<Vec<u8>>,
+    active_connections: Arc<std::sync::atomic::AtomicUsize>,
+    frame_window_start: Arc<tokio::sync::Mutex<Instant>>,
+    frame_window_count: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drop for EphemeralChannel {
@@ -68,6 +76,10 @@ impl RelayState {
             channels: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RelayMetrics::default()),
         }
+    }
+
+    pub async fn active_channel_count(&self) -> usize {
+        self.channels.read().await.len()
     }
 
     pub fn spawn_sweeper(&self, interval_duration: Duration) {
@@ -128,17 +140,11 @@ pub struct StatsResponse {
     pub rejected_requests: u64,
 }
 
-#[derive(Deserialize)]
-struct WsAuthQuery {
-    secret: String,
-}
-
 pub fn app_router(state: RelayState) -> Router {
     Router::new()
         .route("/channels", post(create_channel))
         .route("/channels/:id/close", post(close_channel))
         .route("/ws/:id", get(ws_handler))
-        .route("/stats", get(stats_handler))
         .with_state(state)
 }
 
@@ -151,6 +157,17 @@ async fn create_channel(
         .unwrap_or(DEFAULT_TTL_SECS);
     let ttl_seconds = requested_ttl.clamp(5, MAX_TTL_SECS);
 
+    {
+        let map = state.channels.read().await;
+        if map.len() >= MAX_CHANNELS {
+            state
+                .metrics
+                .rejected_requests
+                .fetch_add(1, Ordering::Relaxed);
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
+
     let channel_id = Uuid::new_v4().to_string();
     let join_secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let now = Instant::now();
@@ -162,6 +179,9 @@ async fn create_channel(
         join_secret: join_secret.clone(),
         expires_at,
         tx,
+        active_connections: Arc::new(AtomicUsize::new(0)),
+        frame_window_start: Arc::new(tokio::sync::Mutex::new(now)),
+        frame_window_count: Arc::new(AtomicUsize::new(0)),
     };
 
     {
@@ -182,12 +202,51 @@ async fn create_channel(
             ttl_seconds,
         }),
     )
+        .into_response()
+}
+
+fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
+    if let Some(value) = headers.get("x-shadow-secret") {
+        return value.to_str().ok();
+    }
+    let value = headers.get("sec-websocket-protocol")?.to_str().ok()?;
+    value
+        .split(',')
+        .map(str::trim)
+        .find_map(|protocol| protocol.strip_prefix("shadow-v1-"))
+}
+
+fn secret_matches(expected: &str, provided: &str) -> bool {
+    if expected.len() != provided.len() {
+        return false;
+    }
+    expected.as_bytes().ct_eq(provided.as_bytes()).into()
 }
 
 async fn close_channel(
     State(state): State<RelayState>,
     Path(channel_id): Path<String>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    let Some(provided_secret) = websocket_secret(&headers) else {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let authorized = {
+        let map = state.channels.read().await;
+        map.get(&channel_id)
+            .is_some_and(|channel| secret_matches(&channel.join_secret, provided_secret))
+    };
+    if !authorized {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let removed = {
         let mut map = state.channels.write().await;
         map.remove(&channel_id)
@@ -198,33 +257,50 @@ async fn close_channel(
             .metrics
             .channels_closed_manual
             .fetch_add(1, Ordering::Relaxed);
-        StatusCode::NO_CONTENT
+        StatusCode::NO_CONTENT.into_response()
     } else {
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
-        StatusCode::NOT_FOUND
+        StatusCode::NOT_FOUND.into_response()
     }
 }
 
 async fn ws_handler(
     State(state): State<RelayState>,
     Path(channel_id): Path<String>,
-    Query(query): Query<WsAuthQuery>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let now = Instant::now();
+    let Some(provided_secret) = websocket_secret(&headers) else {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
 
     let channel_opt = {
         let mut map = state.channels.write().await;
         match map.get(&channel_id) {
             Some(ch) if now >= ch.expires_at => {
                 map.remove(&channel_id);
-                state.metrics.channels_expired.fetch_add(1, Ordering::Relaxed);
+                state
+                    .metrics
+                    .channels_expired
+                    .fetch_add(1, Ordering::Relaxed);
                 None
             }
-            Some(ch) if ch.join_secret == query.secret => Some(ch.clone()),
+            Some(ch)
+                if secret_matches(&ch.join_secret, provided_secret)
+                    && ch.active_connections.load(Ordering::SeqCst)
+                        < MAX_CONNECTIONS_PER_CHANNEL =>
+            {
+                ch.active_connections.fetch_add(1, Ordering::SeqCst);
+                Some(ch.clone())
+            }
             _ => None,
         }
     };
@@ -237,7 +313,8 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     };
 
-    ws.on_upgrade(move |socket| handle_socket(socket, channel, state))
+    ws.protocols([format!("shadow-v1-{provided_secret}")])
+        .on_upgrade(move |socket| handle_socket(socket, channel, state))
 }
 
 async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: RelayState) {
@@ -245,6 +322,9 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     let mut rx = channel.tx.subscribe();
     let tx = channel.tx.clone();
     let expires_at = channel.expires_at;
+    let active_connections = channel.active_connections.clone();
+    let frame_window_start = channel.frame_window_start.clone();
+    let frame_window_count = channel.frame_window_count.clone();
 
     let mut send_task = tokio::spawn(async move {
         loop {
@@ -287,6 +367,21 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
+                    let within_window = {
+                        let mut start = frame_window_start.lock().await;
+                        let now = Instant::now();
+                        if now.saturating_duration_since(*start)
+                            >= Duration::from_secs(FRAME_WINDOW_SECS)
+                        {
+                            *start = now;
+                            frame_window_count.store(0, Ordering::SeqCst);
+                        }
+                        frame_window_count.fetch_add(1, Ordering::SeqCst) < MAX_FRAMES_PER_WINDOW
+                    };
+                    if !within_window {
+                        metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
+                        break;
+                    }
                     let _ = tx.send(data);
                     metrics.frames_forwarded.fetch_add(1, Ordering::Relaxed);
                 }
@@ -304,20 +399,5 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             send_task.abort();
         }
     }
-}
-
-async fn stats_handler(State(state): State<RelayState>) -> impl IntoResponse {
-    let active_channels = {
-        let map = state.channels.read().await;
-        map.len()
-    };
-
-    Json(StatsResponse {
-        active_channels,
-        channels_created: state.metrics.channels_created.load(Ordering::Relaxed),
-        channels_expired: state.metrics.channels_expired.load(Ordering::Relaxed),
-        channels_closed_manual: state.metrics.channels_closed_manual.load(Ordering::Relaxed),
-        frames_forwarded: state.metrics.frames_forwarded.load(Ordering::Relaxed),
-        rejected_requests: state.metrics.rejected_requests.load(Ordering::Relaxed),
-    })
+    active_connections.fetch_sub(1, Ordering::SeqCst);
 }

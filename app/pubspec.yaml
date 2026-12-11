@@ -13,12 +13,25 @@ dependencies:
   http: ^1.2.2
   path: ^1.9.0
   path_provider: ^2.1.4
+  flutter_native_splash: ^2.4.7
   web_socket_channel: ^3.0.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+
+flutter_native_splash:
+  color: "#030704"
+  color_dark: "#030704"
+  image: ios/Runner/Assets.xcassets/AppIcon.appiconset/1024.png
+  android: true
+  ios: true
+  web: false
+  android_12:
+    color: "#030704"
+    color_dark: "#030704"
+    image: ios/Runner/Assets.xcassets/AppIcon.appiconset/1024.png
 
 flutter:
   uses-material-design: true

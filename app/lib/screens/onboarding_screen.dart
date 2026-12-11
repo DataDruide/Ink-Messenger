@@ -6,8 +6,15 @@ import 'setup_vault_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final VaultController controller;
+  final VoidCallback? onComplete;
+  final VoidCallback? onSkip;
 
-  const OnboardingScreen({super.key, required this.controller});
+  const OnboardingScreen({
+    super.key,
+    required this.controller,
+    this.onComplete,
+    this.onSkip,
+  });
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -60,7 +67,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
     if (!mounted) return;
     if (created == true) {
-      Navigator.of(context).pop(true);
+      final onComplete = widget.onComplete;
+      if (onComplete != null) {
+        onComplete();
+      } else {
+        Navigator.of(context).pop(true);
+      }
+    }
+  }
+
+  void _skip() {
+    final onSkip = widget.onSkip;
+    if (onSkip != null) {
+      onSkip();
+    } else {
+      Navigator.of(context).pop(false);
     }
   }
 
@@ -74,7 +95,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         title: const Text('ShadowSpeak · Onboarding'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
+            onPressed: _skip,
             child: const Text(
               'Überspringen',
               style: TextStyle(

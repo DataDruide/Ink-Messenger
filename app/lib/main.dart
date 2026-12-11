@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_native_splash/flutter_native_splash.dart';
 
 import 'screens/decoy_mode_screen.dart';
 import 'screens/onboarding_screen.dart';
@@ -9,13 +10,26 @@ import 'services/privacy_bridge.dart';
 import 'theme/mystic_theme.dart';
 
 void main() {
-  runApp(const ShadowSpeakApp());
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  FlutterNativeSplash.preserve(widgetsBinding: binding);
+  runApp(
+    const ShadowSpeakApp(
+      onStartupComplete: FlutterNativeSplash.remove,
+    ),
+  );
 }
 
 class ShadowSpeakApp extends StatelessWidget {
   final VaultController? controller;
+  final VoidCallback? onStartupComplete;
+  final Duration minimumSplashDuration;
 
-  const ShadowSpeakApp({super.key, this.controller});
+  const ShadowSpeakApp({
+    super.key,
+    this.controller,
+    this.onStartupComplete,
+    this.minimumSplashDuration = const Duration(milliseconds: 900),
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -26,8 +40,117 @@ class ShadowSpeakApp extends StatelessWidget {
       theme: buildMysticDarkTheme(),
       darkTheme: buildMysticDarkTheme(),
       themeMode: ThemeMode.dark,
-      home: PinGateScreen(controller: resolvedController),
+      home: StartupScreen(
+        controller: resolvedController,
+        onStartupComplete: onStartupComplete,
+        minimumSplashDuration: minimumSplashDuration,
+      ),
     );
+  }
+}
+
+class StartupScreen extends StatefulWidget {
+  final VaultController controller;
+  final VoidCallback? onStartupComplete;
+  final Duration minimumSplashDuration;
+
+  const StartupScreen({
+    super.key,
+    required this.controller,
+    required this.onStartupComplete,
+    required this.minimumSplashDuration,
+  });
+
+  @override
+  State<StartupScreen> createState() => _StartupScreenState();
+}
+
+class _StartupScreenState extends State<StartupScreen> {
+  bool _isReady = false;
+  bool _hasVault = false;
+  bool _showPinGate = false;
+  Object? _startupError;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  Future<void> _initialize({bool waitForSplash = true}) async {
+    final minimumDuration = waitForSplash
+        ? Future<void>.delayed(widget.minimumSplashDuration)
+        : Future<void>.value();
+    bool? hasVault;
+    Object? startupError;
+
+    try {
+      hasVault = await widget.controller.vaultExists();
+    } catch (error) {
+      startupError = error;
+    }
+
+    await minimumDuration;
+    if (!mounted) return;
+
+    setState(() {
+      _isReady = true;
+      _hasVault = hasVault ?? false;
+      _startupError = startupError;
+    });
+    widget.onStartupComplete?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isReady) {
+      return const ColoredBox(color: MysticPalette.abyss);
+    }
+
+    if (_startupError case final error?) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('ShadowSpeak konnte nicht gestartet werden.'),
+                  const SizedBox(height: 8),
+                  Text('$error'),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      setState(() {
+                        _isReady = false;
+                        _startupError = null;
+                      });
+                      _initialize(waitForSplash: false);
+                    },
+                    child: const Text('Erneut versuchen'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_hasVault || _showPinGate) {
+      return PinGateScreen(controller: widget.controller);
+    }
+
+    return OnboardingScreen(
+      controller: widget.controller,
+      onComplete: _openPinGate,
+      onSkip: _openPinGate,
+    );
+  }
+
+  void _openPinGate() {
+    setState(() => _showPinGate = true);
   }
 }
 

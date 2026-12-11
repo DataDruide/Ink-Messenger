@@ -148,16 +148,23 @@ void main() {
     final controller = FakeVaultController();
 
     await tester.pumpWidget(ShadowSpeakApp(controller: controller));
+    await tester.pump(const Duration(milliseconds: 900));
     await tester.pumpAndSettle();
 
-    expect(find.text('Status: Kein aktiver Vault'), findsOneWidget);
+    expect(find.text('ShadowSpeak · Onboarding'), findsOneWidget);
 
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Vault einrichten'));
     await tester.pumpAndSettle();
 
-    final pinInputs = find.byType(TextField);
-    await tester.enterText(pinInputs.at(0), '1234');
-    await tester.enterText(pinInputs.at(1), '9999');
+    expect(find.text('Vault initialisieren'), findsOneWidget);
+
+    final onboardingPinInputs = find.byType(TextField);
+    await tester.enterText(onboardingPinInputs.at(0), '1234');
+    await tester.enterText(onboardingPinInputs.at(1), '9999');
     await tester.tap(find.text('Vault initialisieren'));
     await tester.pumpAndSettle();
 

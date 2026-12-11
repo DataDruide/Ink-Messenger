@@ -151,7 +151,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
     await tester.pumpAndSettle();
 
-    expect(find.text('ShadowSpeak · Onboarding'), findsOneWidget);
+    expect(find.text('Onboarding'), findsOneWidget);
+    expect(find.byKey(const Key('onboarding-logo')), findsOneWidget);
 
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();

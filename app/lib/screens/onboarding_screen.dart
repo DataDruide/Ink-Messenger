@@ -92,7 +92,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ShadowSpeak · Onboarding'),
+        title: const Text('Onboarding'),
         actions: [
           TextButton(
             onPressed: _skip,
@@ -124,6 +124,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Image.asset(
+                      'assets/images/shadowspeak_logo.png',
+                      key: const Key('onboarding-logo'),
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.contain,
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ShadowSpeak',
+                            style: TextStyle(
+                              color: MysticPalette.parchment,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Privater Messenger',
+                            style: TextStyle(
+                              color: MysticPalette.mist,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
                 Row(
                   children: List.generate(_steps.length, (index) {
                     final active = index == _currentStep;

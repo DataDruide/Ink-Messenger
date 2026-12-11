@@ -1,12 +1,71 @@
-# ShadowSpeak – Proof Pack (v0.1)
+# ShadowSpeak Test- und Nachweisuebersicht
 
-Verifizierbare Nachweise im Repository:
-1. **Unit-Tests (`cargo test -p shadowspeak-core`):**
-   - `proof_hybrid_handshake_and_key_rotation`: X25519 + ML-KEM-1024 Schlüsselabgleich, AEAD-Ver-/Entschlüsselung, AAD-Tamper-Ablehnung und Key-Rotation.
-   - `proof_real_pin_unlocks_and_fake_pin_shreds`: Ungültige PIN wird abgelehnt, Real-PIN entsperrt, Fake-PIN triggert `DecoyTriggered` und shreddet den Vault.
-   - `proof_inactivity_kill_after_threshold`: Vault bleibt unterhalb der Schwelle erhalten und wird ab dem Schwellenwert geshreddet.
-2. **End-to-End-Integrationstests (`cargo test -p tests-integration`):**
-   - `e2e_hybrid_session_and_decoy_wipe`: Kombinierter Ablauf aus Vault-Unlock, Hybrid-Session, Key-Rotation und Fake-PIN-Wipe.
-   - `e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry`: Startet das echte Axum/WebSocket-Relay, prüft Ablehnung bei falschem Secret, überträgt AEAD-verschlüsselte Frames (inkl. Key-Rotation) und verifiziert TTL-Ablauf sowie Fail-Closed danach.
-3. **FFI-Bibliothek & Flutter-Client (`cargo build -p shadowspeak-core` & `cd app && flutter test && flutter analyze`):**
-   - Baut `libshadowspeak_core.dylib` für `VaultBridge` und prüft PIN-Setup, Real-Mode, Decoy-Mode und Relay-Session-Service in Flutter.
+## Umfang
+
+Die Tests belegen ausgefuehrte Codepfade und Regressionseigenschaften. Sie
+sind weder formale Verifikation noch ein Kryptografie-Audit und belegen keine
+Produktionssicherheit oder eine Ende-zu-Ende-Eigenschaft, die im Live-Client
+nicht integriert ist.
+
+## Ausfuehren
+
+Im Repository-Root:
+
+```sh
+cargo test --workspace
+```
+
+In `app/`:
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+```
+
+## Rust-Core-Tests
+
+`cargo test -p shadowspeak-core` fuehrt aktuell zwei Tests aus, die inline in
+`crates/shadowspeak-core/src/lib.rs` registriert sind:
+
+- `hybrid_keypair_produces_matching_session_keys`: Core-Hybrid-KEM erzeugt
+  auf beiden Seiten denselben Session-Key.
+- `ratchet_changes_key_and_zeroizes_source`: Core-Key-Rotation aendert den
+  Schluessel und setzt den vorherigen Zustand zurueck.
+
+`crates/shadowspeak-core/src/tests.rs` enthaelt zusaetzliche Testfunktionen,
+ist derzeit aber nicht in `lib.rs` als Testmodul eingebunden und wird daher
+von `cargo test` nicht ausgefuehrt. Der Integrationstest prueft separat
+Vault-, AEAD- und Hybrid-Core-Pfade. Keiner dieser Rust-Tests beweist, dass
+der Flutter-Chat denselben Hybrid-Schluesselaustausch ausfuehrt.
+
+## Relay- und Integrationstests
+
+`tests-integration/tests/e2e_proofs.rs` enthaelt:
+
+- `e2e_hybrid_session_and_decoy_wipe`: Vault- und Hybrid-Core-Pfad,
+  AEAD-Roundtrip, Key-Rotation und Fake-PIN-Pfad in einem Testprozess.
+- `e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry`: startet den
+  Relay lokal, prueft Join-/Close-Secret-Ablehnung, Frame-Weiterleitung,
+  TTL-Ablauf und erneute Ablehnung nach Ablauf.
+
+Der hybride Teil dieses Integrationstests nutzt direkt Rust-Core-Funktionen;
+er ist kein Test des produktiven Flutter-Invite-/Chat-Handshakes.
+
+## Flutter-Tests und Analyse
+
+`flutter test` fuehrt die vorhandenen Widget- und Service-Tests aus;
+`flutter analyze` prueft Dart-Analysefehler und Lints. Diese Pruefungen
+ersetzen keine Tests auf physischen Geraeten, keine Plattform-Sicherheits-
+pruefung und kein Release-Signing.
+
+## Interpretationsgrenzen
+
+Ein gruener Testlauf belegt nur, dass die betreffenden Testfaelle unter den
+Testbedingungen bestanden wurden. Insbesondere belegt er nicht:
+
+- korrekte TLS- oder Serverkonfiguration in einer Bereitstellung,
+- Schutz vor Metadatenanalyse oder DoS,
+- sichere Datenvernichtung auf realen Speichermedien,
+- Authentisierung der Live-Chat-Peers,
+- Forward Secrecy oder Post-Quantum-Schutz des Live-Chats.

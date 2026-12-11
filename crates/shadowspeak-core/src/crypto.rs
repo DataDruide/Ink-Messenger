@@ -151,6 +151,41 @@ fn derive_hybrid_session_key(
     Ok(key)
 }
 
+pub fn derive_invite_bound_session_key(
+    hybrid_key: &SessionKey,
+    invite_secret: &[u8; 32],
+    channel_id: &str,
+    handshake_id: &[u8; 16],
+) -> Result<SessionKey, CryptoError> {
+    if channel_id.is_empty() || channel_id.len() > 256 {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let mut ikm = [0u8; 64];
+    ikm[..32].copy_from_slice(&hybrid_key.0);
+    ikm[32..].copy_from_slice(invite_secret);
+
+    let hk = Hkdf::<Sha3_256>::new(Some(channel_id.as_bytes()), &ikm);
+    ikm.zeroize();
+
+    const CONTEXT: &[u8] = b"shadowspeak-v0.1-invite-bound-session";
+    let mut info = [0u8; CONTEXT.len() + 16];
+    info[..CONTEXT.len()].copy_from_slice(CONTEXT);
+    info[CONTEXT.len()..].copy_from_slice(handshake_id);
+
+    let mut okm = [0u8; 32];
+    let expand_result = hk.expand(&info, &mut okm);
+    info.zeroize();
+    if expand_result.is_err() {
+        okm.zeroize();
+        return Err(CryptoError::KdfFailed);
+    }
+
+    let key = SessionKey(okm);
+    okm.zeroize();
+    Ok(key)
+}
+
 pub fn rotate_key(current: &mut SessionKey) -> Result<(), CryptoError> {
     let hk = Hkdf::<Sha3_256>::new(Some(b"shadowspeak-v0.1-ratchet"), &current.0);
     let mut next = [0u8; 32];

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -8,47 +10,12 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-typedef _RelayEncryptNative = Int32 Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
-  Pointer<Utf8> aad,
-  Pointer<Uint8> plaintext,
-  Uint32 plaintextLen,
-  Pointer<Uint8> output,
-  Uint32 outputCapacity,
-  Pointer<Uint32> outputLen,
-);
-typedef _RelayEncryptDart = int Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
-  Pointer<Utf8> aad,
-  Pointer<Uint8> plaintext,
-  int plaintextLen,
-  Pointer<Uint8> output,
-  int outputCapacity,
-  Pointer<Uint32> outputLen,
-);
-
-typedef _RelayDecryptNative = Int32 Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
-  Pointer<Utf8> aad,
-  Pointer<Uint8> ciphertext,
-  Uint32 ciphertextLen,
-  Pointer<Uint8> output,
-  Uint32 outputCapacity,
-  Pointer<Uint32> outputLen,
-);
-typedef _RelayDecryptDart = int Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
-  Pointer<Utf8> aad,
-  Pointer<Uint8> ciphertext,
-  int ciphertextLen,
-  Pointer<Uint8> output,
-  int outputCapacity,
-  Pointer<Uint32> outputLen,
-);
+Uint8List _secureRandomBytes(int length) {
+  final random = Random.secure();
+  return Uint8List.fromList(
+    List<int>.generate(length, (_) => random.nextInt(256)),
+  );
+}
 
 typedef _SessionEncryptNative = Int32 Function(
   Pointer<Uint8> sessionKey,
@@ -144,6 +111,22 @@ typedef _HybridDecapsulateDart = int Function(
   Pointer<Uint8> sessionOutput,
   int sessionCapacity,
 );
+typedef _HybridBindInviteNative = Int32 Function(
+  Pointer<Uint8> hybridSessionKey,
+  Pointer<Uint8> inviteSecret,
+  Pointer<Utf8> channelId,
+  Pointer<Uint8> handshakeId,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+);
+typedef _HybridBindInviteDart = int Function(
+  Pointer<Uint8> hybridSessionKey,
+  Pointer<Uint8> inviteSecret,
+  Pointer<Utf8> channelId,
+  Pointer<Uint8> handshakeId,
+  Pointer<Uint8> output,
+  int outputCapacity,
+);
 
 class HybridHandshake {
   static DynamicLibrary? _library;
@@ -152,6 +135,7 @@ class HybridHandshake {
   static late final _HybridPublicDart _publicBundle;
   static late final _HybridEncapsulateDart _encapsulate;
   static late final _HybridDecapsulateDart _decapsulate;
+  static late final _HybridBindInviteDart _bindInviteSecret;
 
   static void _open() {
     if (_library != null) return;
@@ -223,6 +207,9 @@ class HybridHandshake {
         loaded.lookupFunction<_HybridDecapsulateNative, _HybridDecapsulateDart>(
       'shadowspeak_hybrid_decapsulate',
     );
+    _bindInviteSecret =
+        loaded.lookupFunction<_HybridBindInviteNative, _HybridBindInviteDart>(
+            'shadowspeak_hybrid_bind_invite_secret');
     _library = loaded;
   }
 
@@ -288,6 +275,7 @@ class HybridHandshake {
         sessionKey: Uint8List.fromList(sessionPtr.asTypedList(32)),
       );
     } finally {
+      sessionPtr.asTypedList(32).fillRange(0, 32, 0);
       calloc.free(peerPtr);
       calloc.free(handshakePtr);
       calloc.free(sessionPtr);
@@ -313,8 +301,63 @@ class HybridHandshake {
       }
       return Uint8List.fromList(sessionPtr.asTypedList(32));
     } finally {
+      sessionPtr.asTypedList(32).fillRange(0, 32, 0);
       calloc.free(handshakePtr);
       calloc.free(sessionPtr);
+    }
+  }
+
+  static Uint8List bindInviteSecret({
+    required Uint8List hybridSessionKey,
+    required Uint8List inviteSecret,
+    required String channelId,
+    required Uint8List handshakeId,
+  }) {
+    _open();
+    if (hybridSessionKey.length != 32 ||
+        inviteSecret.length != 32 ||
+        handshakeId.length != 16 ||
+        channelId.isEmpty ||
+        channelId.length > 256 ||
+        channelId.contains('\u0000')) {
+      throw ArgumentError('Ungültige Eingabelänge für Invite-Key-Bindung.');
+    }
+
+    final keyPtr = calloc<Uint8>(32);
+    final secretPtr = calloc<Uint8>(32);
+    final channelPtr = channelId.toNativeUtf8();
+    final handshakePtr = calloc<Uint8>(16);
+    final outputPtr = calloc<Uint8>(32);
+    try {
+      for (var i = 0; i < 32; i++) {
+        keyPtr[i] = hybridSessionKey[i];
+        secretPtr[i] = inviteSecret[i];
+      }
+      for (var i = 0; i < 16; i++) {
+        handshakePtr[i] = handshakeId[i];
+      }
+      if (_bindInviteSecret(
+            keyPtr,
+            secretPtr,
+            channelPtr,
+            handshakePtr,
+            outputPtr,
+            32,
+          ) !=
+          1) {
+        throw StateError('Invite-gebundene Schlüsselableitung fehlgeschlagen.');
+      }
+      return Uint8List.fromList(outputPtr.asTypedList(32));
+    } finally {
+      keyPtr.asTypedList(32).fillRange(0, 32, 0);
+      secretPtr.asTypedList(32).fillRange(0, 32, 0);
+      handshakePtr.asTypedList(16).fillRange(0, 16, 0);
+      outputPtr.asTypedList(32).fillRange(0, 32, 0);
+      calloc.free(keyPtr);
+      calloc.free(secretPtr);
+      malloc.free(channelPtr);
+      calloc.free(handshakePtr);
+      calloc.free(outputPtr);
     }
   }
 }
@@ -325,8 +368,6 @@ Uint8List ratchetRelaySessionKey(Uint8List currentKey) {
 
 class _RelayCrypto {
   static DynamicLibrary? _library;
-  static late final _RelayEncryptDart _encrypt;
-  static late final _RelayDecryptDart _decrypt;
   static late final _SessionEncryptDart _sessionEncrypt;
   static late final _SessionDecryptDart _sessionDecrypt;
   static late final _SessionRatchetDart _sessionRatchet;
@@ -354,8 +395,8 @@ class _RelayCrypto {
       ]) {
         try {
           final candidate = loader();
-          candidate.lookupFunction<_RelayEncryptNative, _RelayEncryptDart>(
-            'shadowspeak_relay_encrypt',
+          candidate.lookupFunction<_SessionEncryptNative, _SessionEncryptDart>(
+            'shadowspeak_session_encrypt',
           );
           loaded = candidate;
           break;
@@ -386,12 +427,6 @@ class _RelayCrypto {
         'Native Verschlüsselungsbibliothek für ShadowSpeak nicht gefunden.',
       );
     }
-    _encrypt = loaded.lookupFunction<_RelayEncryptNative, _RelayEncryptDart>(
-      'shadowspeak_relay_encrypt',
-    );
-    _decrypt = loaded.lookupFunction<_RelayDecryptNative, _RelayDecryptDart>(
-      'shadowspeak_relay_decrypt',
-    );
     _sessionEncrypt =
         loaded.lookupFunction<_SessionEncryptNative, _SessionEncryptDart>(
       'shadowspeak_session_encrypt',
@@ -405,93 +440,6 @@ class _RelayCrypto {
       'shadowspeak_session_ratchet',
     );
     _library = loaded;
-  }
-
-  static Uint8List encrypt({
-    required String joinSecret,
-    required String channelId,
-    required String aad,
-    required Uint8List plaintext,
-  }) {
-    _open();
-    final secretPtr = joinSecret.toNativeUtf8();
-    final channelPtr = channelId.toNativeUtf8();
-    final aadPtr = aad.toNativeUtf8();
-    final inputPtr = calloc<Uint8>(plaintext.length);
-    final outputCapacity = plaintext.length + 28;
-    final outputPtr = calloc<Uint8>(outputCapacity);
-    final outputLenPtr = calloc<Uint32>();
-    try {
-      for (var i = 0; i < plaintext.length; i++) {
-        inputPtr[i] = plaintext[i];
-      }
-      final ok = _encrypt(
-        secretPtr,
-        channelPtr,
-        aadPtr,
-        inputPtr,
-        plaintext.length,
-        outputPtr,
-        outputCapacity,
-        outputLenPtr,
-      );
-      if (ok != 1) {
-        throw StateError('Relay-Nachricht konnte nicht verschlüsselt werden.');
-      }
-      final length = outputLenPtr.value;
-      return Uint8List.fromList(outputPtr.asTypedList(length));
-    } finally {
-      calloc.free(secretPtr);
-      calloc.free(channelPtr);
-      calloc.free(aadPtr);
-      calloc.free(inputPtr);
-      calloc.free(outputPtr);
-      calloc.free(outputLenPtr);
-    }
-  }
-
-  static Uint8List decrypt({
-    required String joinSecret,
-    required String channelId,
-    required String aad,
-    required Uint8List ciphertext,
-  }) {
-    _open();
-    final secretPtr = joinSecret.toNativeUtf8();
-    final channelPtr = channelId.toNativeUtf8();
-    final aadPtr = aad.toNativeUtf8();
-    final inputPtr = calloc<Uint8>(ciphertext.length);
-    final outputPtr = calloc<Uint8>(ciphertext.length);
-    final outputLenPtr = calloc<Uint32>();
-    try {
-      for (var i = 0; i < ciphertext.length; i++) {
-        inputPtr[i] = ciphertext[i];
-      }
-      final ok = _decrypt(
-        secretPtr,
-        channelPtr,
-        aadPtr,
-        inputPtr,
-        ciphertext.length,
-        outputPtr,
-        ciphertext.length,
-        outputLenPtr,
-      );
-      if (ok != 1) {
-        throw StateError(
-          'Relay-Nachricht konnte nicht authentifiziert werden.',
-        );
-      }
-      final length = outputLenPtr.value;
-      return Uint8List.fromList(outputPtr.asTypedList(length));
-    } finally {
-      calloc.free(secretPtr);
-      calloc.free(channelPtr);
-      calloc.free(aadPtr);
-      calloc.free(inputPtr);
-      calloc.free(outputPtr);
-      calloc.free(outputLenPtr);
-    }
   }
 
   static Uint8List encryptSession({
@@ -533,6 +481,8 @@ class _RelayCrypto {
         outputPtr.asTypedList(outputLenPtr.value),
       );
     } finally {
+      keyPtr.asTypedList(32).fillRange(0, 32, 0);
+      inputPtr.asTypedList(plaintext.length).fillRange(0, plaintext.length, 0);
       calloc.free(keyPtr);
       calloc.free(aadPtr);
       calloc.free(inputPtr);
@@ -580,6 +530,10 @@ class _RelayCrypto {
         outputPtr.asTypedList(outputLenPtr.value),
       );
     } finally {
+      keyPtr.asTypedList(32).fillRange(0, 32, 0);
+      outputPtr
+          .asTypedList(ciphertext.length)
+          .fillRange(0, ciphertext.length, 0);
       calloc.free(keyPtr);
       calloc.free(aadPtr);
       calloc.free(inputPtr);
@@ -604,6 +558,8 @@ class _RelayCrypto {
       }
       return Uint8List.fromList(nextPtr.asTypedList(32));
     } finally {
+      currentPtr.asTypedList(32).fillRange(0, 32, 0);
+      nextPtr.asTypedList(32).fillRange(0, 32, 0);
       calloc.free(currentPtr);
       calloc.free(nextPtr);
     }
@@ -616,6 +572,11 @@ class EphemeralChannelSession {
   final int ttlSeconds;
   final Uri wsUri;
   final Uint8List? sessionKey;
+  final Uint8List? hybridPublicBundle;
+  final Uint8List? inviteSecret;
+  int? _hybridKeypairHandle;
+  bool _inviteConsumed = false;
+  bool _disposed = false;
 
   EphemeralChannelSession({
     required this.channelId,
@@ -623,14 +584,53 @@ class EphemeralChannelSession {
     required this.ttlSeconds,
     required this.wsUri,
     this.sessionKey,
-  });
+    this.hybridPublicBundle,
+    this.inviteSecret,
+    int? hybridKeypairHandle,
+  }) : _hybridKeypairHandle = hybridKeypairHandle;
+
+  bool get isInvitationOwner => _hybridKeypairHandle != null;
+
+  bool get canShareInvite =>
+      isInvitationOwner && !_inviteConsumed && !_disposed;
+
+  int? get hybridKeypairHandle => _hybridKeypairHandle;
+
+  void disposeHybridKeypair() {
+    final handle = _hybridKeypairHandle;
+    _hybridKeypairHandle = null;
+    if (handle != null) {
+      HybridHandshake.freeKeypair(handle);
+    }
+  }
+
+  void markInviteConsumed() {
+    _inviteConsumed = true;
+  }
+
+  void clearInviteSecret() {
+    inviteSecret?.fillRange(0, inviteSecret!.length, 0);
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _inviteConsumed = true;
+    clearInviteSecret();
+    disposeHybridKeypair();
+  }
 
   String encodeInvitePayload() {
+    if (!canShareInvite || hybridPublicBundle == null || inviteSecret == null) {
+      throw StateError('Diese Einladung ist nicht mehr teilbar.');
+    }
     return jsonEncode({
-      'v': 1,
+      'v': 2,
       'channel_id': channelId,
       'join_secret': joinSecret,
       'ttl_seconds': ttlSeconds,
+      'hybrid_public_bundle': base64Encode(hybridPublicBundle!),
+      'invite_secret': base64Encode(inviteSecret!),
     });
   }
 
@@ -648,7 +648,7 @@ class EphemeralChannelSession {
       throw const FormatException('Ungültiges Invite-Format.');
     }
     final decoded = decodedValue;
-    if (decoded['v'] != 1) {
+    if (decoded['v'] != 2) {
       throw const FormatException('Unbekannte oder ungültige Invite-Version.');
     }
 
@@ -660,13 +660,17 @@ class EphemeralChannelSession {
         : '';
     final ttlValue = decoded['ttl_seconds'];
     final ttl = ttlValue is num ? ttlValue.toInt() : 30;
+    final bundleValue = decoded['hybrid_public_bundle'];
+    final secretValue = decoded['invite_secret'];
 
     if (channelId.isEmpty || joinSecret.isEmpty) {
       throw const FormatException('Invite fehlt channel_id oder join_secret.');
     }
-    if (joinSecret.length < 16) {
+    if (joinSecret.length < 16 ||
+        joinSecret.length > 256 ||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(joinSecret)) {
       throw const FormatException(
-        'Join-Secret ist zu kurz für einen sicheren Kanal.',
+        'Join-Secret hat ein ungültiges Format oder eine ungültige Länge.',
       );
     }
     if (ttl < 5 || ttl > 3600) {
@@ -674,12 +678,33 @@ class EphemeralChannelSession {
         'Invite enthält einen ungültigen TTL-Wert.',
       );
     }
+    if (bundleValue is! String || secretValue is! String) {
+      throw const FormatException('Invite fehlt die Hybrid-Handshake-Daten.');
+    }
+    late final Uint8List publicBundle;
+    late final Uint8List inviteSecret;
+    try {
+      publicBundle = base64Decode(bundleValue);
+      inviteSecret = base64Decode(secretValue);
+    } on FormatException {
+      throw const FormatException('Invite enthält ungültige Handshake-Daten.');
+    }
+    if (publicBundle.length != 1600 || inviteSecret.length != 32) {
+      throw const FormatException('Invite enthält ungültige Handshake-Daten.');
+    }
 
-    return RelayClient(baseUrl: baseUrl).buildSession(
-      channelId: channelId,
-      joinSecret: joinSecret,
-      ttlSeconds: ttl,
-    );
+    try {
+      return RelayClient(baseUrl: baseUrl).buildSession(
+        channelId: channelId,
+        joinSecret: joinSecret,
+        ttlSeconds: ttl,
+        hybridPublicBundle: publicBundle,
+        inviteSecret: inviteSecret,
+      );
+    } catch (_) {
+      inviteSecret.fillRange(0, inviteSecret.length, 0);
+      rethrow;
+    }
   }
 }
 
@@ -703,6 +728,15 @@ class DecodedRelayFrame {
 /// Bindet `channelId` und die aktuelle `epoch` im AAD-Kontext und prüft
 /// eingehende Frames gegen Kanal, Epoch-Fortschritt und Duplikate.
 class EncryptedRelaySession {
+  static const List<int> _controlMagic = [0x53, 0x53, 0x48, 0x4b];
+  static const int _controlVersion = 1;
+  static const int _controlHeaderLength = 22;
+  static const int _initControl = 1;
+  static const int _hostProofControl = 2;
+  static const int _guestProofControl = 3;
+  static const int _finalProofControl = 4;
+  static const int _maxPendingHandshakes = 8;
+
   final EphemeralChannelSession session;
   final WebSocketChannel? channel;
   int _frameCounter = 0;
@@ -710,38 +744,423 @@ class EncryptedRelaySession {
   Uint8List? _sessionKey;
   int _sessionKeyEpoch = 0;
   final Set<String> _seenFrameDigests = {};
+  final Map<String, Uint8List> _pendingSessionKeys = {};
+  final StreamController<DecodedRelayFrame> _incomingController =
+      StreamController<DecodedRelayFrame>.broadcast();
+  StreamSubscription<dynamic>? _channelSubscription;
+  Completer<void>? _handshakeCompleter;
+  Uint8List? _handshakeId;
+  bool _handshakeStarted = false;
+  bool _guestProofSent = false;
+  bool _ready;
+  bool _closed = false;
+  bool _cleanupComplete = false;
 
   EncryptedRelaySession({
     required this.session,
     this.channel,
-  }) : _sessionKey = session.sessionKey;
+  })  : _sessionKey = session.sessionKey,
+        _ready = session.sessionKey != null {
+    final ch = channel;
+    if (ch != null) {
+      _channelSubscription = ch.stream.listen(
+        (event) => unawaited(_handleIncomingEvent(event)),
+        onError: (Object error, StackTrace stackTrace) {
+          _incomingController.addError(error, stackTrace);
+          _failHandshake(error, stackTrace);
+        },
+        onDone: () {
+          if (!_ready && !_closed) {
+            _failHandshake(StateError('Relay-Verbindung wurde geschlossen.'));
+          }
+        },
+      );
+    }
+  }
 
   int get frameCounter => _frameCounter;
+  bool get isReady => _ready;
+
+  Future<void> establishHandshake({
+    Duration? timeout,
+  }) {
+    if (_ready) return Future<void>.value();
+    if (_closed) {
+      return Future<void>.error(StateError('Relay-Sitzung ist geschlossen.'));
+    }
+    final completer = _handshakeCompleter ??= Completer<void>();
+    if (!_handshakeStarted) {
+      _handshakeStarted = true;
+      unawaited(_beginHandshake());
+    }
+    final handshakeTimeout = timeout ?? Duration(seconds: session.ttlSeconds);
+    return completer.future.timeout(
+      handshakeTimeout,
+      onTimeout: () {
+        final error = TimeoutException(
+          'Hybrider Handshake wurde nicht rechtzeitig bestätigt.',
+          handshakeTimeout,
+        );
+        _failHandshake(error);
+        throw error;
+      },
+    );
+  }
+
+  Future<void> _beginHandshake() async {
+    try {
+      final ch = channel;
+      if (ch == null) {
+        throw StateError('Relay-Verbindung fehlt.');
+      }
+      await ch.ready;
+      if (_closed) return;
+      if (session.isInvitationOwner) return;
+      final bundle = session.hybridPublicBundle;
+      final inviteSecret = session.inviteSecret;
+      if (bundle == null ||
+          bundle.length != 1600 ||
+          inviteSecret == null ||
+          inviteSecret.length != 32) {
+        throw StateError('Invite enthält keine gültigen Hybrid-Schlüssel.');
+      }
+
+      final handshakeId = _secureRandomBytes(16);
+      _handshakeId = handshakeId;
+      final encapsulated = HybridHandshake.encapsulate(bundle);
+      try {
+        _sessionKey = HybridHandshake.bindInviteSecret(
+          hybridSessionKey: encapsulated.sessionKey,
+          inviteSecret: inviteSecret,
+          channelId: session.channelId,
+          handshakeId: handshakeId,
+        );
+      } finally {
+        encapsulated.sessionKey.fillRange(
+          0,
+          encapsulated.sessionKey.length,
+          0,
+        );
+      }
+      _sendControl(_initControl, handshakeId, encapsulated.handshake);
+    } catch (error, stackTrace) {
+      _failHandshake(error, stackTrace);
+    }
+  }
+
+  Future<void> _handleIncomingEvent(dynamic event) async {
+    final raw = switch (event) {
+      Uint8List bytes => bytes,
+      List<int> bytes => Uint8List.fromList(bytes),
+      _ => null,
+    };
+    if (raw == null) return;
+
+    if (_hasControlMagic(raw)) {
+      try {
+        await _handleControl(raw);
+      } catch (error, stackTrace) {
+        _failHandshake(error, stackTrace);
+      }
+      return;
+    }
+    try {
+      _handleApplicationFrame(raw);
+    } catch (error, stackTrace) {
+      if (!_incomingController.isClosed) {
+        _incomingController.addError(error, stackTrace);
+      }
+    }
+  }
+
+  bool _hasControlMagic(Uint8List raw) {
+    if (raw.length < _controlMagic.length) return false;
+    for (var i = 0; i < _controlMagic.length; i++) {
+      if (raw[i] != _controlMagic[i]) return false;
+    }
+    return true;
+  }
+
+  Future<void> _handleControl(Uint8List raw) async {
+    if (_closed) return;
+    if (raw.length < _controlHeaderLength || raw[4] != _controlVersion) {
+      return;
+    }
+    final type = raw[5];
+    final handshakeId = Uint8List.fromList(raw.sublist(6, 22));
+    final payload = Uint8List.fromList(raw.sublist(_controlHeaderLength));
+    switch (type) {
+      case _initControl:
+        await _handleInit(handshakeId, payload);
+        break;
+      case _hostProofControl:
+        await _handleHostProof(handshakeId, payload);
+        break;
+      case _guestProofControl:
+        await _handleGuestProof(handshakeId, payload);
+        break;
+      case _finalProofControl:
+        await _handleFinalProof(handshakeId, payload);
+        break;
+      default:
+        return;
+    }
+  }
+
+  Future<void> _handleInit(
+    Uint8List handshakeId,
+    Uint8List handshake,
+  ) async {
+    if (!session.isInvitationOwner || _ready) return;
+    if (handshake.length != 1600) return;
+    final id = _hex(handshakeId);
+    if (_pendingSessionKeys.containsKey(id)) return;
+    if (_pendingSessionKeys.length >= _maxPendingHandshakes) return;
+    final handle = session.hybridKeypairHandle;
+    final inviteSecret = session.inviteSecret;
+    if (handle == null || inviteSecret == null || inviteSecret.length != 32) {
+      throw StateError('Ephemerer Hybrid-Schlüssel ist nicht verfügbar.');
+    }
+
+    late final Uint8List hybridSessionKey;
+    try {
+      hybridSessionKey = HybridHandshake.decapsulate(handle, handshake);
+    } on StateError {
+      return;
+    }
+    late final Uint8List boundSessionKey;
+    try {
+      boundSessionKey = HybridHandshake.bindInviteSecret(
+        hybridSessionKey: hybridSessionKey,
+        inviteSecret: inviteSecret,
+        channelId: session.channelId,
+        handshakeId: handshakeId,
+      );
+    } finally {
+      hybridSessionKey.fillRange(0, hybridSessionKey.length, 0);
+    }
+    _pendingSessionKeys[id] = boundSessionKey;
+    await _sendEncryptedProof(
+      _hostProofControl,
+      handshakeId,
+      boundSessionKey,
+      'host-proof',
+      'shadowspeak-host-proof-v1',
+    );
+  }
+
+  Future<void> _handleHostProof(
+    Uint8List handshakeId,
+    Uint8List proof,
+  ) async {
+    if (session.isInvitationOwner ||
+        _ready ||
+        _guestProofSent ||
+        !_matchesHandshakeId(handshakeId)) {
+      return;
+    }
+    final key = _sessionKey;
+    if (key == null ||
+        !_matchesEncryptedProof(
+          proof,
+          key,
+          handshakeId,
+          'host-proof',
+          'shadowspeak-host-proof-v1',
+        )) {
+      return;
+    }
+    _guestProofSent = true;
+    await _sendEncryptedProof(
+      _guestProofControl,
+      handshakeId,
+      key,
+      'guest-proof',
+      'shadowspeak-guest-proof-v1',
+    );
+  }
+
+  Future<void> _handleGuestProof(
+    Uint8List handshakeId,
+    Uint8List proof,
+  ) async {
+    if (!session.isInvitationOwner || _ready) return;
+    final id = _hex(handshakeId);
+    final key = _pendingSessionKeys[id];
+    if (key == null ||
+        !_matchesEncryptedProof(
+          proof,
+          key,
+          handshakeId,
+          'guest-proof',
+          'shadowspeak-guest-proof-v1',
+        )) {
+      return;
+    }
+
+    _pendingSessionKeys.remove(id);
+    await _sendEncryptedProof(
+      _finalProofControl,
+      handshakeId,
+      key,
+      'final-proof',
+      'shadowspeak-final-proof-v1',
+    );
+    _markReady(key);
+  }
+
+  Future<void> _handleFinalProof(
+    Uint8List handshakeId,
+    Uint8List proof,
+  ) async {
+    if (session.isInvitationOwner ||
+        _ready ||
+        !_matchesHandshakeId(handshakeId)) {
+      return;
+    }
+    final key = _sessionKey;
+    if (key == null ||
+        !_matchesEncryptedProof(
+          proof,
+          key,
+          handshakeId,
+          'final-proof',
+          'shadowspeak-final-proof-v1',
+        )) {
+      return;
+    }
+    _markReady(key);
+  }
+
+  Future<void> _sendEncryptedProof(
+    int type,
+    Uint8List handshakeId,
+    Uint8List key,
+    String aadLabel,
+    String proofText,
+  ) async {
+    final aad = _handshakeAad(handshakeId, aadLabel);
+    final encrypted = _RelayCrypto.encryptSession(
+      sessionKey: key,
+      aad: aad,
+      plaintext: Uint8List.fromList(utf8.encode(proofText)),
+    );
+    _sendControl(type, handshakeId, encrypted);
+  }
+
+  bool _matchesEncryptedProof(
+    Uint8List wire,
+    Uint8List key,
+    Uint8List handshakeId,
+    String aadLabel,
+    String expected,
+  ) {
+    try {
+      final plaintext = _RelayCrypto.decryptSession(
+        sessionKey: key,
+        aad: _handshakeAad(handshakeId, aadLabel),
+        ciphertext: wire,
+      );
+      final matches = utf8.decode(plaintext) == expected;
+      plaintext.fillRange(0, plaintext.length, 0);
+      return matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _handshakeAad(Uint8List handshakeId, String label) =>
+      '${session.channelId}:hybrid-v1:${_hex(handshakeId)}:$label';
+
+  bool _matchesHandshakeId(Uint8List handshakeId) {
+    final expected = _handshakeId;
+    if (expected == null || expected.length != handshakeId.length) return false;
+    var difference = 0;
+    for (var i = 0; i < expected.length; i++) {
+      difference |= expected[i] ^ handshakeId[i];
+    }
+    return difference == 0;
+  }
+
+  String _hex(Uint8List bytes) =>
+      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+
+  void _sendControl(int type, Uint8List handshakeId, Uint8List payload) {
+    if (handshakeId.length != 16 || _closed) {
+      throw StateError('Handshake-Control-Frame kann nicht gesendet werden.');
+    }
+    final frame = BytesBuilder(copy: false)
+      ..add(_controlMagic)
+      ..add([_controlVersion, type])
+      ..add(handshakeId)
+      ..add(payload);
+    final ch = channel;
+    if (ch == null) throw StateError('Relay-Verbindung fehlt.');
+    ch.sink.add(frame.toBytes());
+  }
+
+  void _markReady(Uint8List key) {
+    if (_ready || _closed) return;
+    _sessionKey = key;
+    _ready = true;
+    if (session.isInvitationOwner) {
+      session.markInviteConsumed();
+      final handle = session.hybridKeypairHandle;
+      if (handle != null) {
+        session.disposeHybridKeypair();
+      }
+    }
+    session.clearInviteSecret();
+    for (final pendingKey in _pendingSessionKeys.values) {
+      pendingKey.fillRange(0, pendingKey.length, 0);
+    }
+    _pendingSessionKeys.clear();
+    final completer = _handshakeCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  void _failHandshake(Object error, [StackTrace? stackTrace]) {
+    if (_ready || _closed) return;
+    final completer = _handshakeCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(error, stackTrace);
+    }
+    _sessionKey?.fillRange(0, _sessionKey!.length, 0);
+    _sessionKey = null;
+    for (final pendingKey in _pendingSessionKeys.values) {
+      pendingKey.fillRange(0, pendingKey.length, 0);
+    }
+    _pendingSessionKeys.clear();
+    session.dispose();
+    _closed = true;
+  }
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
+    if (!_ready) {
+      throw StateError('Nachrichten erst nach bestätigtem Handshake senden.');
+    }
     if (rotate) {
       _frameCounter += 1;
       final sessionKey = _sessionKey;
       if (sessionKey != null) {
         _sessionKey = ratchetRelaySessionKey(sessionKey);
+        sessionKey.fillRange(0, sessionKey.length, 0);
         _sessionKeyEpoch = _frameCounter;
       }
     }
     final aadString = '${session.channelId}:epoch=$_frameCounter';
     final aadBytes = utf8.encode(aadString);
-    final sessionKey = _sessionKey ?? session.sessionKey;
-    final encryptedWire = sessionKey != null
-        ? _RelayCrypto.encryptSession(
-            sessionKey: sessionKey,
-            aad: aadString,
-            plaintext: plaintext,
-          )
-        : _RelayCrypto.encrypt(
-            joinSecret: session.joinSecret,
-            channelId: session.channelId,
-            aad: aadString,
-            plaintext: plaintext,
-          );
+    final sessionKey = _sessionKey;
+    if (sessionKey == null) {
+      throw StateError('Session-Schlüssel ist nicht verfügbar.');
+    }
+    final encryptedWire = _RelayCrypto.encryptSession(
+      sessionKey: sessionKey,
+      aad: aadString,
+      plaintext: plaintext,
+    );
     if (encryptedWire.length < 12) {
       throw StateError('Ungültige verschlüsselte Relay-Nachricht.');
     }
@@ -793,103 +1212,115 @@ class EncryptedRelaySession {
     );
   }
 
-  bool _acceptFrame(DecodedRelayFrame frame) {
-    final expectedPrefix = '${session.channelId}:epoch=';
-    if (!frame.aad.startsWith(expectedPrefix) || frame.nonce.length != 12) {
-      return false;
-    }
-    final frameEpoch = frame.epoch;
-    if (frameEpoch == null || frameEpoch < _highestSeenEpoch) {
-      return false;
-    }
-
-    final digest =
-        '${frame.aad}|${base64Encode(frame.nonce)}|${base64Encode(frame.payload)}';
-    if (!_seenFrameDigests.add(digest)) {
-      return false;
-    }
-
-    if (_seenFrameDigests.length > 2048) {
-      _seenFrameDigests.remove(_seenFrameDigests.first);
-    }
-
-    if (frameEpoch > _highestSeenEpoch) {
-      _highestSeenEpoch = frameEpoch;
-    }
-    if (frameEpoch > _frameCounter) {
-      _frameCounter = frameEpoch;
-    }
-    return true;
-  }
-
-  void _advanceSessionKeyToEpoch(int targetEpoch) {
+  Uint8List? _sessionKeyAtEpoch(int targetEpoch) {
     var sessionKey = _sessionKey;
-    if (sessionKey == null) return;
-    var ratchetedKey = sessionKey;
-    while (_sessionKeyEpoch < targetEpoch) {
-      ratchetedKey = ratchetRelaySessionKey(ratchetedKey);
-      _sessionKeyEpoch += 1;
+    if (sessionKey == null ||
+        targetEpoch < _sessionKeyEpoch ||
+        targetEpoch - _sessionKeyEpoch > 1024) {
+      return null;
     }
-    _sessionKey = ratchetedKey;
+    var ratchetedKey = Uint8List.fromList(sessionKey);
+    var epoch = _sessionKeyEpoch;
+    while (epoch < targetEpoch) {
+      ratchetedKey = ratchetRelaySessionKey(ratchetedKey);
+      epoch += 1;
+    }
+    return ratchetedKey;
   }
 
-  Stream<DecodedRelayFrame> get incomingFrames {
-    final ch = channel;
-    if (ch == null) return const Stream.empty();
-    return ch.stream.expand<DecodedRelayFrame>((event) {
-      Uint8List? raw;
-      if (event is List<int>) {
-        raw = Uint8List.fromList(event);
-      } else if (event is Uint8List) {
-        raw = event;
+  void _handleApplicationFrame(Uint8List raw) {
+    if (!_ready) return;
+    final parsed = parseFramedPayload(raw);
+    if (parsed == null) return;
+    final frameEpoch = parsed.epoch;
+    if (frameEpoch == null ||
+        !parsed.aad.startsWith('${session.channelId}:epoch=') ||
+        frameEpoch < _highestSeenEpoch) {
+      return;
+    }
+    final digest =
+        '${parsed.aad}|${base64Encode(parsed.nonce)}|${base64Encode(parsed.payload)}';
+    if (_seenFrameDigests.contains(digest)) return;
+    final key = _sessionKeyAtEpoch(frameEpoch);
+    if (key == null) return;
+
+    final ciphertextWire = Uint8List.fromList([
+      ...parsed.nonce,
+      ...parsed.payload,
+    ]);
+    try {
+      final plaintext = _RelayCrypto.decryptSession(
+        sessionKey: key,
+        aad: parsed.aad,
+        ciphertext: ciphertextWire,
+      );
+      _sessionKey?.fillRange(0, _sessionKey!.length, 0);
+      _sessionKey = key;
+      _sessionKeyEpoch = frameEpoch;
+      _highestSeenEpoch = frameEpoch;
+      if (frameEpoch > _frameCounter) {
+        _frameCounter = frameEpoch;
       }
-      if (raw == null) return const [];
-      final parsed = parseFramedPayload(raw);
-      if (parsed == null || !_acceptFrame(parsed)) return const [];
-      try {
-        if (parsed.epoch != null) {
-          _advanceSessionKeyToEpoch(parsed.epoch!);
-        }
-        final ciphertextWire = Uint8List.fromList([
-          ...parsed.nonce,
-          ...parsed.payload,
-        ]);
-        final sessionKey = _sessionKey ?? session.sessionKey;
-        final plaintext = sessionKey != null
-            ? _RelayCrypto.decryptSession(
-                sessionKey: sessionKey,
-                aad: parsed.aad,
-                ciphertext: ciphertextWire,
-              )
-            : _RelayCrypto.decrypt(
-                joinSecret: session.joinSecret,
-                channelId: session.channelId,
-                aad: parsed.aad,
-                ciphertext: ciphertextWire,
-              );
-        return [
-          DecodedRelayFrame(
-            aad: parsed.aad,
-            epoch: parsed.epoch,
-            nonce: parsed.nonce,
-            payload: plaintext,
-          ),
-        ];
-      } catch (_) {
-        return const [];
+      _seenFrameDigests.add(digest);
+      if (_seenFrameDigests.length > 2048) {
+        _seenFrameDigests.remove(_seenFrameDigests.first);
       }
-    });
+      _incomingController.add(
+        DecodedRelayFrame(
+          aad: parsed.aad,
+          epoch: parsed.epoch,
+          nonce: parsed.nonce,
+          payload: plaintext,
+        ),
+      );
+    } catch (error, stackTrace) {
+      key.fillRange(0, key.length, 0);
+      if (!_incomingController.isClosed) {
+        _incomingController.addError(
+          StateError('Relay-Frame konnte nicht authentifiziert werden: $error'),
+          stackTrace,
+        );
+      }
+    }
   }
 
   Future<void> sendEncryptedFrame(Uint8List plaintext,
       {bool rotate = false}) async {
     final framed = buildFramedPayload(plaintext, rotate: rotate);
-    channel?.sink.add(framed);
+    final ch = channel;
+    if (ch == null) throw StateError('Relay-Verbindung fehlt.');
+    ch.sink.add(framed);
   }
 
   Future<void> close() async {
-    await channel?.sink.close();
+    if (_cleanupComplete) return;
+    _closed = true;
+    final completer = _handshakeCompleter;
+    if (!_ready && completer != null && !completer.isCompleted) {
+      completer.completeError(
+        StateError('Relay-Sitzung wurde vor dem Handshake geschlossen.'),
+      );
+    }
+    try {
+      await _channelSubscription?.cancel();
+    } finally {
+      try {
+        await channel?.sink.close();
+      } finally {
+        _sessionKey?.fillRange(0, _sessionKey!.length, 0);
+        _sessionKey = null;
+        for (final pendingKey in _pendingSessionKeys.values) {
+          pendingKey.fillRange(0, pendingKey.length, 0);
+        }
+        _pendingSessionKeys.clear();
+        session.dispose();
+        _cleanupComplete = true;
+        await _incomingController.close();
+      }
+    }
   }
+
+  Stream<DecodedRelayFrame> get incomingFrames => _incomingController.stream;
 }
 
 class RelayClient {
@@ -909,7 +1340,22 @@ class RelayClient {
     required String channelId,
     required String joinSecret,
     required int ttlSeconds,
+    required Uint8List hybridPublicBundle,
+    required Uint8List inviteSecret,
+    int? hybridKeypairHandle,
   }) {
+    if (channelId.isEmpty ||
+        channelId.length > 256 ||
+        channelId.contains('\u0000') ||
+        joinSecret.length < 16 ||
+        joinSecret.length > 256 ||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(joinSecret) ||
+        ttlSeconds < 5 ||
+        ttlSeconds > 3600 ||
+        hybridPublicBundle.length != 1600 ||
+        inviteSecret.length != 32) {
+      throw ArgumentError('Ungültige Daten für Relay-Sitzung.');
+    }
     final wsBase = baseUrl
         .replaceFirst('http://', 'ws://')
         .replaceFirst('https://', 'wss://');
@@ -919,6 +1365,9 @@ class RelayClient {
       joinSecret: joinSecret,
       ttlSeconds: ttlSeconds,
       wsUri: uri,
+      hybridPublicBundle: hybridPublicBundle,
+      inviteSecret: inviteSecret,
+      hybridKeypairHandle: hybridKeypairHandle,
     );
   }
 
@@ -928,40 +1377,53 @@ class RelayClient {
         'TTL muss zwischen 5 und 3600 Sekunden liegen.',
       );
     }
-    final uri = Uri.parse('$baseUrl/channels');
-    final resp = await http.post(
-      uri,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'ttl_seconds': ttlSeconds}),
-    );
-
-    if (resp.statusCode != 201) {
-      throw Exception(
-          'Kanal konnte nicht erstellt werden (HTTP ${resp.statusCode})');
-    }
-    final decoded = jsonDecode(resp.body);
-    if (decoded is! Map) {
-      throw const FormatException('Ungültige Antwort beim Kanal-Aufbau.');
-    }
-    final channelId = decoded['channel_id'] is String
-        ? (decoded['channel_id'] as String).trim()
-        : '';
-    final joinSecret = decoded['join_secret'] is String
-        ? (decoded['join_secret'] as String).trim()
-        : '';
-    final ttlValue = decoded['ttl_seconds'];
-    final ttl = ttlValue is num ? ttlValue.toInt() : ttlSeconds;
-    if (channelId.isEmpty || joinSecret.isEmpty || ttl < 5 || ttl > 3600) {
-      throw const FormatException(
-        'Antwort beim Kanal-Aufbau enthält ungültige Daten.',
+    final keypairHandle = HybridHandshake.createKeypair();
+    Uint8List? inviteSecret;
+    try {
+      final hybridPublicBundle = HybridHandshake.publicBundle(keypairHandle);
+      inviteSecret = _secureRandomBytes(32);
+      final uri = Uri.parse('$baseUrl/channels');
+      final resp = await http.post(
+        uri,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'ttl_seconds': ttlSeconds}),
       );
-    }
 
-    return buildSession(
-      channelId: channelId,
-      joinSecret: joinSecret,
-      ttlSeconds: ttl,
-    );
+      if (resp.statusCode != 201) {
+        throw Exception(
+            'Kanal konnte nicht erstellt werden (HTTP ${resp.statusCode})');
+      }
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map) {
+        throw const FormatException('Ungültige Antwort beim Kanal-Aufbau.');
+      }
+      final channelId = decoded['channel_id'] is String
+          ? (decoded['channel_id'] as String).trim()
+          : '';
+      final joinSecret = decoded['join_secret'] is String
+          ? (decoded['join_secret'] as String).trim()
+          : '';
+      final ttlValue = decoded['ttl_seconds'];
+      final ttl = ttlValue is num ? ttlValue.toInt() : ttlSeconds;
+      if (channelId.isEmpty || joinSecret.isEmpty || ttl < 5 || ttl > 3600) {
+        throw const FormatException(
+          'Antwort beim Kanal-Aufbau enthält ungültige Daten.',
+        );
+      }
+
+      return buildSession(
+        channelId: channelId,
+        joinSecret: joinSecret,
+        ttlSeconds: ttl,
+        hybridPublicBundle: hybridPublicBundle,
+        inviteSecret: inviteSecret,
+        hybridKeypairHandle: keypairHandle,
+      );
+    } catch (_) {
+      inviteSecret?.fillRange(0, inviteSecret.length, 0);
+      HybridHandshake.freeKeypair(keypairHandle);
+      rethrow;
+    }
   }
 
   EphemeralChannelSession joinFromInvite(String invitePayload) {
@@ -969,6 +1431,10 @@ class RelayClient {
       invitePayload,
       baseUrl: baseUrl,
     );
+  }
+
+  void forgetSession(String channelId) {
+    _activeSessions.remove(channelId);
   }
 
   Future<void> closeChannel(String channelId) async {

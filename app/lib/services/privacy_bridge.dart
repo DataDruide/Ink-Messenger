@@ -83,4 +83,46 @@ class PrivacyBridge {
       return;
     }
   }
+
+  static Future<String?> loadScreenSaverVerifier() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Screen saver credentials require a native vault.');
+    }
+    final verifier =
+        await _channel.invokeMethod<String>('loadScreenSaverVerifier');
+    if (verifier != null && verifier.isEmpty) {
+      throw StateError('Stored screen saver verifier is empty.');
+    }
+    return verifier;
+  }
+
+  static Future<void> storeScreenSaverVerifier(String verifier) async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Screen saver credentials require a native vault.');
+    }
+    if (verifier.isEmpty) {
+      throw ArgumentError.value(verifier, 'verifier', 'Must not be empty.');
+    }
+    final stored = await _channel.invokeMethod<bool>(
+      'storeScreenSaverVerifier',
+      {'verifier': verifier},
+    );
+    if (stored != true) {
+      throw StateError('Native secure storage did not save the verifier.');
+    }
+  }
+
+  static Future<void> deleteScreenSaverVerifier() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Screen saver credentials require a native vault.');
+    }
+    final deleted =
+        await _channel.invokeMethod<bool>('deleteScreenSaverVerifier');
+    if (deleted != true) {
+      throw StateError('Native secure storage did not delete the verifier.');
+    }
+  }
 }

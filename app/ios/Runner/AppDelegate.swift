@@ -76,6 +76,48 @@ import Security
         } else {
           result(nil)
         }
+      case "storeScreenSaverVerifier":
+        guard let arguments = call.arguments as? [String: Any],
+              let verifier = arguments["verifier"] as? String,
+              !verifier.isEmpty,
+              let data = verifier.data(using: .utf8) else {
+          result(FlutterError(code: "invalid_verifier", message: nil, details: nil))
+          return
+        }
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_screensaver_verifier",
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attributes = query
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        attributes[kSecValueData as String] = data
+        result(SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess)
+      case "loadScreenSaverVerifier":
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_screensaver_verifier",
+          kSecReturnData as String: true,
+          kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess,
+           let data = item as? Data,
+           let verifier = String(data: data, encoding: .utf8) {
+          result(verifier)
+        } else if status == errSecItemNotFound {
+          result(nil)
+        } else {
+          result(FlutterError(code: "keychain_error", message: "Could not read screen saver verifier", details: status))
+        }
+      case "deleteScreenSaverVerifier":
+        let query: [String: Any] = [
+          kSecClass as String: kSecClassGenericPassword,
+          kSecAttrAccount as String: "shadowspeak_screensaver_verifier",
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        result(status == errSecSuccess || status == errSecItemNotFound)
       case "deleteIdentitySeed":
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
@@ -121,11 +163,15 @@ import Security
     let f2: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = shadowspeak_vault_unlock
     let f3: @convention(c) (UnsafePointer<CChar>?) -> Int32 = shadowspeak_vault_exists
     let f4: @convention(c) (UnsafePointer<CChar>?, UInt64, UInt64) -> Int32 = shadowspeak_vault_enforce_inactivity
+    let f5: @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<UInt8>?, UInt32, UnsafeMutablePointer<UInt32>?) -> Int32 = shadowspeak_screensaver_password_hash
+    let f6: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = shadowspeak_screensaver_password_verify
     if ProcessInfo.processInfo.environment["SHADOWSPEAK_FORCE_SYMBOL_CHECK"] == "NEVER_TRUE_RUNTIME_GUARD" {
       _ = f1(nil, nil, nil)
       _ = f2(nil, nil)
       _ = f3(nil)
       _ = f4(nil, 0, 0)
+      _ = f5(nil, nil, 0, nil)
+      _ = f6(nil, nil)
     }
   }
 }

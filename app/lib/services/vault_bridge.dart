@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -25,6 +26,20 @@ abstract class VaultController {
     required int nowUnixSecs,
   }) async =>
       false;
+  Future<String> hashScreenSaverPassword(String password) async =>
+      throw UnsupportedError('Screen saver password hashing is unavailable.');
+  Future<bool> verifyScreenSaverPassword(
+    String password,
+    String verifier,
+  ) async =>
+      throw UnsupportedError(
+          'Screen saver password verification is unavailable.');
+  Future<String?> loadScreenSaverVerifier() async =>
+      throw UnsupportedError('Screen saver secure storage is unavailable.');
+  Future<void> storeScreenSaverVerifier(String verifier) async =>
+      throw UnsupportedError('Screen saver secure storage is unavailable.');
+  Future<void> deleteScreenSaverVerifier() async =>
+      throw UnsupportedError('Screen saver secure storage is unavailable.');
 }
 
 typedef _VaultInitNative = Int32 Function(
@@ -61,6 +76,28 @@ typedef _VaultEnforceInactivityDart = int Function(
   int nowUnixSecs,
 );
 
+typedef _ScreenSaverPasswordHashNative = Int32 Function(
+  Pointer<Utf8> password,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+typedef _ScreenSaverPasswordHashDart = int Function(
+  Pointer<Utf8> password,
+  Pointer<Uint8> output,
+  int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _ScreenSaverPasswordVerifyNative = Int32 Function(
+  Pointer<Utf8> password,
+  Pointer<Utf8> verifier,
+);
+typedef _ScreenSaverPasswordVerifyDart = int Function(
+  Pointer<Utf8> password,
+  Pointer<Utf8> verifier,
+);
+
 class VaultBridge implements VaultController {
   final String? customVaultDir;
   DynamicLibrary? _lib;
@@ -68,6 +105,8 @@ class VaultBridge implements VaultController {
   late final _VaultUnlockDart _unlockVault;
   late final _VaultExistsDart _vaultExists;
   late final _VaultEnforceInactivityDart _enforceInactivity;
+  late final _ScreenSaverPasswordHashDart _hashScreenSaverPassword;
+  late final _ScreenSaverPasswordVerifyDart _verifyScreenSaverPassword;
 
   VaultBridge({this.customVaultDir});
 
@@ -136,6 +175,13 @@ class VaultBridge implements VaultController {
         'shadowspeak_vault_exists');
     _enforceInactivity = loaded.lookupFunction<_VaultEnforceInactivityNative,
         _VaultEnforceInactivityDart>('shadowspeak_vault_enforce_inactivity');
+    _hashScreenSaverPassword = loaded.lookupFunction<
+        _ScreenSaverPasswordHashNative,
+        _ScreenSaverPasswordHashDart>('shadowspeak_screensaver_password_hash');
+    _verifyScreenSaverPassword = loaded.lookupFunction<
+        _ScreenSaverPasswordVerifyNative, _ScreenSaverPasswordVerifyDart>(
+      'shadowspeak_screensaver_password_verify',
+    );
     _lib = loaded;
     return loaded;
   }
@@ -179,7 +225,11 @@ class VaultBridge implements VaultController {
     final realPtr = realPin.toNativeUtf8();
     final fakePtr = fakePin.toNativeUtf8();
     try {
-      return _initVault(dirPtr, realPtr, fakePtr) == 1;
+      final initialized = _initVault(dirPtr, realPtr, fakePtr) == 1;
+      if (initialized) {
+        await PrivacyBridge.deleteScreenSaverVerifier();
+      }
+      return initialized;
     } finally {
       calloc.free(dirPtr);
       calloc.free(realPtr);
@@ -226,4 +276,72 @@ class VaultBridge implements VaultController {
       calloc.free(dirPtr);
     }
   }
+
+  @override
+  Future<String> hashScreenSaverPassword(String password) async {
+    _openLibrary();
+    final passwordPtr = password.toNativeUtf8();
+    final outputPtr = calloc<Uint8>(512);
+    final outputLenPtr = calloc<Uint32>();
+    try {
+      final result = _hashScreenSaverPassword(
+        passwordPtr,
+        outputPtr,
+        512,
+        outputLenPtr,
+      );
+      final length = outputLenPtr.value;
+      if (result == -1) {
+        throw ArgumentError(
+            'Screen saver password must be 12-256 ASCII letters/digits and contain both.');
+      }
+      if (result != 1 || length == 0 || length > 512) {
+        throw StateError(
+            'Rust core could not create screen saver password verifier (code $result).');
+      }
+      return utf8.decode(outputPtr.asTypedList(length));
+    } finally {
+      final passwordByteLength = utf8.encode(password).length + 1;
+      passwordPtr
+          .cast<Uint8>()
+          .asTypedList(passwordByteLength)
+          .fillRange(0, passwordByteLength, 0);
+      calloc.free(passwordPtr);
+      calloc.free(outputPtr);
+      calloc.free(outputLenPtr);
+    }
+  }
+
+  @override
+  Future<bool> verifyScreenSaverPassword(
+    String password,
+    String verifier,
+  ) async {
+    _openLibrary();
+    final passwordPtr = password.toNativeUtf8();
+    final verifierPtr = verifier.toNativeUtf8();
+    try {
+      return _verifyScreenSaverPassword(passwordPtr, verifierPtr) == 1;
+    } finally {
+      final passwordByteLength = utf8.encode(password).length + 1;
+      passwordPtr
+          .cast<Uint8>()
+          .asTypedList(passwordByteLength)
+          .fillRange(0, passwordByteLength, 0);
+      calloc.free(passwordPtr);
+      calloc.free(verifierPtr);
+    }
+  }
+
+  @override
+  Future<String?> loadScreenSaverVerifier() =>
+      PrivacyBridge.loadScreenSaverVerifier();
+
+  @override
+  Future<void> storeScreenSaverVerifier(String verifier) =>
+      PrivacyBridge.storeScreenSaverVerifier(verifier);
+
+  @override
+  Future<void> deleteScreenSaverVerifier() =>
+      PrivacyBridge.deleteScreenSaverVerifier();
 }

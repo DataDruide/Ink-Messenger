@@ -76,6 +76,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
             ),
             const SizedBox(height: 20),
             TextField(
+              key: const ValueKey('real-pin-input'),
               controller: _realPinController,
               obscureText: true,
               keyboardType: TextInputType.number,
@@ -86,6 +87,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: const ValueKey('fake-pin-input'),
               controller: _fakePinController,
               obscureText: true,
               keyboardType: TextInputType.number,

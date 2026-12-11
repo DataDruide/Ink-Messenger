@@ -9,7 +9,7 @@ enum ShadowMenuAction {
   openContacts,
   toggleEpochRotation,
   closeChannel,
-  simulateInactivityWipe,
+  simulateScreenSaver,
   lockApp,
 }
 
@@ -170,10 +170,10 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
             const PopupMenuDivider(height: 8),
             _buildItem(
-              value: ShadowMenuAction.simulateInactivityWipe,
+              value: ShadowMenuAction.simulateScreenSaver,
               icon: Icons.timer_off_outlined,
               iconColor: MysticPalette.crimsonRune,
-              label: 'Inaktivitäts-Schutz testen',
+              label: 'Bildschirmschoner testen',
             ),
             _buildItem(
               value: ShadowMenuAction.lockApp,

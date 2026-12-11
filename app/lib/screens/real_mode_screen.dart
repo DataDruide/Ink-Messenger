@@ -97,7 +97,7 @@ class RealModeScreen extends StatefulWidget {
     this.realPin,
     this.relayClient,
     this.contactStore,
-    this.inactivityThresholdSecs = 60,
+    this.inactivityThresholdSecs = 120,
   });
 
   @override
@@ -111,6 +111,12 @@ class _RealModeScreenState extends State<RealModeScreen>
   final TextEditingController _messageController = TextEditingController();
   final TextEditingController _aliasController =
       TextEditingController(text: 'Mein Name');
+  final TextEditingController _screenSaverPasswordController =
+      TextEditingController();
+  final TextEditingController _screenSaverConfirmationController =
+      TextEditingController();
+  final TextEditingController _screenSaverUnlockController =
+      TextEditingController();
   final List<String> _feedItems = [];
   final Set<String> _seenDigests = {};
   StreamSubscription<DecodedRelayFrame>? _frameSub;
@@ -121,30 +127,36 @@ class _RealModeScreenState extends State<RealModeScreen>
   bool _rotateOnSend = true;
   bool _showTechnicalDetails = false;
   int _selectedSection = 0; // 0 Dashboard, 1 Chat, 2 Kontakte, 3 Einstellungen
-  late int _lastActivityUnixSecs;
-  Timer? _inactivityTimer;
+  late final VaultController _controller;
+  Timer? _screenSaverTimer;
   bool _isLocked = false;
+  bool _isScreenSaverVisible = false;
+  bool _isLoadingScreenSaverVerifier = true;
+  bool _needsScreenSaverSetup = false;
+  bool _isSavingScreenSaverPassword = false;
+  bool _isVerifyingScreenSaverPassword = false;
+  String? _screenSaverVerifier;
+  String? _screenSaverError;
+  String? _screenSaverLoadError;
+  OverlayEntry? _screenSaverOverlayEntry;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     PrivacyBridge.setSecureMode(true);
+    _controller = widget.controller ?? VaultBridge();
     _relay = widget.relayClient ?? RelayClient();
     _contactStore =
         widget.contactStore ?? ContactStore(vaultPin: widget.realPin);
-    _lastActivityUnixSecs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    _inactivityTimer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => _checkInactivity(),
-    );
+    _loadScreenSaverVerifier();
     _initRealContacts();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _checkInactivity();
+      _scheduleScreenSaver();
       return;
     }
     if (state == AppLifecycleState.paused ||
@@ -156,8 +168,8 @@ class _RealModeScreenState extends State<RealModeScreen>
 
   void _lockWhenAppLeavesForeground() {
     if (_isLocked || !mounted) return;
-    _isLocked = true;
-    _inactivityTimer?.cancel();
+    setState(() => _isLocked = true);
+    _screenSaverTimer?.cancel();
     _frameSub?.cancel();
     _encryptedSession?.close();
     _contactStore.lock();
@@ -178,7 +190,343 @@ class _RealModeScreenState extends State<RealModeScreen>
   }
 
   void _touchActivity() {
-    _lastActivityUnixSecs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (_isScreenSaverVisible || _isLocked) return;
+    _scheduleScreenSaver();
+  }
+
+  bool get _screenSaverSetupBlocksScreen =>
+      _isLoadingScreenSaverVerifier ||
+      _needsScreenSaverSetup ||
+      _screenSaverLoadError != null;
+
+  void _scheduleScreenSaver() {
+    _screenSaverTimer?.cancel();
+    if (_isLocked ||
+        _isScreenSaverVisible ||
+        _screenSaverSetupBlocksScreen ||
+        _screenSaverVerifier == null) {
+      return;
+    }
+    _screenSaverTimer = Timer(
+      Duration(seconds: widget.inactivityThresholdSecs),
+      _showScreenSaver,
+    );
+  }
+
+  Future<void> _loadScreenSaverVerifier() async {
+    if (!_isLoadingScreenSaverVerifier) {
+      setState(() {
+        _isLoadingScreenSaverVerifier = true;
+        _screenSaverLoadError = null;
+      });
+    }
+    try {
+      final verifier = await _controller.loadScreenSaverVerifier();
+      if (verifier != null && verifier.isEmpty) {
+        throw StateError(
+            'Der gespeicherte Bildschirmschoner-Verifier ist leer.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _screenSaverVerifier = verifier;
+        _needsScreenSaverSetup = verifier == null;
+        _isLoadingScreenSaverVerifier = false;
+        _screenSaverLoadError = null;
+      });
+      _scheduleScreenSaver();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingScreenSaverVerifier = false;
+        _screenSaverLoadError =
+            'Sichere Zugangsdaten konnten nicht geladen werden: $error';
+      });
+    }
+  }
+
+  bool _isValidScreenSaverPassword(String password) {
+    return password.length >= 12 &&
+        password.length <= 256 &&
+        RegExp(r'^[A-Za-z0-9]+$').hasMatch(password) &&
+        RegExp(r'[A-Za-z]').hasMatch(password) &&
+        RegExp(r'[0-9]').hasMatch(password);
+  }
+
+  Future<void> _saveScreenSaverPassword() async {
+    final password = _screenSaverPasswordController.text;
+    final confirmation = _screenSaverConfirmationController.text;
+    if (!_isValidScreenSaverPassword(password)) {
+      setState(() {
+        _screenSaverError =
+            'Verwende 12 bis 256 Zeichen mit Buchstaben (A-Z, a-z) und Ziffern (0-9).';
+      });
+      return;
+    }
+    if (password != confirmation) {
+      setState(
+          () => _screenSaverError = 'Die Passwörter stimmen nicht überein.');
+      return;
+    }
+
+    setState(() {
+      _isSavingScreenSaverPassword = true;
+      _screenSaverError = null;
+    });
+    try {
+      final verifier = await _controller.hashScreenSaverPassword(password);
+      await _controller.storeScreenSaverVerifier(verifier);
+      if (!mounted) return;
+      setState(() {
+        _screenSaverVerifier = verifier;
+        _needsScreenSaverSetup = false;
+        _screenSaverError = null;
+      });
+      _scheduleScreenSaver();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _screenSaverError =
+            'Bildschirmschoner-Passwort konnte nicht sicher gespeichert werden: $error';
+      });
+    } finally {
+      _screenSaverPasswordController.clear();
+      _screenSaverConfirmationController.clear();
+      if (mounted) {
+        setState(() => _isSavingScreenSaverPassword = false);
+      }
+    }
+  }
+
+  Future<void> _unlockScreenSaver() async {
+    final password = _screenSaverUnlockController.text;
+    final verifier = _screenSaverVerifier;
+    if (password.isEmpty ||
+        verifier == null ||
+        _isVerifyingScreenSaverPassword) {
+      return;
+    }
+    setState(() {
+      _isVerifyingScreenSaverPassword = true;
+      _screenSaverError = null;
+    });
+    try {
+      final verified =
+          await _controller.verifyScreenSaverPassword(password, verifier);
+      if (!mounted) return;
+      if (verified) {
+        _removeScreenSaverOverlay();
+        setState(() {
+          _isScreenSaverVisible = false;
+          _screenSaverError = null;
+        });
+        _scheduleScreenSaver();
+      } else {
+        setState(() => _screenSaverError = 'Das Passwort ist falsch.');
+        _screenSaverOverlayEntry?.markNeedsBuild();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _screenSaverError = 'Passwort konnte nicht verifiziert werden: $error';
+      });
+      _screenSaverOverlayEntry?.markNeedsBuild();
+    } finally {
+      _screenSaverUnlockController.clear();
+      if (mounted) {
+        setState(() => _isVerifyingScreenSaverPassword = false);
+        _screenSaverOverlayEntry?.markNeedsBuild();
+      }
+    }
+  }
+
+  Widget _buildScreenSaverSetupOverlay() {
+    final isLoading = _isLoadingScreenSaverVerifier;
+    final hasLoadError =
+        !_needsScreenSaverSetup && _screenSaverLoadError != null;
+    return Positioned.fill(
+      child: Material(
+        color: MysticPalette.abyss,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(
+                      Icons.shield_moon_outlined,
+                      size: 52,
+                      color: MysticPalette.emberGold,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      isLoading
+                          ? 'Sicherheitsdaten werden geladen'
+                          : hasLoadError
+                              ? 'Sicherer Zugriff nicht verfügbar'
+                              : 'Bildschirmschoner einrichten',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      isLoading
+                          ? 'Der Real-Modus bleibt gesperrt, bis der sichere Speicher geprüft wurde.'
+                          : hasLoadError
+                              ? 'Der Real-Modus bleibt gesperrt, bis sichere Zugangsdaten geladen werden können.'
+                              : 'Lege ein separates Passwort fest. Nach ${widget.inactivityThresholdSecs} Sekunden ohne Eingabe wird es zum Entsperren benötigt.',
+                      textAlign: TextAlign.center,
+                    ),
+                    if (!isLoading && !hasLoadError) ...[
+                      const SizedBox(height: 20),
+                      TextField(
+                        key: const ValueKey('screen-saver-password'),
+                        controller: _screenSaverPasswordController,
+                        obscureText: true,
+                        keyboardType: TextInputType.visiblePassword,
+                        textCapitalization: TextCapitalization.none,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.next,
+                        onChanged: (_) => _touchActivity(),
+                        decoration: const InputDecoration(
+                          labelText: 'Neues Bildschirmschoner-Passwort',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('screen-saver-confirmation'),
+                        controller: _screenSaverConfirmationController,
+                        obscureText: true,
+                        keyboardType: TextInputType.visiblePassword,
+                        textCapitalization: TextCapitalization.none,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.done,
+                        onChanged: (_) => _touchActivity(),
+                        onSubmitted: (_) => _saveScreenSaverPassword(),
+                        decoration: const InputDecoration(
+                          labelText: 'Passwort bestätigen',
+                        ),
+                      ),
+                    ],
+                    if (_screenSaverError != null ||
+                        _screenSaverLoadError != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        hasLoadError
+                            ? _screenSaverLoadError!
+                            : _screenSaverError!,
+                        textAlign: TextAlign.center,
+                        style:
+                            const TextStyle(color: MysticPalette.crimsonRune),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    if (isLoading)
+                      const Center(child: CircularProgressIndicator())
+                    else if (hasLoadError)
+                      FilledButton(
+                        onPressed: _loadScreenSaverVerifier,
+                        child: const Text('Erneut versuchen'),
+                      )
+                    else
+                      FilledButton(
+                        key: const ValueKey('screen-saver-setup-submit'),
+                        onPressed: _isSavingScreenSaverPassword
+                            ? null
+                            : _saveScreenSaverPassword,
+                        child: _isSavingScreenSaverPassword
+                            ? const CircularProgressIndicator()
+                            : const Text('Passwort sicher speichern'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScreenSaverOverlay() {
+    return Positioned.fill(
+      child: PopScope(
+        canPop: false,
+        child: Material(
+          color: MysticPalette.abyss,
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image.asset(
+                        'assets/images/shadowspeak_logo.png',
+                        width: 96,
+                        height: 96,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.shield_moon_outlined,
+                          size: 72,
+                          color: MysticPalette.emberGold,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        'Sitzung geschützt',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Gib dein separates Bildschirmschoner-Passwort ein, um fortzufahren.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      TextField(
+                        key: const ValueKey('screen-saver-unlock'),
+                        controller: _screenSaverUnlockController,
+                        obscureText: true,
+                        keyboardType: TextInputType.visiblePassword,
+                        textCapitalization: TextCapitalization.none,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.done,
+                        onChanged: (_) => _touchActivity(),
+                        onSubmitted: (_) => _unlockScreenSaver(),
+                        decoration: InputDecoration(
+                          labelText: 'Bildschirmschoner-Passwort',
+                          errorText: _screenSaverError,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          key: const ValueKey('screen-saver-unlock-submit'),
+                          onPressed: _isVerifyingScreenSaverPassword
+                              ? null
+                              : _unlockScreenSaver,
+                          child: _isVerifyingScreenSaverPassword
+                              ? const CircularProgressIndicator()
+                              : const Text('Entsperren'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _scheduleClipboardCleanup() {
@@ -188,9 +536,11 @@ class _RealModeScreenState extends State<RealModeScreen>
   }
 
   Future<void> _lockRealMode() async {
-    _isLocked = true;
+    if (!_isLocked) {
+      setState(() => _isLocked = true);
+    }
     PrivacyBridge.setSecureMode(false);
-    _inactivityTimer?.cancel();
+    _screenSaverTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     await _frameSub?.cancel();
     await _encryptedSession?.close();
@@ -201,11 +551,19 @@ class _RealModeScreenState extends State<RealModeScreen>
   @override
   void dispose() {
     PrivacyBridge.setSecureMode(false);
-    _inactivityTimer?.cancel();
+    _screenSaverTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _frameSub?.cancel();
+    unawaited(_encryptedSession?.close());
     _messageController.dispose();
     _aliasController.dispose();
+    _screenSaverPasswordController.clear();
+    _screenSaverConfirmationController.clear();
+    _screenSaverUnlockController.clear();
+    _screenSaverPasswordController.dispose();
+    _screenSaverConfirmationController.dispose();
+    _screenSaverUnlockController.dispose();
+    _removeScreenSaverOverlay();
     super.dispose();
   }
 
@@ -234,18 +592,55 @@ class _RealModeScreenState extends State<RealModeScreen>
 
     _frameSub = encSession.incomingFrames.listen((frame) {
       if (!mounted) return;
-      _touchActivity();
       final digest = _frameDigest(frame.aad, frame.payload);
       setState(() {
         _recordFeedLine(digest, '[${frame.aad}] ${frame.payloadAsText}');
       });
+    }, onError: (Object error) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Relay-Nachricht verworfen: $error';
+      });
     });
 
-    if (!mounted) return;
+    if (!mounted) {
+      await encSession.close();
+      return;
+    }
     setState(() {
       _encryptedSession = encSession;
       _statusMessage = initialStatus;
     });
+    unawaited(_completeHandshake(encSession));
+  }
+
+  Future<void> _completeHandshake(EncryptedRelaySession session) async {
+    try {
+      await session.establishHandshake(
+        timeout: Duration(seconds: session.session.ttlSeconds),
+      );
+      if (!mounted || !identical(_encryptedSession, session)) return;
+      setState(() {
+        _statusMessage =
+            'Chat verschlüsselt und bereit (${session.session.channelId.substring(0, 8)}…). '
+            'Der Einladungsschlüssel wurde bestätigt.';
+      });
+    } catch (error) {
+      var failure = '$error';
+      try {
+        await session.close();
+      } catch (cleanupError) {
+        failure = '$failure; Sitzungsbereinigung fehlgeschlagen: $cleanupError';
+      }
+      _relay.forgetSession(session.session.channelId);
+      if (!mounted || !identical(_encryptedSession, session)) return;
+      await _frameSub?.cancel();
+      setState(() {
+        _encryptedSession = null;
+        _frameSub = null;
+        _statusMessage = 'Handshake fehlgeschlagen: $failure';
+      });
+    }
   }
 
   Future<void> _openChannel({String? forContactId}) async {
@@ -255,8 +650,9 @@ class _RealModeScreenState extends State<RealModeScreen>
       _statusMessage = 'Erstelle geschützten Kurzzeit-Chat...';
     });
 
+    EphemeralChannelSession? session;
     try {
-      final session = await _relay.createChannel(ttlSeconds: 30);
+      session = await _relay.createChannel(ttlSeconds: 30);
       if (forContactId != null) {
         await _contactStore.attachChannelInvite(
           forContactId,
@@ -266,12 +662,16 @@ class _RealModeScreenState extends State<RealModeScreen>
       await _attachSession(
         session,
         initialStatus:
-            'Chat aktiv (${session.channelId.substring(0, 8)}…) · Selbstlöschung nach ${session.ttlSeconds}s ohne Aktivität · Epoch ${encEpoch(0)}',
+            'Einladung bereit · Warte auf Gegenstelle und bestätigten Hybrid-Handshake…',
       );
       if (mounted) {
         setState(() => _selectedSection = 1);
       }
     } catch (e) {
+      if (session != null && !identical(_encryptedSession?.session, session)) {
+        session.dispose();
+        _relay.forgetSession(session.channelId);
+      }
       if (!mounted) return;
       setState(() {
         _statusMessage = 'Hinweis zur Verbindung: $e';
@@ -288,6 +688,16 @@ class _RealModeScreenState extends State<RealModeScreen>
   Future<void> _copyInvite() async {
     final current = _encryptedSession;
     if (current == null) return;
+    if (!current.session.canShareInvite) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Diese Einladung ist bereits verwendet oder nicht mehr teilbar.',
+          ),
+        ),
+      );
+      return;
+    }
     _touchActivity();
     await Clipboard.setData(
         ClipboardData(text: current.session.encodeInvitePayload()));
@@ -295,8 +705,9 @@ class _RealModeScreenState extends State<RealModeScreen>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content:
-            Text('Einladung kopiert – füge sie auf dem anderen Gerät ein.'),
+        content: Text(
+          'Einladung kopiert. Sie ist ein Zugangsschlüssel – nur vertraulich teilen.',
+        ),
       ),
     );
   }
@@ -307,17 +718,21 @@ class _RealModeScreenState extends State<RealModeScreen>
       _statusMessage = 'Verbinde mit dem Chat...';
     });
 
+    EphemeralChannelSession? session;
     try {
-      final session = _relay.joinFromInvite(rawInvite);
+      session = _relay.joinFromInvite(rawInvite);
       await _attachSession(
         session,
-        initialStatus:
-            'Verbunden (${session.channelId.substring(0, 8)}…) · Selbstlöschung nach ${session.ttlSeconds}s ohne Aktivität',
+        initialStatus: 'Invite geprüft · Hybrid-Handshake wird bestätigt…',
       );
       if (mounted) {
         setState(() => _selectedSection = 1);
       }
     } catch (e) {
+      if (session != null && !identical(_encryptedSession?.session, session)) {
+        session.dispose();
+        _relay.forgetSession(session.channelId);
+      }
       if (!mounted) return;
       setState(() {
         _statusMessage = 'Beitritt nicht möglich: $e';
@@ -362,6 +777,7 @@ class _RealModeScreenState extends State<RealModeScreen>
               controller: inviteController,
               maxLines: 4,
               onChanged: (value) {
+                _touchActivity();
                 final cleaned = _sanitizeInviteText(value);
                 if (cleaned != value) {
                   inviteController.value = TextEditingValue(
@@ -373,7 +789,7 @@ class _RealModeScreenState extends State<RealModeScreen>
               decoration: const InputDecoration(
                 labelText: 'Einladungscode',
                 hintText:
-                    '{"v":1,"channel_id":"...","join_secret":"...","ttl_seconds":30}',
+                    '{"v":2,"channel_id":"…","join_secret":"…","ttl_seconds":30,"hybrid_public_bundle":"…","invite_secret":"…"}',
               ),
             ),
             const SizedBox(height: 8),
@@ -427,15 +843,19 @@ class _RealModeScreenState extends State<RealModeScreen>
 
   Future<void> _copyMyContactInvite({bool openFreshChannel = false}) async {
     _touchActivity();
-    String? channelInvite = _encryptedSession?.session.encodeInvitePayload();
+    final activeSession = _encryptedSession;
+    String? channelInvite = activeSession?.session.canShareInvite == true
+        ? activeSession!.session.encodeInvitePayload()
+        : null;
 
     if (openFreshChannel) {
+      EphemeralChannelSession? session;
       setState(() {
         _busy = true;
         _statusMessage = 'Erstelle neuen Chat für deine Kontakteinladung...';
       });
       try {
-        final session = await _relay.createChannel(ttlSeconds: 30);
+        session = await _relay.createChannel(ttlSeconds: 30);
         await _attachSession(
           session,
           initialStatus:
@@ -443,6 +863,11 @@ class _RealModeScreenState extends State<RealModeScreen>
         );
         channelInvite = session.encodeInvitePayload();
       } catch (e) {
+        if (session != null &&
+            !identical(_encryptedSession?.session, session)) {
+          session.dispose();
+          _relay.forgetSession(session.channelId);
+        }
         if (!mounted) return;
         setState(() {
           _busy = false;
@@ -543,7 +968,10 @@ class _RealModeScreenState extends State<RealModeScreen>
                   TextField(
                     controller: rawController,
                     maxLines: 4,
-                    onChanged: (_) => refreshPreview(setModalState),
+                    onChanged: (_) {
+                      _touchActivity();
+                      refreshPreview(setModalState);
+                    },
                     decoration: const InputDecoration(
                       labelText: 'Kontakteinladung',
                     ),
@@ -565,6 +993,7 @@ class _RealModeScreenState extends State<RealModeScreen>
                   ),
                   TextField(
                     controller: aliasOverrideController,
+                    onChanged: (_) => _touchActivity(),
                     decoration: const InputDecoration(
                       labelText: 'Name / Spitzname',
                     ),
@@ -671,6 +1100,12 @@ class _RealModeScreenState extends State<RealModeScreen>
     final enc = _encryptedSession;
     final text = _messageController.text.trim();
     if (enc == null || text.isEmpty) return;
+    if (!enc.isReady) {
+      setState(() {
+        _statusMessage = 'Nachrichten sind erst nach dem Handshake verfügbar.';
+      });
+      return;
+    }
 
     _touchActivity();
     setState(() => _busy = true);
@@ -725,48 +1160,38 @@ class _RealModeScreenState extends State<RealModeScreen>
     });
   }
 
-  Future<void> _checkInactivity() async {
-    final ctrl = widget.controller;
-    if (ctrl == null || _busy) return;
-    final nowSecs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    try {
-      final wiped = await ctrl.enforceInactivity(
-        lastActivityUnixSecs: _lastActivityUnixSecs,
-        nowUnixSecs: nowSecs,
-      );
-      if (wiped && mounted) {
-        await _lockRealMode();
-      }
-    } catch (_) {
-      // Der nächste Lifecycle-/Timer-Zyklus versucht den Wipe erneut.
-    }
+  void _simulateScreenSaver() {
+    if (_screenSaverVerifier == null || _screenSaverSetupBlocksScreen) return;
+    _showScreenSaver();
   }
 
-  Future<void> _simulateInactivityWipe() async {
-    final ctrl = widget.controller;
-    if (ctrl == null) {
-      await _lockRealMode();
+  void _showScreenSaver() {
+    if (_isScreenSaverVisible || !mounted || _screenSaverVerifier == null) {
       return;
     }
+    _screenSaverTimer?.cancel();
+    setState(() {
+      _isScreenSaverVisible = true;
+      _screenSaverError = null;
+    });
+    final entry = OverlayEntry(builder: (_) => _buildScreenSaverOverlay());
+    _screenSaverOverlayEntry = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
+  }
 
-    setState(() => _busy = true);
-    try {
-      final nowSecs =
-          _lastActivityUnixSecs + widget.inactivityThresholdSecs + 1;
-      await ctrl.enforceInactivity(
-        lastActivityUnixSecs: _lastActivityUnixSecs,
-        nowUnixSecs: nowSecs,
-      );
-      if (!mounted) return;
-      setState(() => _busy = false);
-      await _lockRealMode();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Inaktivitäts-Check Fehler: $e';
-      });
+  void _removeScreenSaverOverlay() {
+    final entry = _screenSaverOverlayEntry;
+    if (entry == null) return;
+    _screenSaverOverlayEntry = null;
+    entry.remove();
+    entry.dispose();
+  }
+
+  KeyEventResult _recordKeyboardActivity(KeyEvent event) {
+    if (event is KeyDownEvent) {
+      _touchActivity();
     }
+    return KeyEventResult.ignored;
   }
 
   Future<void> _handleMenuAction(ShadowMenuAction action) async {
@@ -791,8 +1216,8 @@ class _RealModeScreenState extends State<RealModeScreen>
       case ShadowMenuAction.closeChannel:
         await _closeActiveChannel();
         break;
-      case ShadowMenuAction.simulateInactivityWipe:
-        await _simulateInactivityWipe();
+      case ShadowMenuAction.simulateScreenSaver:
+        _simulateScreenSaver();
         break;
       case ShadowMenuAction.lockApp:
         await _lockRealMode();
@@ -889,7 +1314,13 @@ class _RealModeScreenState extends State<RealModeScreen>
               Expanded(
                 child: TextField(
                   controller: _messageController,
-                  onSubmitted: (_) => _sendMessage(),
+                  enabled: _encryptedSession?.isReady ?? false,
+                  onChanged: (_) => _touchActivity(),
+                  onSubmitted: (_) {
+                    if (_encryptedSession?.isReady == true) {
+                      _sendMessage();
+                    }
+                  },
                   decoration: const InputDecoration(
                     labelText: 'Nachricht schreiben…',
                   ),
@@ -897,7 +1328,9 @@ class _RealModeScreenState extends State<RealModeScreen>
               ),
               const SizedBox(width: 8),
               FilledButton(
-                onPressed: _busy ? null : _sendMessage,
+                onPressed: _busy || _encryptedSession?.isReady != true
+                    ? null
+                    : _sendMessage,
                 child: const Text('Senden'),
               ),
             ],
@@ -958,6 +1391,7 @@ class _RealModeScreenState extends State<RealModeScreen>
                 const SizedBox(height: 8),
                 TextField(
                   controller: _aliasController,
+                  onChanged: (_) => _touchActivity(),
                   decoration: const InputDecoration(
                     labelText: 'Dein Name für die Einladung',
                   ),
@@ -1170,7 +1604,7 @@ class _RealModeScreenState extends State<RealModeScreen>
                 const SizedBox(height: 8),
                 _ProtectionRow(
                   icon: Icons.timer_outlined,
-                  label: 'Inaktivitäts-Schutz',
+                  label: 'Bildschirmschoner',
                   value: '${widget.inactivityThresholdSecs}s',
                 ),
                 const SizedBox(height: 8),
@@ -1243,12 +1677,12 @@ class _RealModeScreenState extends State<RealModeScreen>
               Icons.timer_off_outlined,
               color: MysticPalette.crimsonRune,
             ),
-            title: const Text('Inaktivitäts-Schutz testen'),
+            title: const Text('Bildschirmschoner testen'),
             subtitle: Text(
-              'Schwellwert: ${widget.inactivityThresholdSecs} Sekunden',
+              'Passwort erforderlich · nach ${widget.inactivityThresholdSecs} Sekunden Inaktivität',
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: _busy ? null : _simulateInactivityWipe,
+            onTap: _busy ? null : _simulateScreenSaver,
           ),
         ),
         const SizedBox(height: 12),
@@ -1280,68 +1714,89 @@ class _RealModeScreenState extends State<RealModeScreen>
       3: 'Einstellungen',
     };
 
-    return Scaffold(
-      appBar: ShadowAppBar(
-        title: titles[_selectedSection]!,
-        subtitle: 'Privatsphäre aktiv · Selbstlöschend',
-        hasActiveChannel: hasSession,
-        rotateOnSend: _rotateOnSend,
-        busy: _busy,
-        onAction: _handleMenuAction,
-      ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              MysticPalette.arcaneIndigo,
-              MysticPalette.abyss,
-            ],
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: IndexedStack(
-            index: _selectedSection,
+    return PopScope(
+      canPop: _isLocked ||
+          (!_isScreenSaverVisible && !_screenSaverSetupBlocksScreen),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _touchActivity(),
+        onPointerMove: (_) => _touchActivity(),
+        onPointerSignal: (_) => _touchActivity(),
+        child: Focus(
+          onKeyEvent: (_, event) => _recordKeyboardActivity(event),
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              _buildDashboard(hasSession),
-              _buildChatTab(hasSession),
-              _buildContactsTab(),
-              _buildSettingsTab(),
+              Scaffold(
+                appBar: ShadowAppBar(
+                  title: titles[_selectedSection]!,
+                  subtitle: 'Privatsphäre aktiv · Selbstlöschend',
+                  hasActiveChannel: hasSession,
+                  rotateOnSend: _rotateOnSend,
+                  busy: _busy,
+                  onAction: _handleMenuAction,
+                ),
+                body: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        MysticPalette.arcaneIndigo,
+                        MysticPalette.abyss,
+                      ],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: IndexedStack(
+                      index: _selectedSection,
+                      children: [
+                        _buildDashboard(hasSession),
+                        _buildChatTab(hasSession),
+                        _buildContactsTab(),
+                        _buildSettingsTab(),
+                      ],
+                    ),
+                  ),
+                ),
+                bottomNavigationBar: NavigationBar(
+                  selectedIndex: _selectedSection,
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                  onDestinationSelected: (index) {
+                    _touchActivity();
+                    setState(() => _selectedSection = index);
+                  },
+                  destinations: [
+                    const NavigationDestination(
+                      icon: Icon(Icons.dashboard_outlined),
+                      selectedIcon: Icon(Icons.dashboard_rounded),
+                      label: 'Dashboard',
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.chat_bubble_outline_rounded),
+                      selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                      label: hasSession ? 'Chat aktiv' : 'Chat',
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.people_outline_rounded),
+                      selectedIcon: const Icon(Icons.people_rounded),
+                      label:
+                          'Kontakte${contactCount > 0 ? ' ($contactCount)' : ''}',
+                    ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.settings_outlined),
+                      selectedIcon: Icon(Icons.settings_rounded),
+                      label: 'Einstellungen',
+                    ),
+                  ],
+                ),
+              ),
+              if (_screenSaverSetupBlocksScreen)
+                _buildScreenSaverSetupOverlay(),
             ],
           ),
         ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedSection,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        onDestinationSelected: (index) {
-          _touchActivity();
-          setState(() => _selectedSection = index);
-        },
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Dashboard',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.chat_bubble_outline_rounded),
-            selectedIcon: const Icon(Icons.chat_bubble_rounded),
-            label: hasSession ? 'Chat aktiv' : 'Chat',
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.people_outline_rounded),
-            selectedIcon: const Icon(Icons.people_rounded),
-            label: 'Kontakte${contactCount > 0 ? ' ($contactCount)' : ''}',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Einstellungen',
-          ),
-        ],
       ),
     );
   }

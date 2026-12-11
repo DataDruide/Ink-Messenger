@@ -312,3 +312,23 @@ fn verify_pin(pin: &str, encoded_hash: &str) -> bool {
         .verify_password(pin.as_bytes(), &parsed)
         .is_ok()
 }
+
+pub fn hash_screensaver_password(password: &str) -> Result<String, VaultError> {
+    if !is_valid_screensaver_password(password) {
+        return Err(VaultError::InvalidPin);
+    }
+    hash_pin(password)
+}
+
+pub fn verify_screensaver_password(password: &str, encoded_hash: &str) -> bool {
+    is_valid_screensaver_password(password) && verify_pin(password, encoded_hash)
+}
+
+fn is_valid_screensaver_password(password: &str) -> bool {
+    let bytes = password.as_bytes();
+    bytes.len() >= 12
+        && bytes.len() <= 256
+        && bytes.iter().all(u8::is_ascii_alphanumeric)
+        && bytes.iter().any(u8::is_ascii_alphabetic)
+        && bytes.iter().any(u8::is_ascii_digit)
+}

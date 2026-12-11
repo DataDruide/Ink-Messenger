@@ -245,7 +245,8 @@ class _PinGateScreenState extends State<PinGateScreen> {
         );
         await _refreshVaultState();
       } else if (mode == PinMode.decoy) {
-        PrivacyBridge.deleteIdentitySeed();
+        await widget.controller.deleteScreenSaverVerifier();
+        await PrivacyBridge.deleteIdentitySeed();
         await _refreshVaultState();
         if (!mounted) return;
         await Navigator.of(context).push(
@@ -340,6 +341,7 @@ class _PinGateScreenState extends State<PinGateScreen> {
               ],
               const SizedBox(height: 16),
               TextField(
+                key: const ValueKey('pin-gate-input'),
                 controller: _pinController,
                 obscureText: true,
                 keyboardType: TextInputType.number,

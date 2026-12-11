@@ -81,6 +81,61 @@ class MainActivity : FlutterActivity() {
                         result.error("keystore_error", error.message, null)
                     }
                 }
+                "storeScreenSaverVerifier" -> {
+                    val verifier = call.argument<String>("verifier")
+                    if (verifier.isNullOrEmpty()) {
+                        result.error(
+                            "invalid_verifier",
+                            "Missing screen saver verifier",
+                            null,
+                        )
+                    } else {
+                        try {
+                            val prefs = getSharedPreferences(
+                                "shadowspeak_secure",
+                                Context.MODE_PRIVATE,
+                            )
+                            val encrypted = encryptScreenSaverVerifier(verifier)
+                            result.success(
+                                prefs.edit()
+                                    .putString("screen_saver_verifier", encrypted)
+                                    .commit(),
+                            )
+                        } catch (error: Exception) {
+                            result.error("keystore_error", error.message, null)
+                        }
+                    }
+                }
+                "loadScreenSaverVerifier" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val encrypted = prefs.getString("screen_saver_verifier", null)
+                        result.success(
+                            encrypted?.let { decryptScreenSaverVerifier(it) }
+                        )
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
+                "deleteScreenSaverVerifier" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val removed =
+                            prefs.edit().remove("screen_saver_verifier").commit()
+                        val store = KeyStore.getInstance("AndroidKeyStore")
+                        store.load(null)
+                        store.deleteEntry("shadowspeak_screensaver_key")
+                        result.success(removed)
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
                 "deleteIdentitySeed" -> {
                     val prefs = getSharedPreferences(
                         "shadowspeak_secure",
@@ -101,10 +156,18 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun identityKey(): SecretKey {
+        return keyForAlias("shadowspeak_identity_key")
+    }
+
+    private fun screenSaverKey(): SecretKey {
+        return keyForAlias("shadowspeak_screensaver_key")
+    }
+
+    private fun keyForAlias(alias: String): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore")
         keyStore.load(null)
         val existing = keyStore.getKey(
-            "shadowspeak_identity_key",
+            alias,
             null,
         ) as? SecretKey
         if (existing != null) return existing
@@ -115,7 +178,7 @@ class MainActivity : FlutterActivity() {
         )
         generator.init(
             KeyGenParameterSpec.Builder(
-                "shadowspeak_identity_key",
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -135,18 +198,33 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun decryptIdentitySeed(encoded: String): String {
+        return decryptValue(encoded, identityKey(), "encrypted identity seed")
+    }
+
+    private fun encryptScreenSaverVerifier(verifier: String): String {
+        return encryptValue(verifier, screenSaverKey())
+    }
+
+    private fun decryptScreenSaverVerifier(encoded: String): String {
+        return decryptValue(encoded, screenSaverKey(), "screen saver verifier")
+    }
+
+    private fun encryptValue(value: String, key: SecretKey): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptValue(encoded: String, key: SecretKey, description: String): String {
         val combined = Base64.decode(encoded, Base64.NO_WRAP)
         if (combined.size < 28) {
-            throw IllegalArgumentException("Invalid encrypted identity seed")
+            throw IllegalArgumentException("Invalid $description")
         }
         val iv = combined.copyOfRange(0, 12)
         val encrypted = combined.copyOfRange(12, combined.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            identityKey(),
-            GCMParameterSpec(128, iv),
-        )
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
 }

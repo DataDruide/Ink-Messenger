@@ -20,10 +20,18 @@ gelten auch dann, wenn einzelne Bausteine starke Standardverfahren verwenden.
 1. Die Flutter-App erstellt bzw. liest Vault- und Kontaktdateien im lokalen
    App-Speicher. Native iOS-/Android-Schnittstellen verwalten einen
    Identitaets-Seed und Privacy-Funktionen.
-2. Ein Chat-Invite enthaelt Kanal-ID, Join-Secret und TTL. Das Secret wird
-   beim WebSocket-Handshake im `Sec-WebSocket-Protocol`-Header uebertragen.
+2. Ein Chat-Invite der Version 2 enthaelt Kanal-ID, Relay-Join-Secret, TTL,
+   ein Hybrid-Public-Bundle und ein zufaelliges 32-Byte-Bearer-Geheimnis.
+   Das Bearer-Geheimnis bleibt im kopierten Invite und wird nicht in
+   WebSocket-Frames oder Relay-Headern uebertragen. Das Relay-Join-Secret
+   wird beim WebSocket-Handshake im `Sec-WebSocket-Protocol`-Header
+   uebertragen.
 3. Der Relay haelt Kanalzustand und weitergeleitete Binaerframes im
-   Prozessspeicher. Er beendet keine Client-seitige AEAD-Verschluesselung.
+   Prozessspeicher. Die Clients handeln X25519/ML-KEM-1024-Schluessel ueber
+   Binary-Control-Frames aus, binden das Ergebnis zusammen mit dem
+   Invite-Bearer-Geheimnis an Kanal und Handshake-ID und bestaetigen den
+   Schluessel per AEAD, bevor Chat-Frames angenommen werden. Das Relay
+   beendet keine Client-seitige AEAD-Verschluesselung.
 4. Betriebssystem, Netzwerk, DNS, Server-Host, Reverse-Proxy und physischer
    Zugriff liegen ausserhalb der Kontrolle der Flutter-App.
 
@@ -38,32 +46,57 @@ Schadsoftware, externe Kameraaufnahmen oder erzwungene Offenlegung.
 ## Implementierte Kontrollen
 
 - AEAD mit ChaCha20-Poly1305, zufaelligen 12-Byte-Nonces und AAD.
-- X25519/ML-KEM-1024 Hybrid-Key-Encapsulation als Rust-Core-Funktion.
+- Eingebundener X25519/ML-KEM-1024-Handshake im Chat-Invite-/Relay-Ablauf.
+- Drei AEAD-Key-Confirmation-Nachrichten vor Freigabe von Chat-Frames.
+- Invite-Version 2; alte Version-1-Invites und der fruehere
+  Join-Secret-Schluessel-Fallback werden abgelehnt.
+- Ephemerer Hybrid-Private-Key und Invite-Bearer-Geheimnis werden nach
+  erfolgreicher Bestaetigung aus dem Sitzungsspeicher entfernt.
 - Relay-TTL (5 bis 3600 Sekunden, Standard 900), maximal 1024 Kanaele,
   8 Verbindungen/Kanal, 64 KiB pro Frame und 256 Frames je 10 Sekunden/Kanal.
 - Relay-Join-Secret-Pruefung und Ablaufkontrolle.
 - Android `FLAG_SECURE` im Real-Modus und App-Backup-Regeln.
 - iOS Privacy-Cover beim Wechsel in den Hintergrund und Keychain-Eintrag
   mit `WhenUnlockedThisDeviceOnly`.
+- Bildschirmschoner-Sperre im Vordergrund nach 120 Sekunden ohne
+  Nutzereingabe; das separate Passwort wird mit Argon2 verifiziert und nur
+  als Verifier im Android-Keystore-verschluesselten Speicher bzw. in der
+  iOS-Keychain abgelegt.
 - Clipboard-Cleanup-Timer nach dem Kopieren eines Chat-Invites (30 Sekunden).
 
 Diese Kontrollen reduzieren bestimmte Risiken, sind aber keine Garantie gegen
 Kompromittierung, alle Betriebssystem-Backups oder Metadatenbeobachtung. Die
-Flutter-Privacy-Bridge behandelt fehlende Plugins und Plattformfehler als
-No-op; ein erfolgreicher Dart-Aufruf beweist daher nicht, dass die native
-Massnahme wirksam war.
+bestehenden Best-Effort-Methoden der Flutter-Privacy-Bridge behandeln fehlende
+Plugins und Plattformfehler als No-op. Die neuen Bildschirmschoner-
+Verifier-Operationen melden solche Fehler hingegen und sperren den Real-Modus
+bis zur erfolgreichen Wiederherstellung.
+
+Der Bildschirmschoner verdeckt den Real-Modus, loescht dessen Vault aber nicht.
+Beim Wechsel in den Hintergrund greift weiterhin die separate Real-PIN-Sperre.
+Manuelles und Decoy-Crypto-Shredding bleiben davon unberuehrt.
+Der Bildschirmschoner ist eine App-Sperre und schuetzt nicht gegen ein
+kompromittiertes Betriebssystem, Speicherzugriff oder Prozess-Dumps.
 
 ## Wesentliche offene Risiken
 
-### Live-Chat ist nicht an den Hybrid-Handshake angeschlossen
+### Invite-Bearer ist keine Personenidentitaet
 
-Der Rust-Core bietet einen X25519/ML-KEM-1024-Ablauf, aber der normale
-Flutter-Invite erzeugt keine Hybrid-Session-Keys. Der Live-Client leitet
-stattdessen den AEAD-Schluessel mit HKDF-SHA3-256 aus Join-Secret und
-Kanal-ID ab. Die Epoch-Aenderung bindet sich an AAD; im Standardpfad wird
-kein Session-Ratchet-Schluessel weitergedreht. Damit sind weder ein
-authentisierter hybrider Peer-Handshake noch Forward Secrecy des Live-Chats
-nachgewiesen.
+Der Handshake bestaetigt, dass beide Seiten das ausserhalb des Relays
+geteilte, zufaellige Invite-Bearer-Geheimnis besitzen. Zusammen mit dem
+hybriden KEM-Ergebnis wird daraus der Sitzungsschluessel abgeleitet. Ein
+Relay, das nur Kanal-ID und Relay-Join-Secret sieht, kann damit keine
+gueltige Key-Confirmation erzeugen. Das ist keine Bindung an einen
+verifizierten Kontakt oder eine reale Person: Jeder, der das vollstaendige
+Invite erhaelt, kann beitreten und sich als eingeladene Gegenstelle
+ausgeben. Ein kompromittiertes Clipboard, ein weitergeleitetes Invite oder
+ein kompromittiertes Endgeraet kann dieses Bearer-Geheimnis offenlegen.
+
+Der Relay kann Nachrichten blockieren, verzoegern oder Handshake-Versuche
+verbrauchen und damit weiterhin Denial-of-Service verursachen. Der
+Handshake beweist keine unabhaengig verifizierte Ed25519-Identitaet und ist
+nicht unabhaengig auditiert. Deshalb werden weder vollstaendige
+Peer-Authentisierung noch Forward Secrecy oder Post-Compromise Security
+zugesichert.
 
 ### Lokaler Vault und PIN-Metadaten
 
@@ -104,7 +137,7 @@ ein Privacy-Cover betrifft nur die App-Ansicht im Hintergrund.
 
 ## Nicht zugesicherte Eigenschaften
 
-- Vollstaendige Ende-zu-Ende-Authentisierung im Live-Chat
+- Authentisierung einer realen oder bereits verifizierten Peer-Identitaet
 - Post-Quantum-Schutz des Live-Chat-Schluessels
 - Forward Secrecy oder Post-Compromise Security des Live-Chats
 - Null Metadaten, Anonymitaet oder Unsichtbarkeit gegen Netzwerkbeobachter
@@ -114,9 +147,9 @@ ein Privacy-Cover betrifft nur die App-Ansicht im Hintergrund.
 
 ## Voraussetzungen vor einem produktiven Einsatz
 
-Hybrid-Handshake und Peer-Identitaetsbindung muessen in den tatsaechlichen
-Invite-/Chat-Ablauf integriert und durch Protokolltests abgesichert werden.
-Zusaetzlich sind ein belastbarer PIN-Metadaten- und Kontakt-KDF, TLS,
+Eine unabhaengige Protokollpruefung und eine Identitaetsbindung an
+verifizierte Kontakte sind weiterhin offen. Zusaetzlich sind ein
+belastbarer PIN-Metadaten- und Kontakt-KDF, TLS,
 Server-Hardening, sichere Release-Signierung, Fehlerbehandlung der
 Privacy-Bridge und unabhaengige Audits erforderlich. Bis dahin nur mit
 nicht-sensiblen Testdaten verwenden.

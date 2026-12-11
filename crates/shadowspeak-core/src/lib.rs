@@ -87,6 +87,56 @@ pub extern "C" fn shadowspeak_vault_enforce_inactivity(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn shadowspeak_screensaver_password_hash(
+    password: *const c_char,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if password.is_null() || output.is_null() || output_len.is_null() {
+        return 0;
+    }
+    let Ok(password) = unsafe { CStr::from_ptr(password) }.to_str() else {
+        return 0;
+    };
+    let encoded_hash = match vault::hash_screensaver_password(password) {
+        Ok(encoded_hash) => encoded_hash,
+        Err(vault::VaultError::InvalidPin) => return -1,
+        Err(_) => return -2,
+    };
+    let encoded_bytes = encoded_hash.as_bytes();
+    if encoded_bytes.len() > output_capacity as usize {
+        return -3;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(encoded_bytes.as_ptr(), output, encoded_bytes.len());
+        *output_len = encoded_bytes.len() as u32;
+    }
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_screensaver_password_verify(
+    password: *const c_char,
+    encoded_hash: *const c_char,
+) -> i32 {
+    if password.is_null() || encoded_hash.is_null() {
+        return 0;
+    }
+    let Ok(password) = unsafe { CStr::from_ptr(password) }.to_str() else {
+        return 0;
+    };
+    let Ok(encoded_hash) = unsafe { CStr::from_ptr(encoded_hash) }.to_str() else {
+        return 0;
+    };
+    if vault::verify_screensaver_password(password, encoded_hash) {
+        1
+    } else {
+        0
+    }
+}
+
 fn derive_identity(signing_secret: &str, context: &str) -> SigningKey {
     let Ok(key) = derive_relay_session_key(signing_secret, context) else {
         return SigningKey::from_bytes(&[0u8; 32]);
@@ -312,6 +362,57 @@ pub extern "C" fn shadowspeak_hybrid_decapsulate(
     1
 }
 
+#[no_mangle]
+pub extern "C" fn shadowspeak_hybrid_bind_invite_secret(
+    hybrid_session_key: *const u8,
+    invite_secret: *const u8,
+    channel_id: *const c_char,
+    handshake_id: *const u8,
+    output: *mut u8,
+    output_capacity: u32,
+) -> i32 {
+    if hybrid_session_key.is_null()
+        || invite_secret.is_null()
+        || channel_id.is_null()
+        || handshake_id.is_null()
+        || output.is_null()
+        || output_capacity < 32
+    {
+        return 0;
+    }
+    let Ok(channel_id) = unsafe { CStr::from_ptr(channel_id) }.to_str() else {
+        return 0;
+    };
+
+    let mut hybrid_key_bytes = [0u8; 32];
+    let mut invite_secret_bytes = [0u8; 32];
+    let mut handshake_id_bytes = [0u8; 16];
+    hybrid_key_bytes.copy_from_slice(unsafe { slice::from_raw_parts(hybrid_session_key, 32) });
+    invite_secret_bytes.copy_from_slice(unsafe { slice::from_raw_parts(invite_secret, 32) });
+    handshake_id_bytes.copy_from_slice(unsafe { slice::from_raw_parts(handshake_id, 16) });
+
+    let mut hybrid_key = crypto::SessionKey(hybrid_key_bytes);
+    hybrid_key_bytes.zeroize();
+    let result = crypto::derive_invite_bound_session_key(
+        &hybrid_key,
+        &invite_secret_bytes,
+        channel_id,
+        &handshake_id_bytes,
+    );
+    hybrid_key.0.zeroize();
+    invite_secret_bytes.zeroize();
+    handshake_id_bytes.zeroize();
+
+    let Ok(mut bound_key) = result else {
+        return 0;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(bound_key.0.as_ptr(), output, 32);
+    }
+    bound_key.0.zeroize();
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,6 +438,110 @@ mod tests {
         assert_ne!(first.0, second.0);
         first.0.zeroize();
         second.0.zeroize();
+    }
+
+    #[test]
+    fn invite_bound_session_key_binds_invite_channel_and_handshake() {
+        let hybrid = crypto::SessionKey([1u8; 32]);
+        let invite_secret = [2u8; 32];
+        let handshake_id = [3u8; 16];
+        let bound = crypto::derive_invite_bound_session_key(
+            &hybrid,
+            &invite_secret,
+            "channel-a",
+            &handshake_id,
+        )
+        .unwrap();
+        let same = crypto::derive_invite_bound_session_key(
+            &hybrid,
+            &invite_secret,
+            "channel-a",
+            &handshake_id,
+        )
+        .unwrap();
+        let other_invite = crypto::derive_invite_bound_session_key(
+            &hybrid,
+            &[4u8; 32],
+            "channel-a",
+            &handshake_id,
+        )
+        .unwrap();
+        let other_channel = crypto::derive_invite_bound_session_key(
+            &hybrid,
+            &invite_secret,
+            "channel-b",
+            &handshake_id,
+        )
+        .unwrap();
+        let other_handshake = crypto::derive_invite_bound_session_key(
+            &hybrid,
+            &invite_secret,
+            "channel-a",
+            &[5u8; 16],
+        )
+        .unwrap();
+
+        assert_eq!(bound.0, same.0);
+        assert_ne!(bound.0, other_invite.0);
+        assert_ne!(bound.0, other_channel.0);
+        assert_ne!(bound.0, other_handshake.0);
+    }
+
+    #[test]
+    fn screensaver_password_uses_argon2_and_rejects_invalid_passwords() {
+        let password = "SecurePass1234";
+        let verifier = vault::hash_screensaver_password(password).unwrap();
+
+        assert!(verifier.starts_with("$argon2"));
+        assert!(vault::verify_screensaver_password(password, &verifier));
+        assert!(!vault::verify_screensaver_password(
+            "WrongPass12345",
+            &verifier
+        ));
+        assert!(vault::hash_screensaver_password("short1").is_err());
+        assert!(vault::hash_screensaver_password("LettersOnlyPass").is_err());
+        assert!(vault::hash_screensaver_password("Password123!").is_err());
+        assert!(vault::hash_screensaver_password("Äbcdefghijkl1").is_err());
+    }
+
+    #[test]
+    fn screensaver_password_ffi_round_trips_verifier() {
+        use std::ffi::CString;
+
+        let password = CString::new("SecurePass1234").unwrap();
+        let wrong_password = CString::new("IncorrectPass123").unwrap();
+        let mut output = [0u8; 512];
+        let mut output_len = 0u32;
+
+        assert_eq!(
+            shadowspeak_screensaver_password_hash(
+                password.as_ptr(),
+                output.as_mut_ptr(),
+                output.len() as u32,
+                &mut output_len,
+            ),
+            1
+        );
+        let verifier = CString::new(&output[..output_len as usize]).unwrap();
+        assert_eq!(
+            shadowspeak_screensaver_password_verify(password.as_ptr(), verifier.as_ptr()),
+            1
+        );
+        assert_eq!(
+            shadowspeak_screensaver_password_verify(wrong_password.as_ptr(), verifier.as_ptr()),
+            0
+        );
+
+        let invalid_password = CString::new("short1").unwrap();
+        assert_eq!(
+            shadowspeak_screensaver_password_hash(
+                invalid_password.as_ptr(),
+                output.as_mut_ptr(),
+                output.len() as u32,
+                &mut output_len,
+            ),
+            -1
+        );
     }
 }
 

@@ -450,7 +450,14 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
 
     let metrics = state.metrics.clone();
     let mut recv_task = tokio::spawn(async move {
-        while let Some(Ok(msg)) = ws_receiver.next().await {
+        while let Some(msg_res) = ws_receiver.next().await {
+            let msg = match msg_res {
+                Ok(m) => m,
+                Err(e) => {
+                    println!("[recv_task] ws_receiver Fehler: {:?}", e);
+                    break;
+                }
+            };
             println!("[recv_task] Nachricht empfangen: {:?}", msg);
             if Instant::now() >= expires_at {
                 break;

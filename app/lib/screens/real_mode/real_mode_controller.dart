@@ -915,7 +915,7 @@ class RealModeController extends ChangeNotifier {
         return;
       }
       await Clipboard.setData(ClipboardData(text: rawPayload));
-      _showInviteFeedback('Kontakt-Code für ${parsedInvite?.alias ?? 'Kontakt'} erkannt – bitte im Dialog bestätigen.');
+      _showInviteFeedback('Kontakt-Code für ${parsedInvite.alias} erkannt – bitte im Dialog bestätigen.');
       selectedSection = 2;
       if (!_disposed && context.mounted) {
         await showInviteContactDialog();

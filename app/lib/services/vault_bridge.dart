@@ -7,6 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'privacy_bridge.dart';
+import 'package:flutter/foundation.dart';
+
+const screenSaverNumericVerifierPrefix = 'numeric-v1:';
 
 enum PinMode {
   real,
@@ -40,6 +43,7 @@ abstract class VaultController {
       throw UnsupportedError('Screen saver secure storage is unavailable.');
   Future<void> deleteScreenSaverVerifier() async =>
       throw UnsupportedError('Screen saver secure storage is unavailable.');
+  Future<void> triggerPanicWipe() async {}
 }
 
 typedef _VaultInitNative = Int32 Function(
@@ -280,6 +284,7 @@ class VaultBridge implements VaultController {
   @override
   Future<String> hashScreenSaverPassword(String password) async {
     _openLibrary();
+    print('[VaultBridge] hashScreenSaverPassword: password="$password" (len=${password.length}, bytes=${utf8.encode(password)})');
     final passwordPtr = password.toNativeUtf8();
     final outputPtr = calloc<Uint8>(512);
     final outputLenPtr = calloc<Uint32>();
@@ -293,13 +298,14 @@ class VaultBridge implements VaultController {
       final length = outputLenPtr.value;
       if (result == -1) {
         throw ArgumentError(
-            'Screen saver password must be 12-256 ASCII letters/digits and contain both.');
+            'Screen saver code must contain 6-12 ASCII digits.');
       }
       if (result != 1 || length == 0 || length > 512) {
         throw StateError(
             'Rust core could not create screen saver password verifier (code $result).');
       }
-      return utf8.decode(outputPtr.asTypedList(length));
+      final encodedHash = utf8.decode(outputPtr.asTypedList(length));
+      return '$screenSaverNumericVerifierPrefix$encodedHash';
     } finally {
       final passwordByteLength = utf8.encode(password).length + 1;
       passwordPtr
@@ -319,7 +325,11 @@ class VaultBridge implements VaultController {
   ) async {
     _openLibrary();
     final passwordPtr = password.toNativeUtf8();
-    final verifierPtr = verifier.toNativeUtf8();
+    final encodedVerifier =
+        verifier.startsWith(screenSaverNumericVerifierPrefix)
+            ? verifier.substring(screenSaverNumericVerifierPrefix.length)
+            : verifier;
+    final verifierPtr = encodedVerifier.toNativeUtf8();
     try {
       return _verifyScreenSaverPassword(passwordPtr, verifierPtr) == 1;
     } finally {
@@ -344,4 +354,29 @@ class VaultBridge implements VaultController {
   @override
   Future<void> deleteScreenSaverVerifier() =>
       PrivacyBridge.deleteScreenSaverVerifier();
+
+  @override
+  Future<void> triggerPanicWipe() async {
+    try {
+      await PrivacyBridge.deleteScreenSaverVerifier();
+    } catch (_) {}
+
+    try {
+      final dirPath = await _vaultDir();
+      final dir = Directory(dirPath);
+      if (dir.existsSync()) {
+        for (final entity in dir.listSync(recursive: true)) {
+          if (entity is File) {
+            try {
+              final len = entity.lengthSync();
+              if (len > 0) {
+                entity.writeAsBytesSync(List<int>.filled(len, 0), flush: true);
+              }
+              entity.deleteSync();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
 }

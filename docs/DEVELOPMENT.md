@@ -90,9 +90,12 @@ kann die Bind-Adresse ueberschreiben; eine oeffentliche Bind-Adresse macht
 den Dienst nicht sicher. Es gibt im Relay selbst kein TLS. Fuer nicht-lokale
 Tests ist ein korrekt konfigurierter TLS-Endpunkt erforderlich.
 
-Die App verwendet im Android-Emulator `http://10.0.2.2:8080` und sonst
-`http://127.0.0.1:8080`. Auf physischen Geraeten muss die Adresse fuer den
-erreichbaren Relay angepasst werden.
+Debug-Builds verwenden im Android-Emulator `http://10.0.2.2:8080` und sonst
+`http://127.0.0.1:8080`. Release-Builds muessen eine HTTPS-Adresse explizit
+ueber `--dart-define=SHADOWSPEAK_RELAY_URL=https://relay.example.org`
+erhalten. Eine Self-Host-Vorlage mit Caddy und privatem Relay-Backend liegt
+unter [`deploy/relay`](../deploy/relay/README.md). Sie ist nicht live
+bereitgestellt oder unabhaengig geprueft.
 
 ## Release-Hinweise
 

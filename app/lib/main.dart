@@ -1,13 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 
 import 'screens/decoy_mode_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/real_mode_screen.dart';
 import 'screens/setup_vault_screen.dart';
-import 'services/vault_bridge.dart';
 import 'services/privacy_bridge.dart';
+import 'services/vault_bridge.dart';
 import 'theme/mystic_theme.dart';
+
+const Color _kAccentOrange = Color(0xFFFF7A00);
+const Color _kAccentOrangeBright = Color(0xFFFF9500);
 
 void main() {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +41,7 @@ class ShadowSpeakApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final resolvedController = controller ?? VaultBridge();
     return MaterialApp(
-      title: 'ShadowSpeak',
+      title: '',
       debugShowCheckedModeBanner: false,
       theme: buildMysticDarkTheme(),
       darkTheme: buildMysticDarkTheme(),
@@ -74,7 +80,7 @@ class _StartupScreenState extends State<StartupScreen> {
   @override
   void initState() {
     super.initState();
-    _initialize();
+    unawaited(_initialize());
   }
 
   Future<void> _initialize({bool waitForSplash = true}) async {
@@ -109,28 +115,72 @@ class _StartupScreenState extends State<StartupScreen> {
 
     if (_startupError case final error?) {
       return Scaffold(
+        backgroundColor: MysticPalette.abyss,
         body: SafeArea(
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('ShadowSpeak konnte nicht gestartet werden.'),
-                  const SizedBox(height: 8),
-                  Text('$error'),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: () {
-                      setState(() {
-                        _isReady = false;
-                        _startupError = null;
-                      });
-                      _initialize(waitForSplash: false);
-                    },
-                    child: const Text('Erneut versuchen'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: MysticPalette.obsidian,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: MysticPalette.crimsonRune.withValues(alpha: 0.45),
+                    ),
                   ),
-                ],
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 36,
+                        color: MysticPalette.crimsonRune,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'INK konnte nicht gestartet werden.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                          color: MysticPalette.parchment,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '$error',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: MysticPalette.parchment.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              _isReady = false;
+                              _startupError = null;
+                            });
+                            unawaited(_initialize(waitForSplash: false));
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _kAccentOrange,
+                            foregroundColor: const Color(0xFF1A0D00),
+                          ),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Erneut versuchen'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -173,7 +223,7 @@ class _PinGateScreenState extends State<PinGateScreen> {
   @override
   void initState() {
     super.initState();
-    _refreshVaultState();
+    unawaited(_refreshVaultState());
   }
 
   Future<void> _refreshVaultState() async {
@@ -188,6 +238,7 @@ class _PinGateScreenState extends State<PinGateScreen> {
   }
 
   Future<void> _openOnboarding() async {
+    HapticFeedback.lightImpact();
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => OnboardingScreen(controller: widget.controller),
@@ -204,6 +255,7 @@ class _PinGateScreenState extends State<PinGateScreen> {
   }
 
   Future<void> _openSetup() async {
+    HapticFeedback.lightImpact();
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => SetupVaultScreen(controller: widget.controller),
@@ -220,6 +272,8 @@ class _PinGateScreenState extends State<PinGateScreen> {
   }
 
   Future<void> _submitPin() async {
+    if (_isChecking) return;
+    HapticFeedback.lightImpact();
     setState(() {
       _isChecking = true;
       _errorText = null;
@@ -259,12 +313,13 @@ class _PinGateScreenState extends State<PinGateScreen> {
         if (mounted) {
           setState(() {
             _infoBanner =
-                'Decoy-Modus ausgelöst – Vault wurde per Crypto-Shredding entfernt.';
+                'Decoy-Modus ausgelöst – Vault wurde per Shredding entfernt.';
           });
         }
       } else {
         setState(
-            () => _errorText = 'Ungültige PIN oder Vault nicht vorhanden.');
+          () => _errorText = 'Ungültige PIN oder Vault nicht vorhanden.',
+        );
       }
     } catch (e) {
       if (!mounted) return;
@@ -283,100 +338,209 @@ class _PinGateScreenState extends State<PinGateScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final statusColor = _hasVault
+        ? const Color.fromARGB(255, 23, 162, 79)
+        : const Color.fromARGB(255, 29, 148, 8);
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('ShadowSpeak'),
-      ),
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
               MysticPalette.arcaneIndigo,
+              _kAccentOrange.withValues(alpha: 0.08),
               MysticPalette.abyss,
             ],
           ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(
-                Icons.auto_awesome,
-                size: 36,
-                color: MysticPalette.emberGold,
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'PIN eingeben',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  color: MysticPalette.parchment,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight:
+                      constraints.maxHeight > 48 ? constraints.maxHeight - 48 : 0,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _hasVault
-                    ? 'Status: Vault aktiv'
-                    : 'Status: Kein aktiver Vault',
-                style: TextStyle(
-                  color:
-                      _hasVault ? MysticPalette.astralCyan : MysticPalette.mist,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 112,
+                        height: 112,
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: MysticPalette.obsidian,
+                          border: Border.all(
+                            color: _kAccentOrange.withValues(alpha: 0.45),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _kAccentOrange.withValues(alpha: 0.2),
+                              blurRadius: 24,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
+                        child: Image.asset(
+                          'assets/images/shadowspeak_logo.png',
+                          width: 100,
+                          height: 100,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.auto_awesome,
+                            size: 36,
+                            color: MysticPalette.emberGold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'INK Messenger',
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w600,
+                        color: MysticPalette.parchment,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: statusColor.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          _hasVault
+                              ? 'Status: Vault aktiv'
+                              : 'Status: Kein aktiver Vault',
+                          style: TextStyle(
+                            color: statusColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                    if (_infoBanner != null) ...[
+                      const SizedBox(height: 12),
+                      Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: _kAccentOrange.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 18,
+                                color: _kAccentOrangeBright,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(child: Text(_infoBanner!)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    TextField(
+                      key: const ValueKey('pin-gate-input'),
+                      controller: _pinController,
+                      obscureText: true,
+                      autofillHints: const [AutofillHints.password],
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      onSubmitted: (_) => _submitPin(),
+                      decoration: InputDecoration(
+                        labelText: 'PIN',
+                        prefixIcon: const Icon(
+                          Icons.lock_outline_rounded,
+                          color: _kAccentOrangeBright,
+                        ),
+                        errorText: _errorText,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _isChecking ? null : _submitPin,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _kAccentOrange,
+                        foregroundColor: const Color(0xFF1A0D00),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      child: _isChecking
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Color(0xFF1A0D00),
+                                ),
+                              ),
+                            )
+                          : const Text(
+                              'Anmelden',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _openSetup,
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(
+                          color: _kAccentOrange.withValues(alpha: 0.5),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      child: Text(
+                        _hasVault
+                            ? 'Vault neu initialisieren'
+                            : 'Vault einrichten',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _openOnboarding,
+                      icon: const Icon(
+                        Icons.terminal,
+                        size: 18,
+                        color: MysticPalette.astralCyan,
+                      ),
+                      label: const Text(
+                        'Zum Onboarding',
+                        style: TextStyle(
+                          color: MysticPalette.astralCyan,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                textAlign: TextAlign.center,
               ),
-              if (_infoBanner != null) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(_infoBanner!),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('pin-gate-input'),
-                controller: _pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                onSubmitted: (_) => _submitPin(),
-                decoration: InputDecoration(
-                  labelText: 'PIN',
-                  errorText: _errorText,
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _isChecking ? null : _submitPin,
-                child: const Text('Entsperren'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: _openSetup,
-                child: Text(_hasVault
-                    ? 'Vault neu initialisieren'
-                    : 'Vault einrichten'),
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: _openOnboarding,
-                icon: const Icon(Icons.terminal,
-                    size: 18, color: MysticPalette.astralCyan),
-                label: const Text(
-                  'Onboarding (3 Schritte)',
-                  style: TextStyle(
-                    color: MysticPalette.astralCyan,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

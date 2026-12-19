@@ -1,17 +1,20 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 class MatrixPalette {
-  static const abyss = Color(0xFF030704);
-  static const obsidian = Color(0xFF08120B);
-  static const slateNight = Color(0xFF0D1B12);
-  static const arcaneIndigo = Color(0xFF0B2917);
-  static const emberGold = Color(0xFF00FF66);
-  static const astralCyan = Color(0xFF39E58C);
-  static const parchment = Color(0xFFD8FFE6);
-  static const mist = Color(0xFF7FA88E);
+  static const abyss = Color(0xFF070503);
+  static const obsidian = Color(0xFF120B06);
+  static const slateNight = Color(0xFF1C1109);
+  static const arcaneIndigo = Color(0xFF2B1406);
+  static const emberGold = Color(0xFFFF7A00);
+  static const astralCyan = Color(0xFFFF9A2E);
+  static const parchment = Color(0xFFFFF3E6);
+  static const mist = Color(0xFFFF9A2E);
   static const crimsonRune = Color(0xFFFF3B5C);
 }
+
+const Color _kTalkOrange = Color(0xFFFF7A00);
+const Color _kTalkOrangeInk = Color(0xFF160A00);
 
 class MysticPalette {
   static const abyss = MatrixPalette.abyss;
@@ -21,16 +24,16 @@ class MysticPalette {
   static const emberGold = MatrixPalette.emberGold;
   static const astralCyan = MatrixPalette.astralCyan;
   static const parchment = MatrixPalette.parchment;
-  static const mist = MatrixPalette.mist;
+  static const mist = MatrixPalette.emberGold;
   static const crimsonRune = MatrixPalette.crimsonRune;
 }
 
 ThemeData buildMatrixDarkTheme() {
   const colorScheme = ColorScheme.dark(
     primary: MatrixPalette.emberGold,
-    onPrimary: MatrixPalette.abyss,
+    onPrimary: _kTalkOrangeInk,
     secondary: MatrixPalette.astralCyan,
-    onSecondary: MatrixPalette.abyss,
+    onSecondary: _kTalkOrangeInk,
     tertiary: MatrixPalette.arcaneIndigo,
     onTertiary: MatrixPalette.parchment,
     surface: MatrixPalette.obsidian,
@@ -77,7 +80,7 @@ ThemeData buildMatrixDarkTheme() {
     bodySmall: TextStyle(
       fontSize: isApplePlatform ? 13 : 12,
       height: 1.25,
-      color: MatrixPalette.mist,
+      color: MatrixPalette.emberGold,
     ),
     labelLarge: TextStyle(
       fontSize: isApplePlatform ? 17 : 14,
@@ -110,36 +113,44 @@ ThemeData buildMatrixDarkTheme() {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side:
-            BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.32)),
+        side: BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.32)),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: MatrixPalette.slateNight,
       labelStyle: const TextStyle(
-        color: MatrixPalette.mist,
+        color: MatrixPalette.emberGold,
       ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide:
-            BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.35)),
+        borderSide: BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.35)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide:
-            BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.28)),
+        borderSide: BorderSide(color: MatrixPalette.emberGold.withValues(alpha: 0.28)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide:
-            const BorderSide(color: MatrixPalette.emberGold, width: 1.6),
+        borderSide: const BorderSide(color: MatrixPalette.emberGold, width: 1.6),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: _kTalkOrange,
+        foregroundColor: _kTalkOrangeInk,
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.2,
+        ),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: MatrixPalette.emberGold,
-        foregroundColor: MatrixPalette.abyss,
+        backgroundColor: _kTalkOrange,
+        foregroundColor: _kTalkOrangeInk,
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         textStyle: const TextStyle(
@@ -150,11 +161,16 @@ ThemeData buildMatrixDarkTheme() {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: MatrixPalette.parchment,
-        side:
-            BorderSide(color: MatrixPalette.astralCyan.withValues(alpha: 0.55)),
+        foregroundColor: _kTalkOrange,
+        side: const BorderSide(color: _kTalkOrange),
         padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: _kTalkOrange,
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
@@ -168,17 +184,13 @@ ThemeData buildMatrixDarkTheme() {
           fontWeight: states.contains(WidgetState.selected)
               ? FontWeight.w700
               : FontWeight.w500,
-          color: states.contains(WidgetState.selected)
-              ? MatrixPalette.emberGold
-              : MatrixPalette.mist,
+          color: MatrixPalette.emberGold,
         ),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
           size: isApplePlatform ? 23 : 24,
-          color: states.contains(WidgetState.selected)
-              ? MatrixPalette.emberGold
-              : MysticPalette.mist,
+          color: MatrixPalette.emberGold,
         ),
       ),
     ),

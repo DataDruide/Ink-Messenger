@@ -321,10 +321,16 @@ pub fn hash_screensaver_password(password: &str) -> Result<String, VaultError> {
 }
 
 pub fn verify_screensaver_password(password: &str, encoded_hash: &str) -> bool {
-    is_valid_screensaver_password(password) && verify_pin(password, encoded_hash)
+    (is_valid_screensaver_password(password) || is_valid_legacy_screensaver_password(password))
+        && verify_pin(password, encoded_hash)
 }
 
 fn is_valid_screensaver_password(password: &str) -> bool {
+    let bytes = password.as_bytes();
+    (6..=12).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_digit)
+}
+
+fn is_valid_legacy_screensaver_password(password: &str) -> bool {
     let bytes = password.as_bytes();
     bytes.len() >= 12
         && bytes.len() <= 256

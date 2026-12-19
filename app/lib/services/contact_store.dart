@@ -7,6 +7,11 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shadowspeak_app/services/relay_client.dart';
+
+// ---------------------------------------------------------------------------
+// Native Bindings
+// ---------------------------------------------------------------------------
 
 typedef _ContactEncryptNative = Int32 Function(
   Pointer<Utf8> joinSecret,
@@ -97,16 +102,27 @@ typedef _IdentityVerifyDart = int Function(
   int messageLen,
 );
 
+// ---------------------------------------------------------------------------
+// Native crypto façade
+// ---------------------------------------------------------------------------
+
 class _ContactCrypto {
+  static const int _publicKeyLen = 32;
+  static const int _signatureLen = 64;
+  static const int _maxPlaintextLen = 1 << 20; // 1 MiB hard ceiling
+  static const int _encryptOverhead = 28; // nonce + tag
+  static const String _aad = 'shadowspeak-contact-store-v1';
+
   static DynamicLibrary? _library;
-  static late final _ContactEncryptDart _encrypt;
-  static late final _ContactDecryptDart _decrypt;
-  static late final _IdentityPublicDart _identityPublic;
-  static late final _IdentitySignDart _identitySign;
-  static late final _IdentityVerifyDart _identityVerify;
+  static _ContactEncryptDart? _encrypt;
+  static _ContactDecryptDart? _decrypt;
+  static _IdentityPublicDart? _identityPublic;
+  static _IdentitySignDart? _identitySign;
+  static _IdentityVerifyDart? _identityVerify;
 
   static void _open() {
     if (_library != null) return;
+
     DynamicLibrary? loaded;
     if (Platform.isAndroid) {
       for (final name in const [
@@ -153,11 +169,13 @@ class _ContactCrypto {
         }
       }
     }
+
     if (loaded == null) {
       throw StateError(
         'Native Verschlüsselungsbibliothek für ShadowSpeak nicht gefunden.',
       );
     }
+
     _encrypt =
         loaded.lookupFunction<_ContactEncryptNative, _ContactEncryptDart>(
       'shadowspeak_relay_encrypt',
@@ -186,6 +204,10 @@ class _ContactCrypto {
     required String context,
     required Uint8List plaintext,
   }) {
+    _validatePin(pin);
+    if (plaintext.length > _maxPlaintextLen) {
+      throw ArgumentError('Klartext überschreitet das zulässige Maximum.');
+    }
     _open();
     return _transform(
       encrypt: true,
@@ -200,6 +222,10 @@ class _ContactCrypto {
     required String context,
     required Uint8List ciphertext,
   }) {
+    _validatePin(pin);
+    if (ciphertext.length > _maxPlaintextLen + _encryptOverhead) {
+      throw ArgumentError('Chiffrat überschreitet das zulässige Maximum.');
+    }
     _open();
     return _transform(
       encrypt: false,
@@ -213,21 +239,23 @@ class _ContactCrypto {
     required String pin,
     required String context,
   }) {
+    _validatePin(pin);
     _open();
+    final identityPublic = _identityPublic!;
     final pinPtr = pin.toNativeUtf8();
     final contextPtr = context.toNativeUtf8();
-    final outputPtr = calloc<Uint8>(32);
+    final outputPtr = calloc<Uint8>(_publicKeyLen);
     try {
-      final ok = _identityPublic(
+      final ok = identityPublic(
         pinPtr,
         contextPtr,
         outputPtr,
-        32,
+        _publicKeyLen,
       );
       if (ok != 1) {
         throw StateError('Kontaktidentität konnte nicht erstellt werden.');
       }
-      return Uint8List.fromList(outputPtr.asTypedList(32));
+      return Uint8List.fromList(outputPtr.asTypedList(_publicKeyLen));
     } finally {
       calloc.free(pinPtr);
       calloc.free(contextPtr);
@@ -240,27 +268,30 @@ class _ContactCrypto {
     required String context,
     required Uint8List message,
   }) {
+    _validatePin(pin);
+    if (message.isEmpty) {
+      throw ArgumentError('Zu signierende Nachricht darf nicht leer sein.');
+    }
     _open();
+    final identitySign = _identitySign!;
     final pinPtr = pin.toNativeUtf8();
     final contextPtr = context.toNativeUtf8();
     final messagePtr = calloc<Uint8>(message.length);
-    final outputPtr = calloc<Uint8>(64);
+    final outputPtr = calloc<Uint8>(_signatureLen);
     try {
-      for (var i = 0; i < message.length; i++) {
-        messagePtr[i] = message[i];
-      }
-      final ok = _identitySign(
+      messagePtr.asTypedList(message.length).setAll(0, message);
+      final ok = identitySign(
         pinPtr,
         contextPtr,
         messagePtr,
         message.length,
         outputPtr,
-        64,
+        _signatureLen,
       );
       if (ok != 1) {
         throw StateError('Kontakt-Einladung konnte nicht signiert werden.');
       }
-      return Uint8List.fromList(outputPtr.asTypedList(64));
+      return Uint8List.fromList(outputPtr.asTypedList(_signatureLen));
     } finally {
       calloc.free(pinPtr);
       calloc.free(contextPtr);
@@ -274,26 +305,25 @@ class _ContactCrypto {
     required Uint8List signature,
     required Uint8List message,
   }) {
+    if (publicKey.length != _publicKeyLen ||
+        signature.length != _signatureLen ||
+        message.isEmpty) {
+      return false;
+    }
     _open();
-    if (publicKey.length != 32 || signature.length != 64) return false;
-    final publicPtr = calloc<Uint8>(32);
-    final signaturePtr = calloc<Uint8>(64);
+    final identityVerify = _identityVerify!;
+    final publicPtr = calloc<Uint8>(_publicKeyLen);
+    final signaturePtr = calloc<Uint8>(_signatureLen);
     final messagePtr = calloc<Uint8>(message.length);
     try {
-      for (var i = 0; i < 32; i++) {
-        publicPtr[i] = publicKey[i];
-      }
-      for (var i = 0; i < 64; i++) {
-        signaturePtr[i] = signature[i];
-      }
-      for (var i = 0; i < message.length; i++) {
-        messagePtr[i] = message[i];
-      }
-      return _identityVerify(
+      publicPtr.asTypedList(_publicKeyLen).setAll(0, publicKey);
+      signaturePtr.asTypedList(_signatureLen).setAll(0, signature);
+      messagePtr.asTypedList(message.length).setAll(0, message);
+      return identityVerify(
             publicPtr,
-            32,
+            _publicKeyLen,
             signaturePtr,
-            64,
+            _signatureLen,
             messagePtr,
             message.length,
           ) ==
@@ -311,39 +341,30 @@ class _ContactCrypto {
     required String context,
     required Uint8List input,
   }) {
+    final transform = encrypt ? _encrypt! : _decrypt!;
+
     final secretPtr = pin.toNativeUtf8();
     final contextPtr = context.toNativeUtf8();
-    const aad = 'shadowspeak-contact-store-v1';
-    final aadPtr = aad.toNativeUtf8();
-    final inputPtr = calloc<Uint8>(input.length);
-    final outputCapacity = encrypt ? input.length + 28 : input.length;
-    final outputPtr = calloc<Uint8>(outputCapacity);
+    final aadPtr = _aad.toNativeUtf8();
+    final inputPtr = input.isEmpty ? calloc<Uint8>(1) : calloc<Uint8>(input.length);
+    final outputCapacity =
+        encrypt ? input.length + _encryptOverhead : input.length;
+    final outputPtr = calloc<Uint8>(outputCapacity == 0 ? 1 : outputCapacity);
     final outputLenPtr = calloc<Uint32>();
     try {
-      for (var i = 0; i < input.length; i++) {
-        inputPtr[i] = input[i];
+      if (input.isNotEmpty) {
+        inputPtr.asTypedList(input.length).setAll(0, input);
       }
-      final ok = encrypt
-          ? _encrypt(
-              secretPtr,
-              contextPtr,
-              aadPtr,
-              inputPtr,
-              input.length,
-              outputPtr,
-              outputCapacity,
-              outputLenPtr,
-            )
-          : _decrypt(
-              secretPtr,
-              contextPtr,
-              aadPtr,
-              inputPtr,
-              input.length,
-              outputPtr,
-              outputCapacity,
-              outputLenPtr,
-            );
+      final ok = transform(
+        secretPtr,
+        contextPtr,
+        aadPtr,
+        inputPtr,
+        input.length,
+        outputPtr,
+        outputCapacity,
+        outputLenPtr,
+      );
       if (ok != 1) {
         throw StateError(
           encrypt
@@ -351,9 +372,11 @@ class _ContactCrypto {
               : 'Kontaktliste konnte nicht authentifiziert werden.',
         );
       }
-      return Uint8List.fromList(
-        outputPtr.asTypedList(outputLenPtr.value),
-      );
+      final produced = outputLenPtr.value;
+      if (produced > outputCapacity) {
+        throw StateError('Native Krypto lieferte ungültige Ausgabelänge.');
+      }
+      return Uint8List.fromList(outputPtr.asTypedList(produced));
     } finally {
       calloc.free(secretPtr);
       calloc.free(contextPtr);
@@ -363,15 +386,29 @@ class _ContactCrypto {
       calloc.free(outputLenPtr);
     }
   }
+
+  static void _validatePin(String pin) {
+    if (pin.trim().isEmpty) {
+      throw ArgumentError('Sicherheits-PIN darf nicht leer sein.');
+    }
+  }
 }
 
+// ---------------------------------------------------------------------------
+// Contact invite
+// ---------------------------------------------------------------------------
+
 class ContactInvite {
+  static const int _version = 2;
+  static const String _type = 'shadowspeak_contact_invite';
+
   final String contactId;
   final String alias;
   final String fingerprint;
   final String? channelInvitePayload;
   final String? identityPublicKey;
   final String? identitySignature;
+  final String? signalIdentityKey;
 
   const ContactInvite({
     required this.contactId,
@@ -380,22 +417,36 @@ class ContactInvite {
     this.channelInvitePayload,
     this.identityPublicKey,
     this.identitySignature,
+    this.signalIdentityKey,
   });
 
   String encodeJson() {
-    return jsonEncode({
-      'v': 1,
-      'type': 'shadowspeak_contact_invite',
+    return jsonEncode(_canonicalMap(includeCrypto: true));
+  }
+
+  /// Das kanonische Nachrichtenformat, das signiert und verifiziert wird.
+  /// Enthält **keine** Signatur- und Public-Key-Felder, damit Signatur und
+  /// Nachricht nicht zirkulär voneinander abhängen.
+  Map<String, dynamic> _canonicalMap({required bool includeCrypto}) {
+    return {
+      'v': _version,
+      'type': _type,
       'contact_id': contactId,
       'alias': alias,
       'fingerprint': fingerprint,
+      if (signalIdentityKey != null && signalIdentityKey!.isNotEmpty)
+        'signal_identity_key': signalIdentityKey,
       if (channelInvitePayload != null && channelInvitePayload!.isNotEmpty)
         'channel_invite': channelInvitePayload,
-      if (identityPublicKey != null && identityPublicKey!.isNotEmpty)
+      if (includeCrypto &&
+          identityPublicKey != null &&
+          identityPublicKey!.isNotEmpty)
         'identity_public_key': identityPublicKey,
-      if (identitySignature != null && identitySignature!.isNotEmpty)
+      if (includeCrypto &&
+          identitySignature != null &&
+          identitySignature!.isNotEmpty)
         'identity_signature': identitySignature,
-    });
+    };
   }
 
   static ContactInvite decodeJson(String raw) {
@@ -403,73 +454,77 @@ class ContactInvite {
     if (trimmed.isEmpty) {
       throw ArgumentError('Kontakt-Invite darf nicht leer sein.');
     }
-    final dynamic decodedValue = jsonDecode(trimmed);
-    final decoded = decodedValue;
-    if (decoded is! Map) {
+
+    final dynamic decodedValue;
+    try {
+      decodedValue = jsonDecode(trimmed);
+    } on FormatException {
       throw const FormatException('Ungültiges Kontakt-Invite-Format.');
     }
-    if (decoded['v'] != 1 || decoded['type'] != 'shadowspeak_contact_invite') {
+
+    if (decodedValue is! Map) {
+      throw const FormatException('Ungültiges Kontakt-Invite-Format.');
+    }
+
+    if (decodedValue['v'] != _version || decodedValue['type'] != _type) {
       throw const FormatException(
         'Unbekannte oder ungültige Kontakt-Invite-Version.',
       );
     }
-    final contactId = (decoded['contact_id'] is String
-        ? (decoded['contact_id'] as String).trim()
-        : '');
-    final alias =
-        (decoded['alias'] is String ? (decoded['alias'] as String).trim() : '');
-    final fingerprint = (decoded['fingerprint'] is String
-        ? (decoded['fingerprint'] as String).trim().toUpperCase()
-        : '');
-    final channelInvite = decoded['channel_invite'] is String
-        ? (decoded['channel_invite'] as String).trim()
-        : null;
-    final identityPublicKey = decoded['identity_public_key'] is String
-        ? (decoded['identity_public_key'] as String).trim().toUpperCase()
-        : null;
-    final identitySignature = decoded['identity_signature'] is String
-        ? (decoded['identity_signature'] as String).trim().toUpperCase()
-        : null;
+
+    final contactId = _trimOrEmpty(decodedValue['contact_id']);
+    final alias = _trimOrEmpty(decodedValue['alias']);
+    final fingerprint = _trimOrEmpty(decodedValue['fingerprint']).toUpperCase();
+    final channelInvite = _trimNullable(decodedValue['channel_invite']);
+    final identityPublicKey =
+        _trimNullable(decodedValue['identity_public_key'])?.toUpperCase();
+    final identitySignature =
+        _trimNullable(decodedValue['identity_signature'])?.toUpperCase();
+    final signalIdentityKey =
+        _trimNullable(decodedValue['signal_identity_key'])?.toUpperCase();
 
     if (contactId.isEmpty || alias.isEmpty || fingerprint.isEmpty) {
       throw const FormatException(
         'Kontakt-Invite benötigt contact_id, alias und fingerprint.',
       );
     }
-    if (!RegExp(r'^[A-Fa-f0-9]{16,64}$').hasMatch(fingerprint)) {
+    if (!_isHex(fingerprint, minLen: 16, maxLen: 64)) {
       throw const FormatException(
         'Fingerprint muss 16 bis 64 hexadezimale Zeichen enthalten.',
       );
     }
     if (identityPublicKey == null ||
-        !RegExp(r'^[A-Fa-f0-9]{64}$').hasMatch(identityPublicKey) ||
+        !_isHex(identityPublicKey, minLen: 64, maxLen: 64) ||
         identitySignature == null ||
-        !RegExp(r'^[A-Fa-f0-9]{128}$').hasMatch(identitySignature)) {
+        !_isHex(identitySignature, minLen: 128, maxLen: 128) ||
+        signalIdentityKey == null ||
+        !_isHex(signalIdentityKey, minLen: 66, maxLen: 66)) {
       throw const FormatException(
         'Kontakt-Invite benötigt eine gültige kryptografische Identität.',
       );
     }
 
-    final publicKeyBytes = _hexToBytes(identityPublicKey);
-    final signatureBytes = _hexToBytes(identitySignature);
     final message = Uint8List.fromList(
       utf8.encode(
         jsonEncode({
-          'v': 1,
-          'type': 'shadowspeak_contact_invite',
+          'v': _version,
+          'type': _type,
           'contact_id': contactId,
           'alias': alias,
           'fingerprint': fingerprint,
+          'signal_identity_key': signalIdentityKey,
           if (channelInvite != null && channelInvite.isNotEmpty)
             'channel_invite': channelInvite,
         }),
       ),
     );
-    if (!_ContactCrypto.verify(
-      publicKey: Uint8List.fromList(publicKeyBytes),
-      signature: Uint8List.fromList(signatureBytes),
+
+    final valid = _ContactCrypto.verify(
+      publicKey: Uint8List.fromList(_hexToBytes(identityPublicKey)),
+      signature: Uint8List.fromList(_hexToBytes(identitySignature)),
       message: message,
-    )) {
+    );
+    if (!valid) {
       throw const FormatException(
         'Kryptografische Einladungssignatur ist ungültig.',
       );
@@ -479,34 +534,64 @@ class ContactInvite {
       contactId: contactId,
       alias: alias,
       fingerprint: fingerprint,
-      channelInvitePayload: (channelInvite != null && channelInvite.isNotEmpty)
-          ? channelInvite
-          : null,
+      channelInvitePayload:
+          (channelInvite != null && channelInvite.isNotEmpty)
+              ? channelInvite
+              : null,
       identityPublicKey: identityPublicKey,
       identitySignature: identitySignature,
+      signalIdentityKey: signalIdentityKey,
     );
+  }
+
+  static String _trimOrEmpty(Object? value) =>
+      value is String ? value.trim() : '';
+
+  static String? _trimNullable(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static bool _isHex(String value, {required int minLen, required int maxLen}) {
+    if (value.length < minLen || value.length > maxLen) return false;
+    if (value.length.isOdd) return false;
+    return RegExp(r'^[A-Fa-f0-9]+$').hasMatch(value);
   }
 }
 
+// ---------------------------------------------------------------------------
+// Hex helpers
+// ---------------------------------------------------------------------------
+
 List<int> _hexToBytes(String hex) {
-  final result = <int>[];
-  for (var i = 0; i < hex.length; i += 2) {
-    result.add(int.parse(hex.substring(i, i + 2), radix: 16));
+  if (hex.isEmpty || hex.length.isOdd) {
+    throw ArgumentError('Ungültige Hexadezimalzeichenkette.');
+  }
+  final result = List<int>.filled(hex.length ~/ 2, 0);
+  for (var i = 0; i < result.length; i++) {
+    result[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
   }
   return result;
 }
 
-String _bytesToHex(Uint8List bytes) {
-  return bytes
-      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-      .join()
-      .toUpperCase();
+String _bytesToHex(List<int> bytes) {
+  final buffer = StringBuffer();
+  for (final byte in bytes) {
+    buffer.write((byte & 0xff).toRadixString(16).padLeft(2, '0'));
+  }
+  return buffer.toString().toUpperCase();
 }
+
+// ---------------------------------------------------------------------------
+// Vault contact
+// ---------------------------------------------------------------------------
 
 class VaultContact {
   final String id;
   final String alias;
   final String fingerprint;
+  final String signalIdentityKey;
   final bool verified;
   final String? lastChannelInvite;
   final int updatedAtUnixSecs;
@@ -515,6 +600,7 @@ class VaultContact {
     required this.id,
     required this.alias,
     required this.fingerprint,
+    this.signalIdentityKey = '',
     required this.verified,
     this.lastChannelInvite,
     required this.updatedAtUnixSecs,
@@ -531,6 +617,7 @@ class VaultContact {
   VaultContact copyWith({
     String? alias,
     String? fingerprint,
+    String? signalIdentityKey,
     bool? verified,
     String? lastChannelInvite,
     bool clearChannelInvite = false,
@@ -540,6 +627,7 @@ class VaultContact {
       id: id,
       alias: alias ?? this.alias,
       fingerprint: fingerprint ?? this.fingerprint,
+      signalIdentityKey: signalIdentityKey ?? this.signalIdentityKey,
       verified: verified ?? this.verified,
       lastChannelInvite: clearChannelInvite
           ? null
@@ -552,6 +640,7 @@ class VaultContact {
         'id': id,
         'alias': alias,
         'fingerprint': fingerprint,
+        'signal_identity_key': signalIdentityKey,
         'verified': verified,
         'last_channel_invite': lastChannelInvite,
         'updated_at_unix_secs': updatedAtUnixSecs,
@@ -563,12 +652,18 @@ class VaultContact {
       id: (map['id'] as String?) ?? '',
       alias: (map['alias'] as String?) ?? 'Unbenannt',
       fingerprint: ((map['fingerprint'] as String?) ?? '').toUpperCase(),
+      signalIdentityKey:
+          ((map['signal_identity_key'] as String?) ?? '').toUpperCase(),
       verified: (map['verified'] as bool?) ?? false,
       lastChannelInvite: map['last_channel_invite'] as String?,
       updatedAtUnixSecs: (map['updated_at_unix_secs'] as num?)?.toInt() ?? now,
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Contact store
+// ---------------------------------------------------------------------------
 
 /// Verwaltet Kontakte ausschließlich für den entsperrten Real-Vault.
 /// Bleibt gesperrt, solange `unlockForRealMode()` nicht aufgerufen wurde,
@@ -577,6 +672,7 @@ class ContactStore {
   final String? customDir;
   final String? vaultPin;
   String? identitySeed;
+
   bool _realModeUnlocked = false;
   String _localFingerprint = '';
   List<VaultContact> _contacts = [];
@@ -590,42 +686,48 @@ class ContactStore {
 
   static String _randomHex(int bytesLen) {
     final rng = Random.secure();
-    final buf = StringBuffer();
+    final buffer = StringBuffer();
     for (var i = 0; i < bytesLen; i++) {
-      buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+      buffer.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
     }
-    return buf.toString().toUpperCase();
+    return buffer.toString().toUpperCase();
   }
 
-  Future<File> _realContactsFile() async {
+  String get _cryptoContext => customDir ?? 'shadowspeak-default-vault';
+
+  Future<Directory> _realDir() async {
     final baseDir = customDir ??
         p.join(
           (await getApplicationSupportDirectory()).path,
           'shadowspeak_vault',
         );
-    final realDir = Directory(p.join(baseDir, 'real_mode'));
-    if (!realDir.existsSync()) {
-      realDir.createSync(recursive: true);
+    final dir = Directory(p.join(baseDir, 'real_mode'));
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
     }
-    return File(p.join(realDir.path, 'contacts.json'));
+    return dir;
   }
 
-  Future<File> _encryptedContactsFile() async {
-    final plainFile = await _realContactsFile();
-    return File(p.join(plainFile.parent.path, 'contacts.enc'));
-  }
+  Future<File> _plainContactsFile() async =>
+      File(p.join((await _realDir()).path, 'contacts.json'));
 
-  String get _cryptoContext {
-    return customDir ?? 'shadowspeak-default-vault';
-  }
+  Future<File> _encryptedContactsFile() async =>
+      File(p.join((await _realDir()).path, 'contacts.enc'));
 
   void setIdentitySeed(String? seed) {
     if (!_realModeUnlocked) return;
-    identitySeed = seed?.trim().isNotEmpty == true ? seed : null;
+    final trimmed = seed?.trim();
+    identitySeed =
+        (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
   }
 
   Future<void> unlockForRealMode() async {
-    if (vaultPin != null) {
+    if (_realModeUnlocked) return;
+
+    _contacts = [];
+    _localFingerprint = '';
+
+    if (vaultPin != null && vaultPin!.isNotEmpty) {
       final file = await _encryptedContactsFile();
       if (file.existsSync()) {
         try {
@@ -635,21 +737,7 @@ class ContactStore {
             context: _cryptoContext,
             ciphertext: Uint8List.fromList(encrypted),
           );
-          final decoded = jsonDecode(utf8.decode(plain));
-          if (decoded is Map<String, dynamic>) {
-            _localFingerprint =
-                ((decoded['local_fingerprint'] as String?) ?? '')
-                    .trim()
-                    .toUpperCase();
-            final list = decoded['contacts'];
-            if (list is List) {
-              _contacts = list
-                  .whereType<Map<String, dynamic>>()
-                  .map(VaultContact.fromJson)
-                  .where((c) => c.id.isNotEmpty)
-                  .toList();
-            }
-          }
+          _hydrateFromPayload(utf8.decode(plain));
         } catch (_) {
           throw StateError(
             'Kontaktliste konnte mit diesem Real-Vault-PIN nicht geöffnet werden.',
@@ -657,66 +745,86 @@ class ContactStore {
         }
       }
     } else {
-      final file = await _realContactsFile();
+      final file = await _plainContactsFile();
       if (file.existsSync()) {
         try {
-          final raw = await file.readAsString();
-          final decoded = jsonDecode(raw);
-          if (decoded is Map<String, dynamic>) {
-            _localFingerprint =
-                ((decoded['local_fingerprint'] as String?) ?? '')
-                    .trim()
-                    .toUpperCase();
-            final list = decoded['contacts'];
-            if (list is List) {
-              _contacts = list
-                  .whereType<Map<String, dynamic>>()
-                  .map(VaultContact.fromJson)
-                  .where((c) => c.id.isNotEmpty)
-                  .toList();
-            }
-          }
+          _hydrateFromPayload(await file.readAsString());
         } catch (_) {
           _contacts = [];
+          _localFingerprint = '';
         }
       }
     }
+
+    _realModeUnlocked = true;
 
     if (_localFingerprint.isEmpty) {
       _localFingerprint = _randomHex(16);
       await _persistIfUnlocked();
     }
-    _realModeUnlocked = true;
+  }
+
+  void _hydrateFromPayload(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return;
+    _localFingerprint =
+        ((decoded['local_fingerprint'] as String?) ?? '').trim().toUpperCase();
+    final list = decoded['contacts'];
+    if (list is List) {
+      _contacts = list
+          .whereType<Map<String, dynamic>>()
+          .map(VaultContact.fromJson)
+          .where((c) => c.id.isNotEmpty)
+          .toList();
+    }
   }
 
   void lock() {
     _realModeUnlocked = false;
     _contacts = [];
     _localFingerprint = '';
+    identitySeed = null;
   }
 
   Future<void> _persistIfUnlocked() async {
+    if (!_realModeUnlocked) return;
+
     final payload = jsonEncode({
       'v': 1,
       'local_fingerprint': _localFingerprint,
       'contacts': _contacts.map((c) => c.toJson()).toList(),
     });
-    if (vaultPin != null) {
+
+    if (vaultPin != null && vaultPin!.isNotEmpty) {
       final encrypted = _ContactCrypto.encrypt(
         pin: vaultPin!,
         context: _cryptoContext,
         plaintext: Uint8List.fromList(utf8.encode(payload)),
       );
-      final file = await _encryptedContactsFile();
-      await file.writeAsBytes(encrypted, flush: true);
-      final plainFile = await _realContactsFile();
-      if (plainFile.existsSync()) {
-        await plainFile.delete();
+      final target = await _encryptedContactsFile();
+      await _atomicWrite(target, encrypted);
+      final plain = await _plainContactsFile();
+      if (plain.existsSync()) {
+        await plain.delete();
       }
     } else {
-      final file = await _realContactsFile();
-      await file.writeAsString(payload, flush: true);
+      final target = await _plainContactsFile();
+      await _atomicWrite(target, utf8.encode(payload));
     }
+  }
+
+  Future<void> _atomicWrite(File target, List<int> bytes) async {
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (Platform.isLinux || Platform.isMacOS) {
+      try {
+        await Process.run('chmod', ['600', tmp.path]);
+      } catch (_) {}
+    }
+    if (target.existsSync()) {
+      await target.delete();
+    }
+    await tmp.rename(target.path);
   }
 
   ContactInvite buildLocalInvite({
@@ -728,30 +836,42 @@ class ContactStore {
         'Kontakte sind im gesperrten oder Decoy-Zustand nicht verfügbar.',
       );
     }
+    final identityPin = identitySeed?.trim();
+    if (identityPin == null || identityPin.isEmpty) {
+      throw StateError('Die sichere Geräteidentität ist nicht verfügbar.');
+    }
+
     final cleanAlias = alias.trim().isEmpty ? 'ShadowPeer' : alias.trim();
-    final fp = _localFingerprint.isEmpty ? _randomHex(16) : _localFingerprint;
-    final identityPin = identitySeed ?? vaultPin ?? fp;
+
     final publicKey = _ContactCrypto.publicKey(
       pin: identityPin,
       context: _cryptoContext,
     );
     final fingerprint = _bytesToHex(publicKey);
+    final signalIdentityKey =
+        _bytesToHex(SignalProtocol.identityPublic(identityPin));
+
     _localFingerprint = fingerprint;
+
     final contactId = 'peer-${_randomHex(6).toLowerCase()}';
+
     final corePayload = jsonEncode({
-      'v': 1,
+      'v': 2,
       'type': 'shadowspeak_contact_invite',
       'contact_id': contactId,
       'alias': cleanAlias,
       'fingerprint': fingerprint,
+      'signal_identity_key': signalIdentityKey,
       if (activeChannelInvite != null && activeChannelInvite.isNotEmpty)
         'channel_invite': activeChannelInvite,
     });
+
     final signature = _ContactCrypto.sign(
       pin: identityPin,
       context: _cryptoContext,
       message: Uint8List.fromList(utf8.encode(corePayload)),
     );
+
     return ContactInvite(
       contactId: contactId,
       alias: cleanAlias,
@@ -759,6 +879,7 @@ class ContactStore {
       channelInvitePayload: activeChannelInvite,
       identityPublicKey: fingerprint,
       identitySignature: _bytesToHex(signature),
+      signalIdentityKey: signalIdentityKey,
     );
   }
 
@@ -769,7 +890,8 @@ class ContactStore {
   }) async {
     if (!_realModeUnlocked) {
       throw StateError(
-          'Kontakte sind im gesperrten oder Decoy-Zustand nicht verfügbar.');
+        'Kontakte sind im gesperrten oder Decoy-Zustand nicht verfügbar.',
+      );
     }
 
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -788,6 +910,8 @@ class ContactStore {
       saved = current.copyWith(
         alias: effectiveAlias,
         fingerprint: invite.fingerprint,
+        signalIdentityKey:
+            invite.signalIdentityKey ?? current.signalIdentityKey,
         verified: current.verified || markVerified,
         lastChannelInvite:
             invite.channelInvitePayload ?? current.lastChannelInvite,
@@ -799,6 +923,7 @@ class ContactStore {
         id: invite.contactId,
         alias: effectiveAlias,
         fingerprint: invite.fingerprint,
+        signalIdentityKey: invite.signalIdentityKey ?? '',
         verified: markVerified,
         lastChannelInvite: invite.channelInvitePayload,
         updatedAtUnixSecs: now,
@@ -822,7 +947,9 @@ class ContactStore {
   }
 
   Future<void> attachChannelInvite(
-      String contactId, String? invitePayload) async {
+    String contactId,
+    String? invitePayload,
+  ) async {
     if (!_realModeUnlocked) return;
     final idx = _contacts.indexWhere((c) => c.id == contactId);
     if (idx < 0) return;
@@ -831,6 +958,21 @@ class ContactStore {
       clearChannelInvite: invitePayload == null || invitePayload.isEmpty,
       updatedAtUnixSecs: DateTime.now().millisecondsSinceEpoch ~/ 1000,
     );
+    await _persistIfUnlocked();
+  }
+
+  Future<void> addManualContact(VaultContact contact) async {
+    if (!_realModeUnlocked) {
+      throw StateError('Kontakte sind im gesperrten Zustand nicht verfügbar.');
+    }
+    final existingIdx = _contacts.indexWhere(
+      (c) => c.id == contact.id || c.fingerprint == contact.fingerprint,
+    );
+    if (existingIdx >= 0) {
+      _contacts[existingIdx] = contact;
+    } else {
+      _contacts.insert(0, contact);
+    }
     await _persistIfUnlocked();
   }
 

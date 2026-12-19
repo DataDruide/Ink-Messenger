@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/vault_bridge.dart';
 import '../theme/mystic_theme.dart';
@@ -21,45 +22,74 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
+  static const Color _kAccentOrange = Color(0xFFFF7A00);
+  static const Color _kAccentOrangeBright = Color(0xFFFF9500);
+  static const Color _kAccentOrangeInk = Color(0xFF1A0D00);
+
+  late final PageController _pageController;
   int _currentStep = 0;
+  bool _previewPanicPin = false;
 
   static const List<_OnboardingStepData> _steps = [
     _OnboardingStepData(
-      code: 'STEP 01/03',
-      title: 'Dual-PIN & Crypto-Shredding',
-      subtitle: 'Tarnung und kompromisslose Löschung unter Zwang',
-      terminalLines: [
-        '> REAL_PIN  -> öffnet geschützten Modus & Kontakte',
-        '> FAKE_PIN  -> triggert sofortiges Crypto-Shredding',
-        '> DECOY_UI  -> zeigt harmlose Tarnansicht ohne Spuren',
-      ],
-      icon: Icons.security,
+      code: 'SCHRITT 1 VON 3',
+      title: 'Dein privater Raum',
+      subtitle: 'Sicher, ruhig und nur für dich',
+      description:
+          'ShadowSpeak ist dein sicherer Rückzugsort. Alles, was du hier schreibst, bleibt verschlüsselt und verschwindet von selbst.',
+      trustBadge: 'Kein Konto · Keine Telefonnummer · 100 % lokal',
+      icon: Icons.shield_moon_outlined,
+      imageAsset: 'assets/images/onboarding_step_1_room.png',
     ),
     _OnboardingStepData(
-      code: 'STEP 02/03',
-      title: 'Ephemere Kanäle & Epochs',
-      subtitle: 'Kurzlebige Verbindungen ohne dauerhaften Verlauf',
-      terminalLines: [
-        '> CHANNEL   -> temporäre Räume mit begrenzter TTL',
-        '> EPOCH_ROT -> Schlüssel-/Epoch-Wechsel beim Senden',
-        '> INVITE    -> ASCII/JSON-Einladungscode austauschen',
-      ],
-      icon: Icons.terminal,
+      code: 'SCHRITT 2 VON 3',
+      title: 'Zwei Codes für Sicherheit',
+      subtitle: 'Ein echter Code und ein Notfall-Code',
+      description:
+          'Du legst zwei verschiedene PINs fest. Tippe unten auf beide Modi, um den Unterschied direkt zu sehen.',
+      trustBadge: 'Unauffälliger Schutz unter Druck',
+      icon: Icons.key_outlined,
+      imageAsset: 'assets/images/onboarding_step_2_pins.png',
     ),
     _OnboardingStepData(
-      code: 'STEP 03/03',
-      title: 'Vault jetzt initialisieren',
-      subtitle: 'Zwei getrennte PINs (mind. 4 Zeichen) festlegen',
-      terminalLines: [
-        '> RULE_01   -> Real-PIN != Fake-PIN erzwingen',
-        '> STORAGE   -> lokaler Vault-Init über Rust-Core',
-        '> NEXT_ACT  -> direkt ins Vault-Setup wechseln',
-      ],
-      icon: Icons.key,
+      code: 'SCHRITT 3 VON 3',
+      title: 'Bereit zum Starten',
+      subtitle: 'In 30 Sekunden einsatzbereit',
+      description:
+          'Wähle jetzt deine beiden Codes. Sie werden sicher auf deinem Gerät gespeichert und niemals irgendwohin gesendet.',
+      trustBadge: 'Sofort startklar · Volle Kontrolle',
+      icon: Icons.rocket_launch_outlined,
+      imageAsset: 'assets/images/onboarding_step_3_launch.png',
     ),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _goToStep(int index) {
+    if (index < 0 || index >= _steps.length || index == _currentStep) return;
+    HapticFeedback.selectionClick();
+    setState(() => _currentStep = index);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   Future<void> _goToSetup() async {
+    HapticFeedback.mediumImpact();
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => SetupVaultScreen(controller: widget.controller),
@@ -85,22 +115,305 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
+  Widget _buildStepArtwork(_OnboardingStepData step) {
+    return Container(
+      height: 156,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: MatrixPalette.abyss,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _kAccentOrange.withValues(alpha: 0.55),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _kAccentOrange.withValues(alpha: 0.14),
+            blurRadius: 18,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.asset(
+        step.imageAsset,
+        key: ValueKey('onboarding-step-image-${step.code}'),
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                step.icon,
+                color: _kAccentOrangeBright,
+                size: 40,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                step.subtitle,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  color: _kAccentOrangeBright,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDualPinPreview() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: MatrixPalette.abyss,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: _kAccentOrange.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _PinModeChip(
+                  label: 'Echter Code',
+                  icon: Icons.lock_open_rounded,
+                  selected: !_previewPanicPin,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _previewPanicPin = false);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _PinModeChip(
+                  label: 'Notfall-Code',
+                  icon: Icons.shield_outlined,
+                  selected: _previewPanicPin,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _previewPanicPin = true);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Row(
+              key: ValueKey(_previewPanicPin),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  _previewPanicPin
+                      ? Icons.visibility_off_outlined
+                      : Icons.chat_bubble_outline_rounded,
+                  color: _kAccentOrangeBright,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _previewPanicPin
+                        ? 'Notfall-Modus: Öffnet eine unauffällige Tarn-Ansicht und schützt deine echten Chats vor fremdem Zugriff.'
+                        : 'Normaler Modus: Öffnet deinen echten, verschlüsselten Schatten-Raum mit allen Nachrichten.',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      height: 1.4,
+                      color: MatrixPalette.parchment,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepCard(_OnboardingStepData step, int index) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Card(
+        color: MatrixPalette.slateNight,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: _kAccentOrange.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: _kAccentOrange.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      step.icon,
+                      color: _kAccentOrangeBright,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      step.code,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: _kAccentOrangeBright,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${index + 1}/${_steps.length}',
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: MatrixPalette.parchment.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _buildStepArtwork(step),
+              const SizedBox(height: 16),
+              Text(
+                step.title,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  color: MatrixPalette.parchment,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                step.subtitle,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _kAccentOrangeBright,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: MatrixPalette.abyss,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _kAccentOrange.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Text(
+                  step.description,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    height: 1.5,
+                    color: MatrixPalette.parchment,
+                  ),
+                ),
+              ),
+              if (index == 1) ...[
+                const SizedBox(height: 12),
+                _buildDualPinPreview(),
+              ],
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: _kAccentOrange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: _kAccentOrange.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.verified_user_outlined,
+                      size: 15,
+                      color: _kAccentOrangeBright,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        step.trustBadge,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _kAccentOrangeBright,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final step = _steps[_currentStep];
     final isLast = _currentStep == _steps.length - 1;
+    final progress = (_currentStep + 1) / _steps.length;
 
     return Scaffold(
+      backgroundColor: MatrixPalette.abyss,
       appBar: AppBar(
-        title: const Text('Onboarding'),
+        toolbarHeight: 72,
+        backgroundColor: MatrixPalette.obsidian,
+        title: const Text(
+          'Willkommen',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            color: MatrixPalette.parchment,
+            height: 1.1,
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: _skip,
+            style: TextButton.styleFrom(
+              foregroundColor: _kAccentOrangeBright,
+            ),
             child: const Text(
               'Überspringen',
               style: TextStyle(
-                color: MysticPalette.mist,
                 fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
                 fontSize: 12,
               ),
             ),
@@ -113,25 +426,49 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              MysticPalette.arcaneIndigo,
-              MysticPalette.abyss,
+              MatrixPalette.obsidian,
+              MatrixPalette.abyss,
             ],
           ),
         ),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Image.asset(
-                      'assets/images/shadowspeak_logo.png',
-                      key: const Key('onboarding-logo'),
-                      width: 56,
-                      height: 56,
-                      fit: BoxFit.contain,
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _kAccentOrange.withValues(alpha: 0.65),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _kAccentOrange.withValues(alpha: 0.16),
+                            blurRadius: 12,
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        'assets/images/shadowspeak_logo.png',
+                        key: const Key('onboarding-logo'),
+                        width: 52,
+                        height: 52,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Icon(
+                            Icons.shield_outlined,
+                            color: _kAccentOrangeBright,
+                            size: 28,
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
@@ -141,15 +478,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           Text(
                             'ShadowSpeak',
                             style: TextStyle(
-                              color: MysticPalette.parchment,
+                              fontFamily: 'monospace',
+                              color: MatrixPalette.parchment,
                               fontSize: 20,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
+                          SizedBox(height: 2),
                           Text(
-                            'Privater Messenger',
+                            'Dein privater Messenger',
                             style: TextStyle(
-                              color: MysticPalette.mist,
+                              fontFamily: 'monospace',
+                              color: _kAccentOrangeBright,
                               fontSize: 13,
                             ),
                           ),
@@ -158,36 +498,50 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: progress),
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, _) => LinearProgressIndicator(
+                      value: value,
+                      minHeight: 4,
+                      backgroundColor: MatrixPalette.slateNight,
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        _kAccentOrangeBright,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: List.generate(_steps.length, (index) {
                     final active = index == _currentStep;
                     final done = index < _currentStep;
                     return Expanded(
                       child: GestureDetector(
-                        onTap: () => setState(() => _currentStep = index),
-                        child: Container(
+                        onTap: () => _goToStep(index),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
                           margin: EdgeInsets.only(
                             right: index == _steps.length - 1 ? 0 : 8,
                           ),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
                           decoration: BoxDecoration(
                             color: active
-                                ? MysticPalette.emberGold
-                                    .withValues(alpha: 0.18)
+                                ? _kAccentOrange.withValues(alpha: 0.24)
                                 : done
-                                    ? MysticPalette.astralCyan
-                                        .withValues(alpha: 0.12)
-                                    : MysticPalette.obsidian,
+                                    ? _kAccentOrange.withValues(alpha: 0.12)
+                                    : MatrixPalette.slateNight,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: active
-                                  ? MysticPalette.emberGold
+                                  ? _kAccentOrangeBright
                                   : done
-                                      ? MysticPalette.astralCyan
-                                          .withValues(alpha: 0.6)
-                                      : MysticPalette.emberGold
-                                          .withValues(alpha: 0.25),
+                                      ? _kAccentOrange.withValues(alpha: 0.65)
+                                      : _kAccentOrange.withValues(alpha: 0.25),
                             ),
                           ),
                           child: Text(
@@ -198,10 +552,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               fontWeight: FontWeight.w700,
                               fontSize: 12,
                               color: active
-                                  ? MysticPalette.emberGold
+                                  ? _kAccentOrangeBright
                                   : done
-                                      ? MysticPalette.astralCyan
-                                      : MysticPalette.mist,
+                                      ? _kAccentOrange
+                                      : MatrixPalette.parchment,
                             ),
                           ),
                         ),
@@ -209,98 +563,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     );
                   }),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  step.icon,
-                                  color: MysticPalette.emberGold,
-                                  size: 22,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  step.code,
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: MysticPalette.astralCyan,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              step.title,
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                                color: MysticPalette.parchment,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              step.subtitle,
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 13,
-                                color: MysticPalette.mist,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: MysticPalette.abyss,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: MysticPalette.emberGold
-                                      .withValues(alpha: 0.25),
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: step.terminalLines
-                                    .map(
-                                      (line) => Padding(
-                                        padding:
-                                            const EdgeInsets.only(bottom: 6),
-                                        child: Text(
-                                          line,
-                                          style: const TextStyle(
-                                            fontFamily: 'monospace',
-                                            fontSize: 12,
-                                            color: MysticPalette.emberGold,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  child: PageView.builder(
+                    controller: _pageController,
+                    itemCount: _steps.length,
+                    onPageChanged: (index) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _currentStep = index);
+                    },
+                    itemBuilder: (context, index) =>
+                        _buildStepCard(_steps[index], index),
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     if (_currentStep > 0) ...[
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () => setState(() => _currentStep -= 1),
-                          child: const Text('Zurück'),
+                          onPressed: () => _goToStep(_currentStep - 1),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _kAccentOrangeBright,
+                            side: const BorderSide(
+                              color: _kAccentOrange,
+                              width: 1.4,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          child: const Text(
+                            'Zurück',
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -310,8 +607,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       child: FilledButton(
                         onPressed: isLast
                             ? _goToSetup
-                            : () => setState(() => _currentStep += 1),
-                        child: Text(isLast ? 'Vault einrichten' : 'Weiter'),
+                            : () => _goToStep(_currentStep + 1),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: isLast
+                              ? _kAccentOrangeBright
+                              : _kAccentOrange,
+                          foregroundColor: _kAccentOrangeInk,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: Text(
+                          isLast ? 'Los geht\'s' : 'Weiter',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -325,18 +635,82 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 }
 
+class _PinModeChip extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PinModeChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const accent = Color(0xFFFF7A00);
+    const accentBright = Color(0xFFFF9500);
+    const ink = Color(0xFF1A0D00);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? accent : MatrixPalette.slateNight,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? accentBright : accent.withValues(alpha: 0.4),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: selected ? ink : accentBright,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? ink : accentBright,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _OnboardingStepData {
   final String code;
   final String title;
   final String subtitle;
-  final List<String> terminalLines;
+  final String description;
+  final String trustBadge;
   final IconData icon;
+  final String imageAsset;
 
   const _OnboardingStepData({
     required this.code,
     required this.title,
     required this.subtitle,
-    required this.terminalLines,
+    required this.description,
+    required this.trustBadge,
     required this.icon,
+    required this.imageAsset,
   });
 }

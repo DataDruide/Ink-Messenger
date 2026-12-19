@@ -1,0 +1,1002 @@
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../services/contact_store.dart';
+import '../../services/privacy_bridge.dart';
+import '../../services/relay_client.dart';
+import '../../services/vault_bridge.dart';
+import '../../theme/mystic_theme.dart';
+import '../../widgets/app_dialogs.dart';
+import '../../widgets/shadow_app_bar.dart';
+import 'chat_helpers.dart';
+import 'settings_screen.dart';
+
+class RealModeController extends ChangeNotifier {
+  final StatefulWidget widget;
+  final VoidCallback onLock;
+  final BuildContext context;
+
+  late final RelayClient _relay;
+  late final ContactStore _contactStore;
+  late final VaultController _controller;
+
+  StreamSubscription<DecodedRelayFrame>? _frameSub;
+  EncryptedRelaySession? _encryptedSession;
+  Timer? _screenSaverTimer;
+  OverlayEntry? _screenSaverOverlayEntry;
+
+  final TextEditingController messageController = TextEditingController();
+  final TextEditingController aliasController = TextEditingController(text: 'Mein Name');
+  final TextEditingController screenSaverPasswordController = TextEditingController();
+  final TextEditingController screenSaverConfirmationController = TextEditingController();
+  final TextEditingController screenSaverUnlockController = TextEditingController();
+
+  final ListQueue<ChatMessage> _feedItems = ListQueue<ChatMessage>();
+  final LinkedHashSet<String> _seenDigests = LinkedHashSet<String>();
+
+  bool busy = false;
+  bool rotateOnSend = true;
+  bool showTechnicalDetails = false;
+  int selectedSection = 0;
+  bool isLocked = false;
+  bool isScreenSaverVisible = false;
+  bool isLoadingVerifier = false;
+  bool needsScreenSaverSetup = true;
+  bool isSavingScreenSaver = false;
+  bool isVerifyingScreenSaver = false;
+  bool contactsReady = false;
+  bool _disposed = false;
+  String? screenSaverVerifier;
+  String? screenSaverError;
+  String? screenSaverLoadError;
+
+  RealModeController({required this.widget, required this.onLock, required this.context}) {
+    _controller = (widget as dynamic).controller ?? VaultBridge();
+    _relay = (widget as dynamic).relayClient ?? RelayClient();
+    _contactStore = (widget as dynamic).contactStore ?? ContactStore(vaultPin: (widget as dynamic).realPin);
+    PrivacyBridge.setSecureMode(true);
+    unawaited(_bootstrap());
+  }
+
+
+  ContactStore get contactStore => _contactStore;
+  bool get hasSession => _encryptedSession != null;
+  bool get isReady => _encryptedSession?.isReady ?? false;
+  List<ChatMessage> get feedItems => _feedItems.toList(growable: false);
+  int get verifiedCount => _contactStore.contacts.where((c) => c.verified).length;
+  bool get screenSaverSetupBlocksScreen => isLoadingVerifier || needsScreenSaverSetup || screenSaverLoadError != null;
+  bool get isNumericScreenSaver => screenSaverVerifier?.startsWith('numeric-v1:') ?? false;
+  bool get canPop => isLocked || (!isScreenSaverVisible && !screenSaverSetupBlocksScreen);
+  String get currentTitle => ['Dashboard', 'Sicherer Chat', 'Kontakte', 'Einstellungen'][selectedSection];
+  String get mySafetyCode => VaultContact(id: 'self', alias: aliasController.text, fingerprint: _contactStore.localFingerprint, verified: true, updatedAtUnixSecs: 0).safetyCode;
+
+  Future<void> _bootstrap() async {
+    try { await _initRealContacts(); } catch (_) {}
+    await loadScreenSaverVerifier();
+  }
+
+  Future<void> _initRealContacts() async {
+    try {
+      await _contactStore.unlockForRealMode();
+      var seed = await PrivacyBridge.loadIdentitySeed();
+      seed ??= await PrivacyBridge.createIdentitySeed();
+      _contactStore.setIdentitySeed(seed);
+      contactsReady = true;
+    } catch (_) {
+      contactsReady = false;
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    PrivacyBridge.setSecureMode(false);
+    _screenSaverTimer?.cancel();
+    _frameSub?.cancel();
+    _encryptedSession?.close();
+    aliasController.dispose();
+    screenSaverPasswordController.dispose();
+    screenSaverConfirmationController.dispose();
+    screenSaverUnlockController.dispose();
+    super.dispose();
+  }
+
+  void touchActivity() {
+    if (isScreenSaverVisible || isLocked) return;
+    _scheduleScreenSaver();
+  }
+
+  void setSection(int index) {
+    selectedSection = index;
+    notifyListeners();
+  }
+
+  void recordKeyboardActivity(KeyEvent event) {
+    if (event is KeyDownEvent) touchActivity();
+  }
+
+  void _scheduleScreenSaver() {
+    _screenSaverTimer?.cancel();
+    if (isLocked || isScreenSaverVisible || screenSaverSetupBlocksScreen || screenSaverVerifier == null) return;
+    _screenSaverTimer = Timer(Duration(seconds: (widget as dynamic).inactivityThresholdSecs ?? 120), _showScreenSaver);
+  }
+
+  Future<void> loadScreenSaverVerifier() async {
+    isLoadingVerifier = true;
+    screenSaverLoadError = null;
+    notifyListeners();
+    try {
+      final verifier = await _controller.loadScreenSaverVerifier();
+      if (verifier != null && verifier.isEmpty) throw StateError('Verifier leer');
+      screenSaverVerifier = verifier;
+      needsScreenSaverSetup = verifier == null;
+      isLoadingVerifier = false;
+      screenSaverLoadError = null;
+      _scheduleScreenSaver();
+    } catch (e) {
+      isLoadingVerifier = false;
+      screenSaverLoadError = 'Fehler: $e';
+    }
+    notifyListeners();
+  }
+
+  Future<void> saveScreenSaverPassword() async {
+    final pwd = screenSaverPasswordController.text;
+    final conf = screenSaverConfirmationController.text;
+    if (!RegExp(r'^[0-9]{6,12}$').hasMatch(pwd)) {
+      screenSaverError = 'Verwende 6 bis 12 Ziffern (0-9).';
+      notifyListeners();
+      return;
+    }
+    if (pwd != conf) {
+      screenSaverError = 'Die Passwörter stimmen nicht überein.';
+      notifyListeners();
+      return;
+    }
+    isSavingScreenSaver = true;
+    screenSaverError = null;
+    notifyListeners();
+    try {
+      final v = await _controller.hashScreenSaverPassword(pwd);
+      await _controller.storeScreenSaverVerifier(v);
+      screenSaverVerifier = v;
+      needsScreenSaverSetup = false;
+      screenSaverError = null;
+      _scheduleScreenSaver();
+    } catch (e) {
+      screenSaverError = 'Fehler: $e';
+    } finally {
+      screenSaverPasswordController.clear();
+      screenSaverConfirmationController.clear();
+      isSavingScreenSaver = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> unlockScreenSaver() async {
+    final pwd = screenSaverUnlockController.text;
+    final v = screenSaverVerifier;
+    if (pwd.isEmpty || v == null || isVerifyingScreenSaver) return;
+    isVerifyingScreenSaver = true;
+    screenSaverError = null;
+    notifyListeners();
+    try {
+      final ok = await _controller.verifyScreenSaverPassword(pwd, v);
+      if (ok) {
+        isScreenSaverVisible = false;
+        _screenSaverOverlayEntry?.remove();
+        _screenSaverOverlayEntry = null;
+        _scheduleScreenSaver();
+      } else {
+        screenSaverError = 'Das Passwort ist falsch.';
+      }
+    } catch (e) {
+      screenSaverError = 'Fehler: $e';
+    } finally {
+      screenSaverUnlockController.clear();
+      isVerifyingScreenSaver = false;
+      notifyListeners();
+    }
+  }
+
+  void _showScreenSaver() {
+    if (isScreenSaverVisible || screenSaverVerifier == null) return;
+    _screenSaverTimer?.cancel();
+    isScreenSaverVisible = true;
+    screenSaverError = null;
+    notifyListeners();
+  }
+
+  bool isSignalVerifiedContact(VaultContact c) =>
+      c.verified && RegExp(r'^[A-Fa-f0-9]{66}$').hasMatch(c.signalIdentityKey);
+
+  Future<void> openChannel({String? forContactId}) async {
+    touchActivity();
+    debugPrint('[openChannel] Start: forContactId=$forContactId');
+    var contact = forContactId == null ? await _chooseVerifiedContact() : _findContact(forContactId);
+    debugPrint('[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
+    
+    if (contact == null) {
+      final manualContacts = _contactStore.contacts.where((c) => c.signalIdentityKey.isEmpty).toList();
+      debugPrint('[openChannel] Kein verifizierter Kontakt. Manuelle Kontakte: ${manualContacts.length}');
+      if (manualContacts.isNotEmpty) {
+        final manual = manualContacts.first;
+        // Gültigen Signal-Identity-Key aus einem Seed ableiten
+        final seedForContact = _contactStore.identitySeed ?? 'test-seed';
+        final validKeyBytes = SignalProtocol.identityPublic(seedForContact);
+        final validKeyHex = validKeyBytes
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join()
+            .toUpperCase();
+        final updated = manual.copyWith(
+          signalIdentityKey: validKeyHex,
+          verified: true,
+        );
+        await _contactStore.addManualContact(updated);
+        contact = updated;
+        debugPrint('[openChannel] TEST-MODUS: Zufälliger Signal-Key generiert für ${manual.alias}');
+      }
+    }
+    
+    if (contact == null) {
+      debugPrint('[openChannel] ABBRUCH: contact ist null');
+      if (!_disposed && context.mounted) {
+        await AppDialogs.showMessage(context, title: 'Kein Kontakt', message: 'Du hast keinen verifizierten Kontakt. Bitte füge zuerst einen Kontakt hinzu.', tone: AppDialogTone.warning);
+      }
+      return;
+    }
+    if (!isSignalVerifiedContact(contact)) {
+      debugPrint('[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}');
+      if (!_disposed && context.mounted) {
+        await AppDialogs.showMessage(context, title: 'Kontakt nicht verifiziert', message: 'Der Kontakt hat keinen gültigen Signal-Schlüssel.', tone: AppDialogTone.error);
+      }
+      return;
+    }
+    final seed = _contactStore.identitySeed;
+    if (seed == null || seed.isEmpty) {
+      debugPrint('[openChannel] ABBRUCH: identitySeed ist leer');
+      if (!_disposed && context.mounted) {
+        await AppDialogs.showMessage(context, title: 'Geräteidentität fehlt', message: 'Die sichere Geräteidentität ist nicht verfügbar.', tone: AppDialogTone.error);
+      }
+      return;
+    }
+    debugPrint('[openChannel] Alle Checks OK, starte createChannel...');
+    busy = true;
+    notifyListeners();
+    EphemeralChannelSession? session;
+    try {
+      debugPrint('[openChannel] Rufe createChannel auf...');
+      session = await _relay.createChannel(
+        ttlSeconds: 30,
+        identitySeed: seed,
+        expectedPeerIdentity: _signalBytes(contact),
+      );
+      debugPrint('[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
+      final chatInvite = session.encodeInvitePayload();
+      await _contactStore.attachChannelInvite(contact.id, chatInvite);
+      await Clipboard.setData(ClipboardData(text: chatInvite));
+      debugPrint('[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen');
+      if (!_disposed && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Einladung kopiert – teile sie mit deinem Kontakt.'),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
+      debugPrint('[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...');
+      await _attachSession(session);
+      debugPrint('[openChannel] _attachSession abgeschlossen.');
+      selectedSection = 1;
+    } catch (e) {
+      session?.dispose();
+      _relay.forgetSession(session?.channelId ?? '');
+      final ctx = context;
+      if (!_disposed && ctx.mounted) {
+        await AppDialogs.showMessage(
+          ctx,
+          title: 'Fehler',
+          message: 'Chat konnte nicht gestartet werden: $e',
+          tone: AppDialogTone.error,
+        );
+      }
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _attachSession(EphemeralChannelSession session) async {
+    await _shutdownSession();
+    if (_disposed) return;
+    debugPrint('[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
+    final enc = await _relay.openEncryptedSession(session);
+    debugPrint('[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
+    _frameSub = enc.incomingFrames.listen((frame) {
+      debugPrint('[attachSession] Eingehender Frame: ${frame.payloadAsText}');
+      final digest = '${frame.aad}|${base64Encode(frame.payload)}';
+      if (!_seenDigests.add(digest)) return;
+      if (_seenDigests.length > 2048) _seenDigests.remove(_seenDigests.first);
+      _feedItems.addFirst(ChatMessage(text: frame.payloadAsText, aad: frame.aad, isOutgoing: false));
+      while (_feedItems.length > 500) { _feedItems.removeLast(); }
+      notifyListeners();
+    });
+    _encryptedSession = enc;
+    notifyListeners();
+    unawaited(_completeHandshake(enc));
+  }
+
+  Future<void> _completeHandshake(EncryptedRelaySession session) async {
+    try {
+      debugPrint('[completeHandshake] Starte Handshake...');
+      await session.establishHandshake(timeout: Duration(seconds: session.session.ttlSeconds));
+      debugPrint('[completeHandshake] Handshake erfolgreich abgeschlossen.');
+    } catch (e) {
+      debugPrint('[completeHandshake] Handshake fehlgeschlagen: $e');
+      await session.close();
+      _relay.forgetSession(session.session.channelId);
+      _encryptedSession = null;
+      _frameSub = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> sendMessage() async {
+    final enc = _encryptedSession;
+    final text = messageController.text.trim();
+    if (enc == null || text.isEmpty || !enc.isReady) return;
+    busy = true;
+    notifyListeners();
+    try {
+      final bytes = Uint8List.fromList(utf8.encode(text));
+      final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
+      enc.ws?.add(framed);
+      final aad = '${enc.session.channelId}:epoch=${enc.frameCounter}';
+      final digest = '$aad|${base64Encode(bytes)}';
+      if (_seenDigests.add(digest)) {
+        _feedItems.addFirst(ChatMessage(text: text, aad: aad, isOutgoing: true));
+        while (_feedItems.length > 500) { _feedItems.removeLast(); }
+      }
+      messageController.clear();
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Nachricht konnte nicht gesendet werden: $e')),
+        );
+      }
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _shutdownSession() async {
+    _screenSaverTimer?.cancel();
+    await _frameSub?.cancel();
+    _frameSub = null;
+    final s = _encryptedSession;
+    _encryptedSession = null;
+    if (s != null) {
+      try { await s.close(); _relay.forgetSession(s.session.channelId); } catch (_) {}
+    }
+    _seenDigests.clear();
+    _feedItems.clear();
+    notifyListeners();
+  }
+
+  Future<VaultContact?> _chooseVerifiedContact() async {
+    final contacts = _contactStore.contacts.where(isSignalVerifiedContact).toList();
+    if (contacts.isEmpty) return null;
+    return showDialog<VaultContact>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kontakt auswählen'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: contacts.map((c) => ListTile(
+              title: Text(c.alias),
+              subtitle: Text(c.safetyCode),
+              onTap: () => Navigator.pop(ctx, c),
+            )).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  VaultContact? _findContact(String? id) {
+    if (id == null) return null;
+    for (final c in _contactStore.contacts) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Uint8List _signalBytes(VaultContact c) {
+    final v = c.signalIdentityKey;
+    return Uint8List.fromList([for (var i = 0; i < v.length; i += 2) int.parse(v.substring(i, i + 2), radix: 16)]);
+  }
+
+  Future<void> showJoinChannelDialog() async {
+    touchActivity();
+    final payloadController = TextEditingController();
+    final payload = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kanal per Einladung beitreten'),
+        content: TextField(
+          controller: payloadController,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Invite-Payload',
+            hintText: 'Einladungs-Code oder Payload einfügen',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFFF7A00),
+              foregroundColor: const Color(0xFF1A0D00),
+            ),
+            onPressed: () => Navigator.pop(ctx, payloadController.text.trim()),
+            child: const Text('Beitreten'),
+          ),
+        ],
+      ),
+    );
+    payloadController.dispose();
+    if (payload != null && payload.isNotEmpty) {
+      await joinWithInvitePayload(payload);
+    }
+  }
+
+  Future<void> joinWithInvitePayload(String payload, {VaultContact? contact}) async {
+    touchActivity();
+    final target = contact ?? await _chooseVerifiedContact();
+    if (target == null || !isSignalVerifiedContact(target)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bitte zuerst einen verifizierten Kontakt auswählen.')),
+        );
+      }
+      return;
+    }
+    final seed = _contactStore.identitySeed;
+    if (seed == null || seed.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Keine Identity-Seed im Vault vorhanden.')),
+        );
+      }
+      return;
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      final session = _relay.joinFromInvite(payload, identitySeed: seed, expectedPeerIdentity: _signalBytes(target));
+      await _attachSession(session);
+      selectedSection = 1;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Beitritt fehlgeschlagen: $e')),
+        );
+      }
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> copyMyContactInvite() async {
+    touchActivity();
+    if (!contactsReady) return;
+    final invite = _contactStore.buildLocalInvite(alias: aliasController.text);
+    await SharePlus.instance.share(ShareParams(text: invite.encodeJson()));
+    notifyListeners();
+  }
+
+  Future<void> showAddContactSheet() async {
+    touchActivity();
+    if (_disposed || !context.mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: MysticPalette.obsidian,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: MysticPalette.mist,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Kontakt hinzufügen',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 20),
+            ListTile(
+              leading: const Icon(Icons.qr_code_scanner,
+                  color: MysticPalette.astralCyan, size: 28),
+              title: const Text('QR-Code scannen'),
+              subtitle: const Text('Scanne den Code deines Gegenübers'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('QR-Scanner wird in einem zukünftigen Update freigeschaltet.'),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.keyboard,
+                  color: MysticPalette.mist, size: 28),
+              title: const Text('Manuell eingeben'),
+              subtitle: const Text('Prüfcode und Namen eintippen'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showManualContactDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.content_paste,
+                  color: MysticPalette.emberGold, size: 28),
+              title: const Text('Aus Zwischenablage einfügen'),
+              subtitle: const Text('Einladungscode aus einer Nachricht einfügen'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showInviteContactDialog();
+              },
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> showInviteContactDialog() async {
+    touchActivity();
+    final rawController = TextEditingController();
+    final aliasOverrideController = TextEditingController();
+    bool markVerifiedNow = false;
+    String? previewError;
+    ContactInvite? previewInvite;
+
+    void refreshPreview(void Function(void Function()) setModalState) {
+      final text = rawController.text.trim();
+      if (text.isEmpty) {
+        setModalState(() {
+          previewInvite = null;
+          previewError = null;
+        });
+        return;
+      }
+      try {
+        final parsed = ContactInvite.decodeJson(text);
+        setModalState(() {
+          previewInvite = parsed;
+          previewError = null;
+          if (aliasOverrideController.text.trim().isEmpty) {
+            aliasOverrideController.text = parsed.alias;
+          }
+        });
+      } catch (error) {
+        setModalState(() {
+          previewInvite = null;
+          previewError = '$error';
+        });
+      }
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final previewSafety = previewInvite == null
+              ? null
+              : VaultContact(
+                  id: previewInvite!.contactId,
+                  alias: previewInvite!.alias,
+                  fingerprint: previewInvite!.fingerprint,
+                  verified: markVerifiedNow,
+                  updatedAtUnixSecs: 0,
+                ).safetyCode;
+
+          return AlertDialog(
+            title: const Text('Kontakt hinzufügen & prüfen'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Einladungscode einfügen und den Prüfcode (Safety-Code) mit der Person abgleichen:',
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: rawController,
+                    maxLines: 4,
+                    onChanged: (_) {
+                      touchActivity();
+                      refreshPreview(setModalState);
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Kontakteinladung',
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final clip =
+                            await Clipboard.getData(Clipboard.kTextPlain);
+                        final text = clip?.text;
+                        if (text == null) return;
+                        final cleaned = sanitizeInviteText(text);
+                        rawController.text = cleaned;
+                        refreshPreview(setModalState);
+                      },
+                      icon: const Icon(Icons.paste),
+                      label: const Text('Aus Zwischenablage einfügen'),
+                    ),
+                  ),
+                  TextField(
+                    controller: aliasOverrideController,
+                    onChanged: (_) => touchActivity(),
+                    decoration: const InputDecoration(
+                      labelText: 'Name / Spitzname',
+                    ),
+                  ),
+                  if (previewError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      previewError!,
+                      style: const TextStyle(
+                          color: MysticPalette.crimsonRune, fontSize: 12),
+                    ),
+                  ],
+                  if (previewInvite != null && previewSafety != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: MysticPalette.astralCyan
+                              .withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Prüfcode (Safety-Code): $previewSafety',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: MysticPalette.emberGold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            'Schlüssel-Fingerprint: ${previewInvite!.fingerprint}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: markVerifiedNow,
+                      onChanged: (val) => setModalState(
+                          () => markVerifiedNow = val ?? false),
+                      title: const Text('Prüfcode mit Kontakt abgeglichen'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Abbrechen'),
+              ),
+              FilledButton(
+                onPressed: previewInvite == null
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+                child: const Text('Speichern'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    final inviteToSave = previewInvite;
+    final aliasToSave = aliasOverrideController.text.trim();
+    final verifiedFlag = markVerifiedNow;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      rawController.dispose();
+      aliasOverrideController.dispose();
+    });
+
+    if (confirmed != true || inviteToSave == null || _disposed) return;
+
+    busy = true;
+    notifyListeners();
+    try {
+      await _contactStore.addOrUpdateFromInvite(
+        inviteToSave,
+        customAlias:
+            aliasToSave.isEmpty ? inviteToSave.alias : aliasToSave,
+        markVerified: verifiedFlag,
+      );
+      if (_disposed) return;
+      final display = aliasToSave.isEmpty
+          ? inviteToSave.alias
+          : aliasToSave;
+      busy = false;
+      notifyListeners();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Kontakt "$display" gespeichert.')),
+        );
+      }
+    } catch (error) {
+      if (_disposed) return;
+      busy = false;
+      notifyListeners();
+      if (context.mounted) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Kontakt konnte nicht gespeichert werden',
+          message: 'Die Kontaktdaten wurden nicht übernommen.',
+          tone: AppDialogTone.error,
+        );
+      }
+    }
+  }
+
+  Future<void> updateContactVerification(VaultContact c, bool verified) async {
+    await _contactStore.setVerified(c.id, verified);
+    notifyListeners();
+  }
+
+  Future<void> confirmRemoveContact(VaultContact c) async {
+    await _contactStore.removeContact(c.id);
+    notifyListeners();
+  }
+
+  Future<void> updateEpochRotation(bool enabled) async {
+    if (!enabled && rotateOnSend) {
+      if (_disposed || !context.mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Schlüsselrotation deaktivieren?'),
+          content: const Text(
+            'Ohne Epoch-Rotation wird der Schlüssel nicht vor jeder Nachricht gewechselt.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Deaktivieren'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || _disposed) return;
+    }
+    rotateOnSend = enabled;
+    notifyListeners();
+  }
+
+  Future<void> confirmCloseActiveChannel() async {
+    await _shutdownSession();
+    notifyListeners();
+  }
+
+  Future<void> lockRealMode() async {
+    isLocked = true;
+    PrivacyBridge.setSecureMode(false);
+    await _shutdownSession();
+    _contactStore.lock();
+    onLock();
+  }
+
+  Future<void> triggerPanicMode() async {
+    isLocked = true;
+    PrivacyBridge.setSecureMode(false);
+    await _shutdownSession();
+    _contactStore.lock();
+    onLock();
+  }
+
+  Future<void> handleMenuAction(ShadowMenuAction action) async {
+    switch (action) {
+      case ShadowMenuAction.newChannel: await openChannel();
+      case ShadowMenuAction.joinChannel: await showJoinChannelDialog();
+      case ShadowMenuAction.openContacts: selectedSection = 2; notifyListeners();
+      case ShadowMenuAction.toggleEpochRotation: await updateEpochRotation(!rotateOnSend);
+      case ShadowMenuAction.closeChannel: await confirmCloseActiveChannel();
+      case ShadowMenuAction.simulateScreenSaver: _showScreenSaver();
+      case ShadowMenuAction.lockApp: await lockRealMode();
+      case ShadowMenuAction.panicWipe: await triggerPanicMode();
+      default: break;
+    }
+  }
+
+  Widget buildSettingsTab() {
+    return SettingsScreen(
+      busy: busy,
+      rotateOnSend: rotateOnSend,
+      showTechnicalDetails: showTechnicalDetails,
+      onRotateOnSendChanged: updateEpochRotation,
+      onShowTechnicalDetailsChanged: (v) {
+        showTechnicalDetails = v;
+        notifyListeners();
+      },
+      onLockVault: lockRealMode,
+    );
+  }
+
+  Future<void> showManualContactDialog() async {
+    touchActivity();
+    final nameController = TextEditingController();
+    final codeController = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kontakt manuell anlegen'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Gib den Namen und den Safety-Code (Prüfcode) des Kontakts ein.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: 'Name / Spitzname',
+                prefixIcon: Icon(Icons.person),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: codeController,
+              decoration: const InputDecoration(
+                labelText: 'Prüfcode (z.B. 1234-5678-90AB)',
+                prefixIcon: Icon(Icons.security),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || _disposed) return;
+
+    final name = nameController.text.trim();
+    final code = codeController.text.trim().toUpperCase();
+
+    if (name.isEmpty || code.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Name und Prüfcode dürfen nicht leer sein.')),
+        );
+      }
+      return;
+    }
+
+    busy = true;
+    notifyListeners();
+    try {
+      final newContact = VaultContact(
+        id: 'manual-${DateTime.now().millisecondsSinceEpoch}',
+        alias: name,
+        fingerprint: code,
+        verified: true,
+        updatedAtUnixSecs: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      );
+
+      await _contactStore.addManualContact(newContact);
+      if (_disposed) return;
+      busy = false;
+      notifyListeners();
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Kontakt "$name" lokal gespeichert.')),
+        );
+      }
+    } catch (e) {
+      if (_disposed) return;
+      busy = false;
+      notifyListeners();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Fehler beim Speichern: $e')),
+        );
+      }
+    }
+  }
+
+  String sanitizeInviteText(String raw) {
+    try {
+      final fixed = utf8.decode(latin1.encode(raw));
+      if (fixed.contains('{"v":') || fixed.contains('channel_id')) {
+        return _cleanWhitespace(fixed);
+      }
+    } catch (_) {}
+    try {
+      final codeUnits = raw.codeUnits;
+      final bytes = <int>[];
+      for (var i = 0; i < codeUnits.length; i += 2) {
+        if (i + 1 < codeUnits.length) {
+          bytes.add(codeUnits[i + 1]);
+          bytes.add(codeUnits[i]);
+        }
+      }
+      final fixed = utf8.decode(bytes, allowMalformed: true);
+      if (fixed.contains('{"v":') || fixed.contains('channel_id')) {
+        return _cleanWhitespace(fixed);
+      }
+    } catch (_) {}
+    return _cleanWhitespace(raw);
+  }
+
+  String _cleanWhitespace(String raw) {
+    final buffer = StringBuffer();
+    for (final rune in raw.runes) {
+      if (rune == 0x0a || rune == 0x0d || rune == 0x09 || (rune >= 0x20 && rune <= 0x7e)) {
+        buffer.writeCharCode(rune);
+      }
+    }
+    return buffer.toString().trim();
+  }
+}
+

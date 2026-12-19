@@ -1,4 +1,5 @@
 pub mod crypto;
+pub mod signal_session;
 pub mod vault;
 
 use std::ffi::CStr;
@@ -489,27 +490,41 @@ mod tests {
 
     #[test]
     fn screensaver_password_uses_argon2_and_rejects_invalid_passwords() {
-        let password = "SecurePass1234";
+        use argon2::{
+            password_hash::{PasswordHasher, SaltString},
+            Argon2,
+        };
+
+        let password = "123456";
         let verifier = vault::hash_screensaver_password(password).unwrap();
 
         assert!(verifier.starts_with("$argon2"));
         assert!(vault::verify_screensaver_password(password, &verifier));
-        assert!(!vault::verify_screensaver_password(
-            "WrongPass12345",
-            &verifier
-        ));
-        assert!(vault::hash_screensaver_password("short1").is_err());
+        assert!(!vault::verify_screensaver_password("654321", &verifier));
+        assert!(vault::hash_screensaver_password("12345").is_err());
+        assert!(vault::hash_screensaver_password("1234567890123").is_err());
+        assert!(vault::hash_screensaver_password("12345a").is_err());
         assert!(vault::hash_screensaver_password("LettersOnlyPass").is_err());
         assert!(vault::hash_screensaver_password("Password123!").is_err());
-        assert!(vault::hash_screensaver_password("Äbcdefghijkl1").is_err());
+
+        let legacy_password = "SecurePass1234";
+        let legacy_salt = SaltString::generate(&mut rand_core::OsRng);
+        let legacy_verifier = Argon2::default()
+            .hash_password(legacy_password.as_bytes(), &legacy_salt)
+            .unwrap()
+            .to_string();
+        assert!(vault::verify_screensaver_password(
+            legacy_password,
+            &legacy_verifier
+        ));
     }
 
     #[test]
     fn screensaver_password_ffi_round_trips_verifier() {
         use std::ffi::CString;
 
-        let password = CString::new("SecurePass1234").unwrap();
-        let wrong_password = CString::new("IncorrectPass123").unwrap();
+        let password = CString::new("123456").unwrap();
+        let wrong_password = CString::new("654321").unwrap();
         let mut output = [0u8; 512];
         let mut output_len = 0u32;
 
@@ -532,7 +547,7 @@ mod tests {
             0
         );
 
-        let invalid_password = CString::new("short1").unwrap();
+        let invalid_password = CString::new("12345").unwrap();
         assert_eq!(
             shadowspeak_screensaver_password_hash(
                 invalid_password.as_ptr(),

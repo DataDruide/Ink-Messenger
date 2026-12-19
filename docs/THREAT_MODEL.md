@@ -118,12 +118,14 @@ ohne PIN kann unverschluesseltes JSON verwenden.
 
 ### Relay und Metadaten
 
-Der Relay bindet standardmaessig an `127.0.0.1:8080` und bietet kein TLS.
-Oeffentliche Bereitstellung ohne eine korrekt konfigurierte TLS- und
-Netzwerkschicht ist nicht sicher. Die Kanal-Erstellung ist nicht
-authentisiert; Ressourcenlimits schuetzen nicht gegen jede Form von DoS.
-IP-Adressen, Verbindungszeitpunkte, Groessen, Frequenz und Kanalnutzung
-bleiben beobachtbar. Host- und Proxy-Logs koennen weitere Daten erfassen.
+Der Relay bindet standardmaessig an `127.0.0.1:8080` und bietet selbst kein
+TLS. Eine Self-Host-Vorlage mit Caddy und privatem Backend ist unter
+`deploy/relay` vorhanden, aber nicht live bereitgestellt oder unabhaengig
+geprueft. Die Kanal-Erstellung ist nicht authentisiert; ein prozesslokales
+IP-Limit (10 Kanal-Erstellungen/Minute, maximal 4096 IP-Eintraege) und
+Request-Body-Limits schuetzen nicht gegen jede Form von DoS. IP-Adressen,
+Verbindungszeitpunkte, Groessen, Frequenz und Kanalnutzung bleiben
+beobachtbar. Host- und Proxy-Logs koennen weitere Daten erfassen.
 
 ### Loeschung, Decoy und Backups
 

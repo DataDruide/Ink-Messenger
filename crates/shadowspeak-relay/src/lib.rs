@@ -1,9 +1,10 @@
+use axum::http::Uri;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, State,
+        ConnectInfo, DefaultBodyLimit, Path, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header::RETRY_AFTER, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
@@ -12,6 +13,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Mutex, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -30,6 +32,9 @@ pub const MAX_CHANNELS: usize = 1024;
 pub const MAX_CONNECTIONS_PER_CHANNEL: usize = 8;
 pub const MAX_FRAMES_PER_WINDOW: usize = 256;
 pub const FRAME_WINDOW_SECS: u64 = 10;
+pub const MAX_CHANNEL_CREATIONS_PER_MINUTE: usize = 10;
+const MAX_TRACKED_RATE_LIMIT_IPS: usize = 4096;
+const CHANNEL_CREATION_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct EphemeralChannel {
@@ -58,10 +63,17 @@ struct RelayMetrics {
     rejected_requests: AtomicU64,
 }
 
+struct CreateRateWindow {
+    started_at: Instant,
+    count: usize,
+}
+
 #[derive(Clone)]
 pub struct RelayState {
     channels: Arc<RwLock<HashMap<String, EphemeralChannel>>>,
     metrics: Arc<RelayMetrics>,
+    create_rate_limits: Arc<Mutex<HashMap<IpAddr, CreateRateWindow>>>,
+    trust_proxy_headers: bool,
 }
 
 impl Default for RelayState {
@@ -72,10 +84,41 @@ impl Default for RelayState {
 
 impl RelayState {
     pub fn new() -> Self {
+        Self::with_trusted_proxy(false)
+    }
+
+    pub fn with_trusted_proxy(trust_proxy_headers: bool) -> Self {
         Self {
             channels: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RelayMetrics::default()),
+            create_rate_limits: Arc::new(Mutex::new(HashMap::new())),
+            trust_proxy_headers,
         }
+    }
+
+    async fn allow_channel_creation(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let mut limits = self.create_rate_limits.lock().await;
+        limits.retain(|_, window| {
+            now.saturating_duration_since(window.started_at) < CHANNEL_CREATION_WINDOW
+        });
+        if !limits.contains_key(&ip) && limits.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
+            return false;
+        }
+
+        let window = limits.entry(ip).or_insert(CreateRateWindow {
+            started_at: now,
+            count: 0,
+        });
+        if now.saturating_duration_since(window.started_at) >= CHANNEL_CREATION_WINDOW {
+            window.started_at = now;
+            window.count = 0;
+        }
+        if window.count >= MAX_CHANNEL_CREATIONS_PER_MINUTE {
+            return false;
+        }
+        window.count += 1;
+        true
     }
 
     pub async fn active_channel_count(&self) -> usize {
@@ -145,13 +188,50 @@ pub fn app_router(state: RelayState) -> Router {
         .route("/channels", post(create_channel))
         .route("/channels/:id/close", post(close_channel))
         .route("/ws/:id", get(ws_handler))
+        .route("/healthz", get(health_check))
+        .layer(DefaultBodyLimit::max(1024))
         .with_state(state)
+}
+
+async fn health_check() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+fn request_client_ip(
+    headers: &HeaderMap,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    trust_proxy_headers: bool,
+) -> IpAddr {
+    if trust_proxy_headers {
+        if let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .and_then(|value| value.trim().parse::<IpAddr>().ok())
+        {
+            return ip;
+        }
+    }
+    connect_info
+        .map(|ConnectInfo(address)| address.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
 async fn create_channel(
     State(state): State<RelayState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
     payload: Option<Json<CreateChannelRequest>>,
 ) -> impl IntoResponse {
+    let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
+    if !state.allow_channel_creation(client_ip).await {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
+    }
+
     let requested_ttl = payload
         .and_then(|p| p.ttl_seconds)
         .unwrap_or(DEFAULT_TTL_SECS);
@@ -206,15 +286,20 @@ async fn create_channel(
 }
 
 fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
+    println!("[websocket_secret] Header: {:?}", headers);
     if let Some(value) = headers.get("x-shadow-secret") {
+        println!("[websocket_secret] x-shadow-secret gefunden");
         return value.to_str().ok();
     }
     let value = headers.get("sec-websocket-protocol")?.to_str().ok()?;
+    println!("[websocket_secret] sec-websocket-protocol gefunden: {}", value);
     value
         .split(',')
         .map(str::trim)
         .find_map(|protocol| protocol.strip_prefix("shadow-v1-"))
 }
+
+
 
 fn secret_matches(expected: &str, provided: &str) -> bool {
     if expected.len() != provided.len() {
@@ -229,12 +314,14 @@ async fn close_channel(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let Some(provided_secret) = websocket_secret(&headers) else {
+        println!("[ws_handler] Kein Secret im Header oder Query für channel_id={}", channel_id);
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    println!("[ws_handler] Secret erhalten für channel_id={}, len={}", channel_id, provided_secret.len());
     let authorized = {
         let map = state.channels.read().await;
         map.get(&channel_id)
@@ -274,6 +361,7 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let now = Instant::now();
+    println!("[ws_handler] Eingehende Verbindung für channel_id={}", channel_id);
     let Some(provided_secret) = websocket_secret(&headers) else {
         state
             .metrics
@@ -306,12 +394,14 @@ async fn ws_handler(
     };
 
     let Some(channel) = channel_opt else {
+        println!("[ws_handler] Kanal nicht gefunden oder Secret falsch für channel_id={}", channel_id);
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    println!("[ws_handler] Kanal gefunden, upgrade wird durchgeführt für channel_id={}", channel_id);
 
     ws.protocols([format!("shadow-v1-{provided_secret}")])
         .on_upgrade(move |socket| handle_socket(socket, channel, state))
@@ -330,6 +420,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         loop {
             let now = Instant::now();
             if now >= expires_at {
+                println!("[send_task] TTL abgelaufen, schließe Verbindung");
                 let _ = ws_sender.close().await;
                 break;
             }
@@ -347,7 +438,10 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                                 break;
                             }
                         }
-                        Err(_) => break,
+                        Err(e) => {
+                            println!("[send_task] rx.recv() Fehler: {:?}", e);
+                            break;
+                        }
                     }
                 }
             }
@@ -357,6 +451,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     let metrics = state.metrics.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = ws_receiver.next().await {
+            println!("[recv_task] Nachricht empfangen: {:?}", msg);
             if Instant::now() >= expires_at {
                 break;
             }
@@ -385,12 +480,16 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                     let _ = tx.send(data);
                     metrics.frames_forwarded.fetch_add(1, Ordering::Relaxed);
                 }
-                Message::Close(_) => break,
+                Message::Close(_) => {
+                    println!("[recv_task] Close-Nachricht empfangen");
+                    break;
+                }
                 _ => {}
             }
         }
     });
 
+    println!("[handle_socket] Beide Tasks gestartet, warte auf Ende...");
     tokio::select! {
         _ = &mut send_task => {
             recv_task.abort();
@@ -400,4 +499,45 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         }
     }
     active_connections.fetch_sub(1, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn channel_creation_limit_is_enforced_per_ip() {
+        let state = RelayState::new();
+        let client_ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+        for _ in 0..MAX_CHANNEL_CREATIONS_PER_MINUTE {
+            assert!(state.allow_channel_creation(client_ip).await);
+        }
+        assert!(!state.allow_channel_creation(client_ip).await);
+        assert!(
+            state
+                .allow_channel_creation(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))
+                .await
+        );
+    }
+
+    #[test]
+    fn forwarded_client_ip_is_used_only_when_proxy_is_trusted() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "203.0.113.5".parse().unwrap());
+        let peer = ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)));
+
+        assert_eq!(
+            request_client_ip(&headers, Some(peer), true),
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5))
+        );
+        assert_eq!(
+            request_client_ip(
+                &headers,
+                Some(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)))),
+                false,
+            ),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+    }
 }

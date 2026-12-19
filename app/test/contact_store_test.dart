@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +22,10 @@ void main() {
     test(
         'Kontakte bleiben bis unlockForRealMode gesperrt und werden bei lock geleert',
         () async {
-      final store = ContactStore(customDir: tempDir.path);
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
       expect(store.isRealModeUnlocked, isFalse);
       expect(store.contacts, isEmpty);
 
@@ -47,7 +51,10 @@ void main() {
 
     test('Kontakt-Invite transportiert optionalen Kanal-Invite sauber',
         () async {
-      final store = ContactStore(customDir: tempDir.path);
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
       await store.unlockForRealMode();
 
       const channelPayload =
@@ -66,7 +73,10 @@ void main() {
 
     test('Lock löscht den Real-Fingerprint und sperrt neue Einladungen',
         () async {
-      final store = ContactStore(customDir: tempDir.path);
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
       await store.unlockForRealMode();
       expect(store.localFingerprint, isNotEmpty);
 
@@ -95,6 +105,7 @@ void main() {
       final store = ContactStore(
         customDir: tempDir.path,
         vaultPin: '12345678',
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
       );
       await store.unlockForRealMode();
       final secureInvite = ContactInvite.decodeJson(

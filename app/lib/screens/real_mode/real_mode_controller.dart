@@ -842,6 +842,99 @@ class RealModeController extends ChangeNotifier {
     onLock();
   }
 
+  Future<void> handleIncomingInvite(String rawInput) async {
+    touchActivity();
+    final trimmed = _extractInvitePayload(rawInput);
+    if (trimmed.isEmpty) {
+      _showInviteFeedback('Keine gültige Einladung gefunden.');
+      return;
+    }
+
+    Map<String, dynamic>? data;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) {
+        data = decoded;
+      }
+    } catch (_) {}
+
+    final looksLikeChatInvite = data != null &&
+        (data.containsKey('channel_id') ||
+            data.containsKey('channelId') ||
+            data.containsKey('join_secret') ||
+            data.containsKey('joinSecret') ||
+            data['type'] == 'chat_invite');
+
+    if (looksLikeChatInvite) {
+      await joinWithInvitePayload(trimmed);
+      return;
+    }
+
+    final looksLikeContactInvite = data != null &&
+        (data.containsKey('signalIdentityKey') ||
+            data.containsKey('signal_identity_key') ||
+            data.containsKey('identityKey') ||
+            data['type'] == 'contact_invite');
+
+    if (looksLikeContactInvite) {
+      await _importContactFromInvite(trimmed, data);
+      return;
+    }
+
+    try {
+      await joinWithInvitePayload(trimmed);
+    } catch (_) {
+      _showInviteFeedback('Format nicht erkannt. Bitte Code erneut kopieren oder scannen.');
+    }
+  }
+
+  String _extractInvitePayload(String raw) {
+    var value = raw.trim();
+    final uri = Uri.tryParse(value);
+    if (uri != null && uri.queryParameters.isNotEmpty) {
+      final candidate = uri.queryParameters['invite'] ?? uri.queryParameters['code'];
+      if (candidate != null && candidate.trim().isNotEmpty) {
+        value = Uri.decodeComponent(candidate.trim());
+      }
+    }
+    return value;
+  }
+
+  Future<void> _importContactFromInvite(
+    String rawPayload,
+    Map<String, dynamic> data,
+  ) async {
+    busy = true;
+    notifyListeners();
+    try {
+      ContactInvite? parsedInvite;
+      try {
+        parsedInvite = ContactInvite.decodeJson(rawPayload);
+      } catch (_) {
+        _showInviteFeedback('Kontakt-Code konnte nicht gelesen werden.');
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: rawPayload));
+      _showInviteFeedback('Kontakt-Code für ${parsedInvite?.alias ?? 'Kontakt'} erkannt – bitte im Dialog bestätigen.');
+      selectedSection = 2;
+      if (!_disposed && context.mounted) {
+        await showInviteContactDialog();
+      }
+    } catch (e) {
+      _showInviteFeedback('Kontakt konnte nicht gespeichert werden: $e');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void _showInviteFeedback(String message) {
+    if (_disposed || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
+    );
+  }
+
   Future<void> handleMenuAction(ShadowMenuAction action) async {
     switch (action) {
       case ShadowMenuAction.newChannel: await openChannel();

@@ -428,3 +428,62 @@ class ChatPanel extends StatelessWidget {
     );
   }
 }
+
+class InviteWaitingBanner extends StatelessWidget {
+  const InviteWaitingBanner({
+    super.key,
+    required this.isExpired,
+    required this.onShare,
+    required this.onCopy,
+    required this.onRecreate,
+  });
+
+  final bool isExpired;
+  final VoidCallback onShare;
+  final VoidCallback onCopy;
+  final VoidCallback onRecreate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              isExpired ? Icons.schedule : Icons.lock_clock,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                isExpired
+                    ? 'Einladung abgelaufen – erstelle eine neue für den Chat.'
+                    : 'Warte auf dein Gegenüber – Einladung ist kopiert.',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            if (isExpired)
+              FilledButton.tonal(
+                onPressed: onRecreate,
+                child: const Text('Neu erstellen'),
+              )
+            else ...[
+              IconButton(
+                tooltip: 'Kopieren',
+                onPressed: onCopy,
+                icon: const Icon(Icons.copy),
+              ),
+              FilledButton.tonal(
+                onPressed: onShare,
+                child: const Text('Teilen'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -70,11 +70,6 @@ class DashboardPanel extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: busy ? null : onOpenChat,
-          icon: const Icon(Icons.add_comment_rounded),
-          label: const Text('Geschützten Chat öffnen'),
-        ),
       ],
     );
   }

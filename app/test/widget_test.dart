@@ -243,7 +243,7 @@ void main() {
       final invite = relay.buildSession(
         channelId: 'chan-invite',
         joinSecret: 'join-secret-long-enough-1',
-        ttlSeconds: 30,
+        ttlSeconds: 45,
         signalBundle: alice.bundle,
         expectedPeerIdentity: alice.identity,
         signalEndpoint: alice,

@@ -98,7 +98,7 @@ void main() {
 
       final hostRelay = RelayClient(baseUrl: 'http://127.0.0.1:${relay.port}');
       hostSession = await hostRelay.createChannel(
-        ttlSeconds: 30,
+        ttlSeconds: 45,
         identitySeed: base64Encode(List<int>.generate(32, (i) => (i + 0x11) & 0xFF)),
         expectedPeerIdentity: guestEndpoint.identity,
       );

@@ -7,6 +7,7 @@ class ContactsPanel extends StatelessWidget {
   final List<VaultContact> contacts;
   final String mySafetyCode;
   final TextEditingController aliasController;
+  final ValueChanged<String> onUpdateAlias;
   final bool busy;
   final VoidCallback onShareProfile;
   final VoidCallback onShowAddContactSheet;
@@ -22,6 +23,7 @@ class ContactsPanel extends StatelessWidget {
     required this.contacts,
     required this.mySafetyCode,
     required this.aliasController,
+    required this.onUpdateAlias,
     required this.busy,
     required this.onShareProfile,
     required this.onShowAddContactSheet,
@@ -75,16 +77,35 @@ class ContactsPanel extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(aliasController.text.isEmpty ? 'Mein Profil' : aliasController.text, style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 4),
-                  Text('Prüfcode: $mySafetyCode', style: const TextStyle(color: MysticPalette.emberGold, fontSize: 12)),
-                ],
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: busy ? null : () => _showEditAliasDialog(context),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                aliasController.text.trim().isEmpty ? 'Name festlegen' : aliasController.text.trim(),
+                                style: Theme.of(context).textTheme.titleLarge,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.edit, size: 18, color: MysticPalette.mist),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text('Prüfcode: $mySafetyCode', style: const TextStyle(color: MysticPalette.emberGold, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
             IconButton.filled(onPressed: busy ? null : onShareProfile, icon: const Icon(Icons.share), tooltip: 'Profil teilen'),
           ],
         ),
@@ -149,5 +170,37 @@ class ContactsPanel extends StatelessWidget {
         onTap: (busy || !verified) ? null : () => onOpenChat(c),
       ),
     );
+  }
+
+  Future<void> _showEditAliasDialog(BuildContext context) async {
+    final controller = TextEditingController(text: aliasController.text);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Eigenen Namen festlegen'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 32,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(hintText: 'z. B. Marcel'),
+          onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result != null && result.isNotEmpty) {
+      onUpdateAlias(result);
+    }
   }
 }

@@ -120,6 +120,7 @@ class _RealModeScreenState extends State<RealModeScreen> {
                           contacts: _ctrl.contactStore.contacts,
                           mySafetyCode: _ctrl.mySafetyCode,
                           aliasController: _ctrl.aliasController,
+                          onUpdateAlias: _ctrl.updateAlias,
                           busy: _ctrl.busy,
                           onShareProfile: _ctrl.copyMyContactInvite,
                           onShowAddContactSheet: _ctrl.showAddContactSheet,

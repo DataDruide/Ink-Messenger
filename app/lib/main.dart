@@ -150,7 +150,7 @@ class _StartupScreenState extends State<StartupScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
+                      SelectableText(
                         '$error',
                         textAlign: TextAlign.center,
                         style: TextStyle(
@@ -369,34 +369,38 @@ class _PinGateScreenState extends State<PinGateScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
-                      child: Container(
-                        width: 112,
-                        height: 112,
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: MysticPalette.obsidian,
-                          border: Border.all(
-                            color: _kAccentOrange.withValues(alpha: 0.45),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _kAccentOrange.withValues(alpha: 0.2),
-                              blurRadius: 24,
-                              spreadRadius: 1,
+                      child: Semantics(
+                        label: 'INK Messenger Logo',
+                        image: true,
+                        child: Container(
+                          width: 112,
+                          height: 112,
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: MysticPalette.obsidian,
+                            border: Border.all(
+                              color: _kAccentOrange.withValues(alpha: 0.45),
+                              width: 1.5,
                             ),
-                          ],
-                        ),
-                        child: Image.asset(
-                          'assets/images/shadowspeak_logo.png',
-                          width: 100,
-                          height: 100,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => const Icon(
-                            Icons.auto_awesome,
-                            size: 36,
-                            color: MysticPalette.emberGold,
+                            boxShadow: [
+                              BoxShadow(
+                                color: _kAccentOrange.withValues(alpha: 0.2),
+                                blurRadius: 24,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                          child: Image.asset(
+                            'assets/images/shadowspeak_logo.png',
+                            width: 100,
+                            height: 100,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.auto_awesome,
+                              size: 36,
+                              color: MysticPalette.emberGold,
+                            ),
                           ),
                         ),
                       ),
@@ -413,27 +417,32 @@ class _PinGateScreenState extends State<PinGateScreen> {
                     ),
                     const SizedBox(height: 8),
                     Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: statusColor.withValues(alpha: 0.45),
+                      child: Semantics(
+                        label: _hasVault
+                            ? 'Status: Vault aktiv'
+                            : 'Status: Kein aktiver Vault',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
                           ),
-                        ),
-                        child: Text(
-                          _hasVault
-                              ? 'Status: Vault aktiv'
-                              : 'Status: Kein aktiver Vault',
-                          style: TextStyle(
-                            color: statusColor,
-                            fontWeight: FontWeight.w600,
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: 0.45),
+                            ),
                           ),
-                          textAlign: TextAlign.center,
+                          child: Text(
+                            _hasVault
+                                ? 'Status: Vault aktiv'
+                                : 'Status: Kein aktiver Vault',
+                            style: TextStyle(
+                              color: statusColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       ),
                     ),
@@ -469,12 +478,20 @@ class _PinGateScreenState extends State<PinGateScreen> {
                       obscureText: true,
                       autofillHints: const [AutofillHints.password],
                       keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      maxLength: 8,
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
                       ],
+                      onChanged: (_) {
+                        if (_errorText != null) {
+                          setState(() => _errorText = null);
+                        }
+                      },
                       onSubmitted: (_) => _submitPin(),
                       decoration: InputDecoration(
                         labelText: 'PIN',
+                        counterText: '',
                         prefixIcon: const Icon(
                           Icons.lock_outline_rounded,
                           color: _kAccentOrangeBright,

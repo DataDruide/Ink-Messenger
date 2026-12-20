@@ -67,13 +67,24 @@ struct CreateRateWindow {
     count: usize,
 }
 
+struct RateSaltState {
+    salt: u64,
+    rotated_at: Instant,
+}
+
 #[derive(Clone)]
 pub struct RelayState {
     channels: Arc<RwLock<HashMap<String, EphemeralChannel>>>,
     metrics: Arc<RelayMetrics>,
-    create_rate_limits: Arc<Mutex<HashMap<IpAddr, CreateRateWindow>>>,
+    create_rate_limits: Arc<Mutex<HashMap<u64, CreateRateWindow>>>,
+    auth_fail_limits: Arc<Mutex<HashMap<u64, CreateRateWindow>>>,
+    rate_salt: Arc<Mutex<RateSaltState>>,
     trust_proxy_headers: bool,
 }
+
+const AUTH_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const MAX_AUTH_FAILURES_PER_WINDOW: usize = 10;
+const RATE_SALT_ROTATION: Duration = Duration::from_secs(3600);
 
 impl Default for RelayState {
     fn default() -> Self {
@@ -87,25 +98,53 @@ impl RelayState {
     }
 
     pub fn with_trusted_proxy(trust_proxy_headers: bool) -> Self {
+        let seed = Uuid::new_v4().as_u128();
+        let initial_salt = ((seed >> 64) as u64) ^ (seed as u64);
         Self {
             channels: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RelayMetrics::default()),
             create_rate_limits: Arc::new(Mutex::new(HashMap::new())),
+            auth_fail_limits: Arc::new(Mutex::new(HashMap::new())),
+            rate_salt: Arc::new(Mutex::new(RateSaltState {
+                salt: initial_salt,
+                rotated_at: Instant::now(),
+            })),
             trust_proxy_headers,
         }
     }
 
+    async fn bucket_key(&self, ip: IpAddr, now: Instant) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let salt = {
+            let mut state = self.rate_salt.lock().await;
+            if now.saturating_duration_since(state.rotated_at) >= RATE_SALT_ROTATION {
+                let seed = Uuid::new_v4().as_u128();
+                state.salt = ((seed >> 64) as u64) ^ (seed as u64);
+                state.rotated_at = now;
+            }
+            state.salt
+        };
+
+        let mut hasher = DefaultHasher::new();
+        salt.hash(&mut hasher);
+        ip.hash(&mut hasher);
+        hasher.finish()
+    }
+
     async fn allow_channel_creation(&self, ip: IpAddr) -> bool {
         let now = Instant::now();
+        let bucket = self.bucket_key(ip, now).await;
         let mut limits = self.create_rate_limits.lock().await;
         limits.retain(|_, window| {
             now.saturating_duration_since(window.started_at) < CHANNEL_CREATION_WINDOW
         });
-        if !limits.contains_key(&ip) && limits.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
+        if !limits.contains_key(&bucket) && limits.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
             return false;
         }
 
-        let window = limits.entry(ip).or_insert(CreateRateWindow {
+        let window = limits.entry(bucket).or_insert(CreateRateWindow {
             started_at: now,
             count: 0,
         });
@@ -118,6 +157,29 @@ impl RelayState {
         }
         window.count += 1;
         true
+    }
+
+    async fn record_auth_failure(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let bucket = self.bucket_key(ip, now).await;
+        let mut limits = self.auth_fail_limits.lock().await;
+        limits.retain(|_, window| {
+            now.saturating_duration_since(window.started_at) < AUTH_FAILURE_WINDOW
+        });
+        if !limits.contains_key(&bucket) && limits.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
+            return true;
+        }
+
+        let window = limits.entry(bucket).or_insert(CreateRateWindow {
+            started_at: now,
+            count: 0,
+        });
+        if now.saturating_duration_since(window.started_at) >= AUTH_FAILURE_WINDOW {
+            window.started_at = now;
+            window.count = 0;
+        }
+        window.count += 1;
+        window.count > MAX_AUTH_FAILURES_PER_WINDOW
     }
 
     pub async fn active_channel_count(&self) -> usize {
@@ -306,6 +368,7 @@ fn secret_matches(expected: &str, provided: &str) -> bool {
 
 async fn close_channel(
     State(state): State<RelayState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     Path(channel_id): Path<String>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
@@ -316,6 +379,15 @@ async fn close_channel(
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
+    if state.record_auth_failure(client_ip).await {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
+    }
+
     let authorized = {
         let map = state.channels.read().await;
         map.get(&channel_id)
@@ -350,6 +422,7 @@ async fn close_channel(
 
 async fn ws_handler(
     State(state): State<RelayState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     Path(channel_id): Path<String>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -362,6 +435,15 @@ async fn ws_handler(
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
+    if state.record_auth_failure(client_ip).await {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
+    }
+
 
     let channel_opt = {
         let mut map = state.channels.write().await;
@@ -434,7 +516,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                             ).await;
                             match send_res {
                                 Ok(Ok(())) => {}
-                                Ok(Err(e)) => {
+                                Ok(Err(_e)) => {
                                     break;
                                 }
                                 Err(_) => {
@@ -442,7 +524,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                                 }
                             }
                         }
-                        Err(e) => {
+                        Err(_e) => {
                             break;
                         }
                     }
@@ -456,7 +538,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         while let Some(msg_res) = ws_receiver.next().await {
             let msg = match msg_res {
                 Ok(m) => m,
-                Err(e) => {
+                Err(_e) => {
                     break;
                 }
             };
@@ -496,7 +578,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         }
     });
 
-    let reason = tokio::select! {
+    let _reason = tokio::select! {
         res = &mut send_task => {
             recv_task.abort();
             format!("send_task beendet: {:?}", res)

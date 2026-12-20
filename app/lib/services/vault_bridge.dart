@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'privacy_bridge.dart';
-import 'package:flutter/foundation.dart';
 
 const screenSaverNumericVerifierPrefix = 'numeric-v1:';
 
@@ -284,7 +283,6 @@ class VaultBridge implements VaultController {
   @override
   Future<String> hashScreenSaverPassword(String password) async {
     _openLibrary();
-    print('[VaultBridge] hashScreenSaverPassword: password="$password" (len=${password.length}, bytes=${utf8.encode(password)})');
     final passwordPtr = password.toNativeUtf8();
     final outputPtr = calloc<Uint8>(512);
     final outputLenPtr = calloc<Uint32>();

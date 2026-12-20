@@ -133,7 +133,12 @@ class RealModeController extends ChangeNotifier {
     PrivacyBridge.setSecureMode(false);
     _screenSaverTimer?.cancel();
     _frameSub?.cancel();
-    _encryptedSession?.close();
+    final activeSession = _encryptedSession;
+    _encryptedSession = null;
+    if (activeSession != null) {
+      _relay.forgetSession(activeSession.session.channelId);
+      activeSession.close();
+    }
     aliasController.dispose();
     screenSaverPasswordController.dispose();
     screenSaverConfirmationController.dispose();

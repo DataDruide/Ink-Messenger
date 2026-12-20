@@ -128,15 +128,14 @@ impl SecureVault {
             return Err(VaultError::InvalidPin);
         }
 
-        let mut meta_blob = fs::read(&self.meta_file)?;
+        let meta_blob = Zeroizing::new(fs::read(&self.meta_file)?);
         if meta_blob.len() < 34 {
             return Err(VaultError::CryptoError);
         }
 
-        let mut mk_arr = [0u8; 32];
+        let mut mk_arr = Zeroizing::new([0u8; 32]);
         mk_arr.copy_from_slice(&meta_blob[..32]);
-        let meta_key = SessionKey(mk_arr);
-        mk_arr.zeroize();
+        let meta_key = SessionKey(*mk_arr);
 
         let wrap_len = u16::from_be_bytes([meta_blob[32], meta_blob[33]]) as usize;
         let wrap_end = 34 + wrap_len;
@@ -144,64 +143,43 @@ impl SecureVault {
             return Err(VaultError::CryptoError);
         }
 
-        let mut wrapped_master_key = meta_blob[34..wrap_end].to_vec();
-        let mut encrypted_meta = meta_blob[wrap_end..].to_vec();
+        let wrapped_master_key = Zeroizing::new(meta_blob[34..wrap_end].to_vec());
+        let encrypted_meta = Zeroizing::new(meta_blob[wrap_end..].to_vec());
 
-        let mut plain_hashes_bytes = decrypt_aead(&meta_key, b"vault-meta", &encrypted_meta)
-            .map_err(|_| VaultError::CryptoError)?;
-        let plain_hashes = String::from_utf8_lossy(&plain_hashes_bytes);
+        let plain_hashes_bytes = Zeroizing::new(
+            decrypt_aead(&meta_key, b"vault-meta", &encrypted_meta)
+                .map_err(|_| VaultError::CryptoError)?,
+        );
+        let plain_hashes =
+            Zeroizing::new(String::from_utf8_lossy(&plain_hashes_bytes).into_owned());
         let mut lines = plain_hashes.lines();
-        let mut real_hash = lines.next().ok_or(VaultError::CryptoError)?.to_owned();
-        let mut fake_hash = lines.next().ok_or(VaultError::CryptoError)?.to_owned();
-        plain_hashes_bytes.zeroize();
-        encrypted_meta.zeroize();
-        meta_blob.zeroize();
+        let real_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
+        let fake_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
 
         if verify_pin(pin_attempt, &fake_hash) {
             self.crypto_shred()?;
-            wrapped_master_key.zeroize();
-            real_hash.zeroize();
-            fake_hash.zeroize();
             return Ok(UnlockOutcome::DecoyTriggered);
         }
 
         if verify_pin(pin_attempt, &real_hash) {
             let wrap_key = derive_pin_wrapping_key(pin_attempt, &real_hash)?;
-            let mut raw_master =
-                decrypt_aead(&wrap_key, b"wrapped-master-key", &wrapped_master_key).map_err(
-                    |_| {
-                        wrapped_master_key.zeroize();
-                        real_hash.zeroize();
-                        fake_hash.zeroize();
-                        VaultError::CryptoError
-                    },
-                )?;
+            let raw_master = Zeroizing::new(
+                decrypt_aead(&wrap_key, b"wrapped-master-key", &wrapped_master_key)
+                    .map_err(|_| VaultError::CryptoError)?,
+            );
             if raw_master.len() != 32 {
-                raw_master.zeroize();
-                wrapped_master_key.zeroize();
-                real_hash.zeroize();
-                fake_hash.zeroize();
                 return Err(VaultError::CryptoError);
             }
-            let mut master_arr = [0u8; 32];
+            let mut master_arr = Zeroizing::new([0u8; 32]);
             master_arr.copy_from_slice(&raw_master);
-            raw_master.zeroize();
+            let vault_key = SessionKey(*master_arr);
 
-            let vault_key = SessionKey(master_arr);
-            master_arr.zeroize();
-            wrapped_master_key.zeroize();
-
-            let mut encrypted_data = fs::read(&self.vault_file)?;
+            let encrypted_data = Zeroizing::new(fs::read(&self.vault_file)?);
             let decrypted_payload = decrypt_aead(&vault_key, b"vault-data", &encrypted_data)
                 .map_err(|_| VaultError::CryptoError)?;
-            encrypted_data.zeroize();
-            real_hash.zeroize();
-            fake_hash.zeroize();
             return Ok(UnlockOutcome::UnlockedReal(decrypted_payload));
         }
-        real_hash.zeroize();
-        fake_hash.zeroize();
-        wrapped_master_key.zeroize();
+
         Err(VaultError::InvalidPin)
     }
 

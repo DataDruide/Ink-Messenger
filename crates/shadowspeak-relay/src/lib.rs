@@ -1,6 +1,6 @@
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         ConnectInfo, DefaultBodyLimit, Path, State,
     },
     http::{header::RETRY_AFTER, HeaderMap, StatusCode},
@@ -428,15 +428,30 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             tokio::select! {
                 _ = tokio::time::sleep(remaining) => {
                     println!("[send_task] TTL-Timer abgelaufen, schließe Verbindung");
+                    let _ = ws_sender.send(Message::Close(Some(CloseFrame {
+                        code: 1000,
+                        reason: "ttl_expired".into(),
+                    }))).await;
                     let _ = ws_sender.close().await;
                     break;
                 }
                 msg = rx.recv() => {
                     match msg {
                         Ok(bytes) => {
-                            if let Err(e) = ws_sender.send(Message::Binary(bytes)).await {
-                                println!("[send_task] ws_sender.send Fehler: {:?}", e);
-                                break;
+                            let send_res = tokio::time::timeout(
+                                Duration::from_secs(5),
+                                ws_sender.send(Message::Binary(bytes)),
+                            ).await;
+                            match send_res {
+                                Ok(Ok(())) => {}
+                                Ok(Err(e)) => {
+                                    println!("[send_task] ws_sender.send Fehler: {:?}", e);
+                                    break;
+                                }
+                                Err(_) => {
+                                    println!("[send_task] ws_sender.send Timeout, schließe Verbindung");
+                                    break;
+                                }
                             }
                         }
                         Err(e) => {

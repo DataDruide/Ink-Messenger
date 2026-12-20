@@ -235,7 +235,6 @@ async fn create_channel(
         .and_then(|p| p.ttl_seconds)
         .unwrap_or(DEFAULT_TTL_SECS);
     let ttl_seconds = requested_ttl.clamp(5, MAX_TTL_SECS);
-    println!("[create_channel] requested_ttl={requested_ttl}, clamped_ttl_seconds={ttl_seconds}");
 
     {
         let map = state.channels.read().await;
@@ -287,11 +286,9 @@ async fn create_channel(
 
 fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
     if let Some(value) = headers.get("x-shadow-secret") {
-        println!("[websocket_secret] x-shadow-secret gefunden");
         return value.to_str().ok();
     }
     let value = headers.get("sec-websocket-protocol")?.to_str().ok()?;
-    println!("[websocket_secret] sec-websocket-protocol gefunden (len={})", value.len());
     value
         .split(',')
         .map(str::trim)
@@ -313,14 +310,12 @@ async fn close_channel(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let Some(provided_secret) = websocket_secret(&headers) else {
-        println!("[ws_handler] Kein Secret im Header für channel_id={}", channel_id);
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    println!("[ws_handler] Secret erhalten für channel_id={}, len={}", channel_id, provided_secret.len());
     let authorized = {
         let map = state.channels.read().await;
         map.get(&channel_id)
@@ -360,7 +355,6 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let now = Instant::now();
-    println!("[ws_handler] Eingehende Verbindung für channel_id={}", channel_id);
     let Some(provided_secret) = websocket_secret(&headers) else {
         state
             .metrics
@@ -393,14 +387,12 @@ async fn ws_handler(
     };
 
     let Some(channel) = channel_opt else {
-        println!("[ws_handler] Kanal nicht gefunden oder Secret falsch für channel_id={}", channel_id);
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    println!("[ws_handler] Kanal gefunden, upgrade wird durchgeführt für channel_id={}", channel_id);
 
     ws.protocols([format!("shadow-v1-{provided_secret}")])
         .on_upgrade(move |socket| handle_socket(socket, channel, state))
@@ -419,7 +411,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         loop {
             let now = Instant::now();
             if now >= expires_at {
-                println!("[send_task] TTL abgelaufen, schließe Verbindung");
                 let _ = ws_sender.close().await;
                 break;
             }
@@ -427,7 +418,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             let remaining = expires_at.saturating_duration_since(now);
             tokio::select! {
                 _ = tokio::time::sleep(remaining) => {
-                    println!("[send_task] TTL-Timer abgelaufen, schließe Verbindung");
                     let _ = ws_sender.send(Message::Close(Some(CloseFrame {
                         code: 1000,
                         reason: "ttl_expired".into(),
@@ -445,17 +435,14 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                             match send_res {
                                 Ok(Ok(())) => {}
                                 Ok(Err(e)) => {
-                                    println!("[send_task] ws_sender.send Fehler: {:?}", e);
                                     break;
                                 }
                                 Err(_) => {
-                                    println!("[send_task] ws_sender.send Timeout, schließe Verbindung");
                                     break;
                                 }
                             }
                         }
                         Err(e) => {
-                            println!("[send_task] rx.recv() Fehler: {:?}", e);
                             break;
                         }
                     }
@@ -470,11 +457,9 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             let msg = match msg_res {
                 Ok(m) => m,
                 Err(e) => {
-                    println!("[recv_task] ws_receiver Fehler: {:?}", e);
                     break;
                 }
             };
-            println!("[recv_task] Nachricht empfangen: {:?}", msg);
             if Instant::now() >= expires_at {
                 break;
             }
@@ -482,7 +467,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             match msg {
                 Message::Binary(data) => {
                     if data.len() > MAX_PAYLOAD_BYTES {
-                        println!("[recv_task] Payload zu groß ({} > {}), schließe Verbindung", data.len(), MAX_PAYLOAD_BYTES);
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
@@ -498,7 +482,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                         frame_window_count.fetch_add(1, Ordering::SeqCst) < MAX_FRAMES_PER_WINDOW
                     };
                     if !within_window {
-                        println!("[recv_task] Frame-Rate-Limit überschritten, schließe Verbindung");
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
@@ -506,7 +489,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                     metrics.frames_forwarded.fetch_add(1, Ordering::Relaxed);
                 }
                 Message::Close(_) => {
-                    println!("[recv_task] Close-Nachricht empfangen");
                     break;
                 }
                 _ => {}
@@ -514,7 +496,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         }
     });
 
-    println!("[handle_socket] Beide Tasks gestartet, warte auf Ende...");
     let reason = tokio::select! {
         res = &mut send_task => {
             recv_task.abort();
@@ -525,7 +506,6 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             format!("recv_task beendet: {:?}", res)
         }
     };
-    println!("[handle_socket] {reason}");
     active_connections.fetch_sub(1, Ordering::SeqCst);
 }
 

@@ -1689,7 +1689,7 @@ class RelayClient {
   }
 
   Future<EncryptedRelaySession> openEncryptedSession(EphemeralChannelSession session) async {
-    debugPrint('[openEncryptedSession] channelId=${session.channelId}, joinSecret=${session.joinSecret}, wsUri=${session.wsUri}');
+    debugPrint('[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
     _activeSessions[session.channelId] = session;
     final ws = await WebSocket.connect(
       session.wsUri.toString(),

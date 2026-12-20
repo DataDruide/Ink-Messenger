@@ -292,7 +292,7 @@ fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
         return value.to_str().ok();
     }
     let value = headers.get("sec-websocket-protocol")?.to_str().ok()?;
-    println!("[websocket_secret] sec-websocket-protocol gefunden: {}", value);
+    println!("[websocket_secret] sec-websocket-protocol gefunden (len={})", value.len());
     value
         .split(',')
         .map(str::trim)

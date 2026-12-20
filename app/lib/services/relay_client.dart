@@ -882,9 +882,10 @@ class EphemeralChannelSession {
     clearInviteSecret();
     disposeHybridKeypair();
     signalEndpoint?.dispose();
-    signalBundle?.fillRange(0, signalBundle!.length, 0);
-    expectedPeerIdentity
-        ?.fillRange(0, expectedPeerIdentity!.length, 0);
+    final bundle = signalBundle;
+    if (bundle != null) bundle.fillRange(0, bundle.length, 0);
+    final peerIdentity = expectedPeerIdentity;
+    if (peerIdentity != null) peerIdentity.fillRange(0, peerIdentity.length, 0);
   }
 
   String encodeInvitePayload() {
@@ -1460,29 +1461,43 @@ class EncryptedRelaySession {
     websocket.add(buildFramedPayload(plaintext, rotate: rotate));
   }
 
-  Future<void> close() async {
+  Future<void>? _closeFuture;
+
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final future = _closeInternal();
+    _closeFuture = future;
+    return future;
+  }
+
+  Future<void> _closeInternal() async {
     debugPrint('[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
     if (_cleanupComplete) return;
     _closed = true;
+    _ready = false;
     final completer = _handshakeCompleter;
-    if (!_ready && completer != null && !completer.isCompleted) {
+    if (completer != null && !completer.isCompleted) {
       completer.completeError(
         StateError('Relay-Sitzung wurde vor dem Handshake geschlossen.'),
       );
     }
     try {
       await _channelSubscription?.cancel();
+    } catch (_) {
     } finally {
       try {
         await ws?.close();
+      } catch (_) {
       } finally {
         session.dispose();
         _cleanupComplete = true;
-        await _incomingController.close();
+        if (!_incomingController.isClosed) {
+          await _incomingController.close();
+        }
       }
     }
   }
-
   Stream<DecodedRelayFrame> get incomingFrames => _incomingController.stream;
 }
 

@@ -611,6 +611,19 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn auth_failure_limiter_throttles_per_bucket_and_isolates_ips() {
+        let state = RelayState::new();
+        let attacker_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 10));
+        let other_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 11));
+
+        for _ in 0..MAX_AUTH_FAILURES_PER_WINDOW {
+            assert!(!state.record_auth_failure(attacker_ip).await);
+        }
+        assert!(state.record_auth_failure(attacker_ip).await);
+        assert!(!state.record_auth_failure(other_ip).await);
+    }
+
     #[test]
     fn forwarded_client_ip_is_used_only_when_proxy_is_trusted() {
         let mut headers = HeaderMap::new();

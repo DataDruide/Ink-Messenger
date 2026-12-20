@@ -476,7 +476,7 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     };
 
-    ws.protocols([format!("shadow-v1-{provided_secret}")])
+    ws.protocols(["shadow-v1"])
         .on_upgrade(move |socket| handle_socket(socket, channel, state))
 }
 

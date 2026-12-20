@@ -313,7 +313,7 @@ async fn close_channel(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let Some(provided_secret) = websocket_secret(&headers) else {
-        println!("[ws_handler] Kein Secret im Header oder Query für channel_id={}", channel_id);
+        println!("[ws_handler] Kein Secret im Header für channel_id={}", channel_id);
         state
             .metrics
             .rejected_requests

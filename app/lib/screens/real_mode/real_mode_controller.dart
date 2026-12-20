@@ -16,6 +16,9 @@ import '../../widgets/app_dialogs.dart';
 import '../../widgets/shadow_app_bar.dart';
 import 'chat_helpers.dart';
 import 'settings_screen.dart';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 
 class RealModeController extends ChangeNotifier {
   final StatefulWidget widget;
@@ -32,7 +35,7 @@ class RealModeController extends ChangeNotifier {
   OverlayEntry? _screenSaverOverlayEntry;
 
   final TextEditingController messageController = TextEditingController();
-  final TextEditingController aliasController = TextEditingController(text: 'Mein Name');
+  final TextEditingController aliasController = TextEditingController();
   final TextEditingController screenSaverPasswordController = TextEditingController();
   final TextEditingController screenSaverConfirmationController = TextEditingController();
   final TextEditingController screenSaverUnlockController = TextEditingController();
@@ -77,8 +80,38 @@ class RealModeController extends ChangeNotifier {
   String get mySafetyCode => VaultContact(id: 'self', alias: aliasController.text, fingerprint: _contactStore.localFingerprint, verified: true, updatedAtUnixSecs: 0).safetyCode;
 
   Future<void> _bootstrap() async {
+    try { await _loadSavedAlias(); } catch (_) {}
     try { await _initRealContacts(); } catch (_) {}
     await loadScreenSaverVerifier();
+  }
+
+  Future<File> _aliasFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File(p.join(dir.path, 'profile_alias.txt'));
+  }
+
+  Future<void> _loadSavedAlias() async {
+    final file = await _aliasFile();
+    if (!await file.exists()) return;
+    final saved = (await file.readAsString()).trim();
+    if (saved.isNotEmpty && !_disposed) {
+      aliasController.text = saved;
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateAlias(String nextAlias) async {
+    final cleaned = nextAlias.trim();
+    if (cleaned.isEmpty) return;
+    aliasController.text = cleaned;
+    try {
+      final file = await _aliasFile();
+      await file.parent.create(recursive: true);
+      await file.writeAsString(cleaned, flush: true);
+    } catch (_) {}
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   Future<void> _initRealContacts() async {
@@ -274,7 +307,7 @@ class RealModeController extends ChangeNotifier {
     try {
       debugPrint('[openChannel] Rufe createChannel auf...');
       session = await _relay.createChannel(
-        ttlSeconds: 30,
+        ttlSeconds: 900,
         identitySeed: seed,
         expectedPeerIdentity: _signalBytes(contact),
       );
@@ -327,6 +360,8 @@ class RealModeController extends ChangeNotifier {
       _feedItems.addFirst(ChatMessage(text: frame.payloadAsText, aad: frame.aad, isOutgoing: false));
       while (_feedItems.length > 500) { _feedItems.removeLast(); }
       notifyListeners();
+    }, onError: (Object error, StackTrace stackTrace) {
+      debugPrint('[frameSub] Stream-Fehler abgefangen: $error');
     });
     _encryptedSession = enc;
     notifyListeners();
@@ -337,12 +372,14 @@ class RealModeController extends ChangeNotifier {
     try {
       debugPrint('[completeHandshake] Starte Handshake...');
       await session.establishHandshake(timeout: Duration(seconds: session.session.ttlSeconds));
-      debugPrint('[completeHandshake] Handshake erfolgreich abgeschlossen.');
+      debugPrint('[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
+      notifyListeners();
     } catch (e) {
       debugPrint('[completeHandshake] Handshake fehlgeschlagen: $e');
       await session.close();
       _relay.forgetSession(session.session.channelId);
       _encryptedSession = null;
+      await _frameSub?.cancel();
       _frameSub = null;
       notifyListeners();
     }
@@ -351,13 +388,22 @@ class RealModeController extends ChangeNotifier {
   Future<void> sendMessage() async {
     final enc = _encryptedSession;
     final text = messageController.text.trim();
-    if (enc == null || text.isEmpty || !enc.isReady) return;
+    if (enc == null || text.isEmpty || !enc.isReady) {
+      debugPrint('[sendMessage] Abbruch: enc=${enc != null}, empty=${text.isEmpty}, isReady=${enc?.isReady}');
+      return;
+    }
     busy = true;
     notifyListeners();
     try {
       final bytes = Uint8List.fromList(utf8.encode(text));
       final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
-      enc.ws?.add(framed);
+      final socket = enc.ws;
+      if (socket == null || !enc.isSocketOpen) {
+        throw StateError('Relay-WebSocket ist nicht mehr offen (bitte Kanal neu verbinden).');
+      }
+      enc.rememberOutgoingFrame(framed);
+      debugPrint('[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=${enc.session.channelId}');
+      socket.add(framed);
       final aad = '${enc.session.channelId}:epoch=${enc.frameCounter}';
       final digest = '$aad|${base64Encode(bytes)}';
       if (_seenDigests.add(digest)) {
@@ -427,37 +473,47 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> showJoinChannelDialog() async {
     touchActivity();
+    if (_disposed || !context.mounted) return;
     final payloadController = TextEditingController();
-    final payload = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Kanal per Einladung beitreten'),
-        content: TextField(
-          controller: payloadController,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            labelText: 'Invite-Payload',
-            hintText: 'Einladungs-Code oder Payload einfügen',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Abbrechen'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFFF7A00),
-              foregroundColor: const Color(0xFF1A0D00),
+    String? payload;
+    try {
+      payload = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Kanal per Einladung beitreten'),
+          content: TextField(
+            controller: payloadController,
+            autofocus: true,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Invite-Payload',
+              hintText: 'Einladungs-Code oder Payload einfügen',
             ),
-            onPressed: () => Navigator.pop(ctx, payloadController.text.trim()),
-            child: const Text('Beitreten'),
           ),
-        ],
-      ),
-    );
-    payloadController.dispose();
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF7A00),
+                foregroundColor: const Color(0xFF1A0D00),
+              ),
+              onPressed: () {
+                final value = payloadController.text.trim();
+                Navigator.pop(ctx, value);
+              },
+              child: const Text('Beitreten'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        payloadController.dispose();
+      });
+    }
     if (payload != null && payload.isNotEmpty) {
       await joinWithInvitePayload(payload);
     }

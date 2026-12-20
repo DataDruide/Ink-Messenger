@@ -1,4 +1,3 @@
-use axum::http::Uri;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -236,6 +235,7 @@ async fn create_channel(
         .and_then(|p| p.ttl_seconds)
         .unwrap_or(DEFAULT_TTL_SECS);
     let ttl_seconds = requested_ttl.clamp(5, MAX_TTL_SECS);
+    println!("[create_channel] requested_ttl={requested_ttl}, clamped_ttl_seconds={ttl_seconds}");
 
     {
         let map = state.channels.read().await;
@@ -428,13 +428,15 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             let remaining = expires_at.saturating_duration_since(now);
             tokio::select! {
                 _ = tokio::time::sleep(remaining) => {
+                    println!("[send_task] TTL-Timer abgelaufen, schließe Verbindung");
                     let _ = ws_sender.close().await;
                     break;
                 }
                 msg = rx.recv() => {
                     match msg {
                         Ok(bytes) => {
-                            if ws_sender.send(Message::Binary(bytes)).await.is_err() {
+                            if let Err(e) = ws_sender.send(Message::Binary(bytes)).await {
+                                println!("[send_task] ws_sender.send Fehler: {:?}", e);
                                 break;
                             }
                         }
@@ -466,6 +468,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
             match msg {
                 Message::Binary(data) => {
                     if data.len() > MAX_PAYLOAD_BYTES {
+                        println!("[recv_task] Payload zu groß ({} > {}), schließe Verbindung", data.len(), MAX_PAYLOAD_BYTES);
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
@@ -481,6 +484,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                         frame_window_count.fetch_add(1, Ordering::SeqCst) < MAX_FRAMES_PER_WINDOW
                     };
                     if !within_window {
+                        println!("[recv_task] Frame-Rate-Limit überschritten, schließe Verbindung");
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
@@ -497,14 +501,17 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     });
 
     println!("[handle_socket] Beide Tasks gestartet, warte auf Ende...");
-    tokio::select! {
-        _ = &mut send_task => {
+    let reason = tokio::select! {
+        res = &mut send_task => {
             recv_task.abort();
+            format!("send_task beendet: {:?}", res)
         }
-        _ = &mut recv_task => {
+        res = &mut recv_task => {
             send_task.abort();
+            format!("recv_task beendet: {:?}", res)
         }
-    }
+    };
+    println!("[handle_socket] {reason}");
     active_connections.fetch_sub(1, Ordering::SeqCst);
 }
 

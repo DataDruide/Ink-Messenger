@@ -1036,6 +1036,7 @@ class EncryptedRelaySession {
   final StreamController<DecodedRelayFrame> _incomingController =
       StreamController<DecodedRelayFrame>.broadcast();
   final Set<String> _seenFrameDigests = {};
+  final Set<String> _seenControlDigests = {};
   StreamSubscription<dynamic>? _channelSubscription;
   Completer<void>? _handshakeCompleter;
   Uint8List? _handshakeId;
@@ -1044,19 +1045,13 @@ class EncryptedRelaySession {
   bool _ready = false;
   bool _closed = false;
   bool _cleanupComplete = false;
+  bool _remoteClosed = false;
 
   EncryptedRelaySession({required this.session, this.ws}) {
     final websocket = ws;
     if (websocket != null) {
       debugPrint('[EncryptedRelaySession] Abonniere WebSocket-Stream...');
     debugPrint('[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
-    // TEST: Sende einen Test-Frame, um zu sehen, ob der Relay ihn empfängt
-    try {
-      websocket.add(Uint8List.fromList([0x01, 0x02, 0x03, 0x04]));
-      debugPrint('[EncryptedRelaySession] Test-Frame gesendet');
-    } catch (e) {
-      debugPrint('[EncryptedRelaySession] Test-Frame senden fehlgeschlagen: $e');
-    }
     _channelSubscription = websocket.listen(
         (event) => unawaited(_handleIncomingEvent(event)),
         onError: (Object error, StackTrace stackTrace) {
@@ -1065,19 +1060,34 @@ class EncryptedRelaySession {
           _failHandshake(error, stackTrace);
         },
         onDone: () {
-          debugPrint('[EncryptedRelaySession] onDone: Verbindung geschlossen (ready=$_ready, closed=$_closed)');
-          // Der Relay hält die Verbindung offen – onDone wird von dart:io fälschlich ausgelöst.
-          // Wir ignorieren es, solange _closed false ist.
-          if (_closed) {
-            // Nur wenn wir selbst geschlossen haben, ist es relevant.
+          debugPrint('[EncryptedRelaySession] onDone: Verbindung geschlossen (ready=$_ready, closed=$_closed, readyState=${websocket.readyState}, closeCode=${websocket.closeCode}, closeReason=${websocket.closeReason})');
+          _remoteClosed = true;
+          _closed = true;
+          _ready = false;
+          final error = StateError(
+            'Relay-WebSocket wurde unerwartet geschlossen (readyState=${websocket.readyState}, closeCode=${websocket.closeCode}).',
+          );
+          _failHandshake(error, StackTrace.current);
+          if (!_incomingController.isClosed) {
+            _incomingController.addError(error);
           }
         },
       );
     }
   }
 
+  void rememberOutgoingFrame(Uint8List framed) {
+    if (framed.length <= 8) return;
+    final digest = base64Encode(framed.sublist(8));
+    _seenFrameDigests.add(digest);
+    if (_seenFrameDigests.length > _kMaxSeenDigests) {
+      _seenFrameDigests.remove(_seenFrameDigests.first);
+    }
+  }
+
   int get frameCounter => _frameCounter;
   bool get isReady => _ready;
+  bool get isSocketOpen => !_closed && !_remoteClosed && ws != null && ws!.readyState == WebSocket.open;
 
   Future<void> establishHandshake({Duration? timeout}) {
     if (_ready) return Future<void>.value();
@@ -1158,6 +1168,10 @@ class EncryptedRelaySession {
     final type = raw[5];
     final handshakeId = Uint8List.fromList(raw.sublist(6, 22));
     final payload = Uint8List.fromList(raw.sublist(_controlHeaderLength));
+    final controlKey = '$type:${_hex(handshakeId)}:${payload.length}:${payload.isEmpty ? 0 : payload.first}:${payload.last}';
+    if (!_seenControlDigests.add(controlKey)) {
+      return;
+    }
     switch (type) {
       case _initControl:
         await _handleInit(handshakeId, payload);
@@ -1215,9 +1229,15 @@ class EncryptedRelaySession {
     required int responseType,
     required String responseName,
   }) async {
-    if (_ready ||
-        session.signalInvitationOwner != (expectedType == 'guest-proof') ||
-        !_matchesHandshakeId(handshakeId)) {
+    final ownerMismatch =
+        session.signalInvitationOwner != (expectedType == 'guest-proof');
+    final idMatch = _matchesHandshakeId(handshakeId);
+    if (_ready || ownerMismatch || !idMatch) {
+      debugPrint(
+        '[Handshake] Proof-Mismatch: channel=${session.channelId} '
+        'expected=$expectedType owner=${session.signalInvitationOwner} '
+        'ready=$_ready idMatch=$idMatch rxId=${_hex(handshakeId)}',
+      );
       throw StateError('PQXDH-Bestätigung passt nicht zur Sitzung.');
     }
     final endpoint = session.signalEndpoint;
@@ -1300,6 +1320,8 @@ class EncryptedRelaySession {
     }
     final websocket = ws;
     if (websocket == null) throw StateError('Relay-Verbindung fehlt.');
+    final sentKey = '$type:${_hex(handshakeId)}:${payload.length}:${payload.isEmpty ? 0 : payload.first}:${payload.last}';
+    _seenControlDigests.add(sentKey);
     websocket.add(
       Uint8List.fromList([
         ..._controlMagic,
@@ -1340,7 +1362,7 @@ class EncryptedRelaySession {
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
     debugPrint('[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
-    if (!_ready || _closed) {
+    if (!_ready || _closed || _remoteClosed) {
       throw StateError(
         'Nachrichten erst nach bestätigtem Signal-Handshake senden.',
       );
@@ -1412,6 +1434,10 @@ class EncryptedRelaySession {
             .fillRange(0, result.peerIdentity.length, 0);
       }
     } catch (error, stackTrace) {
+      debugPrint(
+        '[EncryptedRelaySession] Decrypt-Fehler auf channel=${session.channelId} '
+        '(ready=$_ready, closed=$_closed, cipherLen=${ciphertext.length}): $error',
+      );
       if (!_incomingController.isClosed) {
         _incomingController.addError(
           StateError(
@@ -1550,7 +1576,7 @@ class RelayClient {
   }
 
   Future<EphemeralChannelSession> createChannel({
-    int ttlSeconds = 30,
+    int ttlSeconds = 900,
     required String identitySeed,
     required Uint8List expectedPeerIdentity,
   }) async {
@@ -1668,8 +1694,10 @@ class RelayClient {
     final ws = await WebSocket.connect(
       session.wsUri.toString(),
       protocols: ['shadow-v1-${session.joinSecret}'],
+      compression: const CompressionOptions(enabled: false),
     );
-    debugPrint('[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}');
+    ws.pingInterval = const Duration(seconds: 15);
+    debugPrint('[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
     return EncryptedRelaySession(
       session: session,
       ws: ws,

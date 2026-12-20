@@ -1439,6 +1439,8 @@ class EncryptedRelaySession {
         '[EncryptedRelaySession] Decrypt-Fehler auf channel=${session.channelId} '
         '(ready=$_ready, closed=$_closed, cipherLen=${ciphertext.length}): $error',
       );
+      final isIdentityMismatch = error is StateError &&
+          error.message == 'Signal-Gegenstelle ist nicht verifiziert.';
       if (!_incomingController.isClosed) {
         _incomingController.addError(
           StateError(
@@ -1447,7 +1449,10 @@ class EncryptedRelaySession {
           stackTrace,
         );
       }
-    } finally {
+      if (isIdentityMismatch) {
+        _ready = false;
+        Future<void>.microtask(close);
+      }} finally {
       ciphertext.fillRange(0, ciphertext.length, 0);
     }
   }

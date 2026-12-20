@@ -1559,10 +1559,17 @@ class RelayClient {
         expectedPeerIdentity.length != _kSignalIdentityLen) {
       throw ArgumentError('Ungültige Daten für Relay-Sitzung.');
     }
-    final wsBase = baseUrl
-        .replaceFirst('http://', 'ws://')
-        .replaceFirst('https://', 'wss://');
-    final uri = Uri.parse('$wsBase/ws/${Uri.encodeComponent(channelId)}?secret=${Uri.encodeComponent(joinSecret)}');
+    final parsedBase = Uri.parse(baseUrl);
+    final isLoopback = const {'127.0.0.1', 'localhost', '10.0.2.2', '::1'}
+        .contains(parsedBase.host.toLowerCase());
+    final wsScheme = switch (parsedBase.scheme.toLowerCase()) {
+      'https' || 'wss' => 'wss',
+      'http' || 'ws' when isLoopback => 'ws',
+      'http' || 'ws' => throw StateError('Unsicheres Relay-Schema ohne TLS: $baseUrl'),
+      _ => throw ArgumentError('Ungültiges Relay-Schema: ${parsedBase.scheme}'),
+    };
+    final wsBase = parsedBase.replace(scheme: wsScheme).toString().replaceFirst(RegExp(r'/$'), '');
+    final uri = Uri.parse('$wsBase/ws/${Uri.encodeComponent(channelId)}');
     return EphemeralChannelSession(
       channelId: channelId,
       joinSecret: joinSecret,

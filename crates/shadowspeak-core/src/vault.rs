@@ -8,7 +8,7 @@ use sha3::Sha3_256;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{decrypt_aead, encrypt_aead, SessionKey};
 

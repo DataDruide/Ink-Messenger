@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{broadcast, oneshot, Mutex, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -489,6 +489,7 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     let frame_window_start = channel.frame_window_start.clone();
     let frame_window_count = channel.frame_window_count.clone();
 
+    let (close_tx, mut close_rx) = oneshot::channel::<CloseFrame>();
     let mut send_task = tokio::spawn(async move {
         loop {
             let now = Instant::now();
@@ -529,11 +530,22 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                         }
                     }
                 }
+                close_frame = &mut close_rx => {
+                    if let Ok(frame) = close_frame {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            ws_sender.send(Message::Close(Some(frame))),
+                        ).await;
+                    }
+                    let _ = ws_sender.close().await;
+                    break;
+                }
             }
         }
     });
 
     let metrics = state.metrics.clone();
+    let close_tx = Some(close_tx);
     let mut recv_task = tokio::spawn(async move {
         while let Some(msg_res) = ws_receiver.next().await {
             let msg = match msg_res {
@@ -550,6 +562,12 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                 Message::Binary(data) => {
                     if data.len() > MAX_PAYLOAD_BYTES {
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
+                        if let Some(tx_close) = close_tx {
+                            let _ = tx_close.send(CloseFrame {
+                                code: 1009,
+                                reason: "message_too_big".into(),
+                            });
+                        }
                         break;
                     }
                     let within_window = {
@@ -565,6 +583,12 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                     };
                     if !within_window {
                         metrics.rejected_requests.fetch_add(1, Ordering::Relaxed);
+                        if let Some(tx_close) = close_tx {
+                            let _ = tx_close.send(CloseFrame {
+                                code: 1008,
+                                reason: "rate_limit_exceeded".into(),
+                            });
+                        }
                         break;
                     }
                     let _ = tx.send(data);

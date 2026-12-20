@@ -1717,12 +1717,15 @@ class RelayClient {
 
   Future<EncryptedRelaySession> openEncryptedSession(EphemeralChannelSession session) async {
     debugPrint('[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
-    _activeSessions[session.channelId] = session;
     final ws = await WebSocket.connect(
       session.wsUri.toString(),
-      protocols: ['shadow-v1-${session.joinSecret}'],
+      headers: {
+        'x-shadow-secret': session.joinSecret,
+      },
+      protocols: ['shadow-v1'],
       compression: const CompressionOptions(enabled: false),
     );
+    _activeSessions[session.channelId] = session;
     ws.pingInterval = const Duration(seconds: 15);
     debugPrint('[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
     return EncryptedRelaySession(

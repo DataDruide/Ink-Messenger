@@ -97,7 +97,7 @@ class _RealModeScreenState extends State<RealModeScreen> {
                           inactivityThresholdSecs: widget.inactivityThresholdSecs,
                           rotateOnSend: _ctrl.rotateOnSend,
                           busy: _ctrl.busy,
-                          onOpenChat: () => _ctrl.openChannel(),
+                          onOpenChat: (contact) => _ctrl.openChannel(forContactId: contact.id),
                         ),
                       ),
                       ChatPanel(

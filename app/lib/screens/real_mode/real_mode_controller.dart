@@ -1,8 +1,8 @@
-
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -36,9 +36,12 @@ class RealModeController extends ChangeNotifier {
 
   final TextEditingController messageController = TextEditingController();
   final TextEditingController aliasController = TextEditingController();
-  final TextEditingController screenSaverPasswordController = TextEditingController();
-  final TextEditingController screenSaverConfirmationController = TextEditingController();
-  final TextEditingController screenSaverUnlockController = TextEditingController();
+  final TextEditingController screenSaverPasswordController =
+      TextEditingController();
+  final TextEditingController screenSaverConfirmationController =
+      TextEditingController();
+  final TextEditingController screenSaverUnlockController =
+      TextEditingController();
 
   final ListQueue<ChatMessage> _feedItems = ListQueue<ChatMessage>();
   final LinkedHashSet<String> _seenDigests = LinkedHashSet<String>();
@@ -59,29 +62,63 @@ class RealModeController extends ChangeNotifier {
   String? screenSaverError;
   String? screenSaverLoadError;
 
-  RealModeController({required this.widget, required this.onLock, required this.context}) {
+  RealModeController(
+      {required this.widget, required this.onLock, required this.context}) {
     _controller = (widget as dynamic).controller ?? VaultBridge();
     _relay = (widget as dynamic).relayClient ?? RelayClient();
-    _contactStore = (widget as dynamic).contactStore ?? ContactStore(vaultPin: (widget as dynamic).realPin);
-    PrivacyBridge.setSecureMode(true);
+    _contactStore = (widget as dynamic).contactStore ??
+        ContactStore(vaultPin: (widget as dynamic).realPin);
     unawaited(_bootstrap());
   }
-
 
   ContactStore get contactStore => _contactStore;
   bool get hasSession => _encryptedSession != null;
   bool get isReady => _encryptedSession?.isReady ?? false;
   List<ChatMessage> get feedItems => _feedItems.toList(growable: false);
-  int get verifiedCount => _contactStore.contacts.where((c) => c.verified).length;
-  bool get screenSaverSetupBlocksScreen => isLoadingVerifier || needsScreenSaverSetup || screenSaverLoadError != null;
-  bool get isNumericScreenSaver => screenSaverVerifier?.startsWith('numeric-v1:') ?? false;
-  bool get canPop => isLocked || (!isScreenSaverVisible && !screenSaverSetupBlocksScreen);
-  String get currentTitle => ['Dashboard', 'Sicherer Chat', 'Kontakte', 'Einstellungen'][selectedSection];
-  String get mySafetyCode => VaultContact(id: 'self', alias: aliasController.text, fingerprint: _contactStore.localFingerprint, verified: true, updatedAtUnixSecs: 0).safetyCode;
+  int get verifiedCount =>
+      _contactStore.contacts.where((c) => c.verified).length;
+  bool get screenSaverSetupBlocksScreen =>
+      isLoadingVerifier ||
+      needsScreenSaverSetup ||
+      screenSaverLoadError != null;
+  bool get isNumericScreenSaver =>
+      screenSaverVerifier?.startsWith('numeric-v1:') ?? false;
+  bool get canPop =>
+      isLocked || (!isScreenSaverVisible && !screenSaverSetupBlocksScreen);
+  String get currentTitle => [
+        'Dashboard',
+        'Sicherer Chat',
+        'Kontakte',
+        'Einstellungen'
+      ][selectedSection];
+  String get mySafetyCode => VaultContact(
+          id: 'self',
+          alias: aliasController.text,
+          fingerprint: _contactStore.localFingerprint,
+          verified: true,
+          updatedAtUnixSecs: 0)
+      .safetyCode;
 
   Future<void> _bootstrap() async {
-    try { await _loadSavedAlias(); } catch (_) {}
-    try { await _initRealContacts(); } catch (_) {}
+    try {
+      await PrivacyBridge.setSecureMode(true);
+    } catch (error) {
+      if (!_disposed) {
+        screenSaverLoadError =
+            'Geräteschutz konnte nicht aktiviert werden: $error';
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (_disposed) return;
+
+    try {
+      await _loadSavedAlias();
+    } catch (_) {}
+    try {
+      await _initRealContacts();
+    } catch (_) {}
     await loadScreenSaverVerifier();
   }
 
@@ -130,7 +167,11 @@ class RealModeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    PrivacyBridge.setSecureMode(false);
+    unawaited(
+      PrivacyBridge.setSecureMode(false).catchError((Object error) {
+        debugPrint('Secure Mode konnte nicht deaktiviert werden: $error');
+      }),
+    );
     _screenSaverTimer?.cancel();
     _frameSub?.cancel();
     final activeSession = _encryptedSession;
@@ -162,8 +203,15 @@ class RealModeController extends ChangeNotifier {
 
   void _scheduleScreenSaver() {
     _screenSaverTimer?.cancel();
-    if (isLocked || isScreenSaverVisible || screenSaverSetupBlocksScreen || screenSaverVerifier == null) return;
-    _screenSaverTimer = Timer(Duration(seconds: (widget as dynamic).inactivityThresholdSecs ?? 120), _showScreenSaver);
+    if (isLocked ||
+        isScreenSaverVisible ||
+        screenSaverSetupBlocksScreen ||
+        screenSaverVerifier == null) {
+      return;
+    }
+    _screenSaverTimer = Timer(
+        Duration(seconds: (widget as dynamic).inactivityThresholdSecs ?? 120),
+        _showScreenSaver);
   }
 
   Future<void> loadScreenSaverVerifier() async {
@@ -172,7 +220,9 @@ class RealModeController extends ChangeNotifier {
     notifyListeners();
     try {
       final verifier = await _controller.loadScreenSaverVerifier();
-      if (verifier != null && verifier.isEmpty) throw StateError('Verifier leer');
+      if (verifier != null && verifier.isEmpty) {
+        throw StateError('Verifier leer');
+      }
       screenSaverVerifier = verifier;
       needsScreenSaverSetup = verifier == null;
       isLoadingVerifier = false;
@@ -258,12 +308,18 @@ class RealModeController extends ChangeNotifier {
   Future<void> openChannel({String? forContactId}) async {
     touchActivity();
     debugPrint('[openChannel] Start: forContactId=$forContactId');
-    var contact = forContactId == null ? await _chooseVerifiedContact() : _findContact(forContactId);
-    debugPrint('[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
-    
+    var contact = forContactId == null
+        ? await _chooseVerifiedContact()
+        : _findContact(forContactId);
+    debugPrint(
+        '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
+
     if (contact == null) {
-      final manualContacts = _contactStore.contacts.where((c) => c.signalIdentityKey.isEmpty).toList();
-      debugPrint('[openChannel] Kein verifizierter Kontakt. Manuelle Kontakte: ${manualContacts.length}');
+      final manualContacts = _contactStore.contacts
+          .where((c) => c.signalIdentityKey.isEmpty)
+          .toList();
+      debugPrint(
+          '[openChannel] Kein verifizierter Kontakt. Manuelle Kontakte: ${manualContacts.length}');
       if (manualContacts.isNotEmpty) {
         final manual = manualContacts.first;
         // Gültigen Signal-Identity-Key aus einem Seed ableiten
@@ -279,21 +335,30 @@ class RealModeController extends ChangeNotifier {
         );
         await _contactStore.addManualContact(updated);
         contact = updated;
-        debugPrint('[openChannel] TEST-MODUS: Zufälliger Signal-Key generiert für ${manual.alias}');
+        debugPrint(
+            '[openChannel] TEST-MODUS: Zufälliger Signal-Key generiert für ${manual.alias}');
       }
     }
-    
+
     if (contact == null) {
       debugPrint('[openChannel] ABBRUCH: contact ist null');
       if (!_disposed && context.mounted) {
-        await AppDialogs.showMessage(context, title: 'Kein Kontakt', message: 'Du hast keinen verifizierten Kontakt. Bitte füge zuerst einen Kontakt hinzu.', tone: AppDialogTone.warning);
+        await AppDialogs.showMessage(context,
+            title: 'Kein Kontakt',
+            message:
+                'Du hast keinen verifizierten Kontakt. Bitte füge zuerst einen Kontakt hinzu.',
+            tone: AppDialogTone.warning);
       }
       return;
     }
     if (!isSignalVerifiedContact(contact)) {
-      debugPrint('[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}');
+      debugPrint(
+          '[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}');
       if (!_disposed && context.mounted) {
-        await AppDialogs.showMessage(context, title: 'Kontakt nicht verifiziert', message: 'Der Kontakt hat keinen gültigen Signal-Schlüssel.', tone: AppDialogTone.error);
+        await AppDialogs.showMessage(context,
+            title: 'Kontakt nicht verifiziert',
+            message: 'Der Kontakt hat keinen gültigen Signal-Schlüssel.',
+            tone: AppDialogTone.error);
       }
       return;
     }
@@ -301,7 +366,10 @@ class RealModeController extends ChangeNotifier {
     if (seed == null || seed.isEmpty) {
       debugPrint('[openChannel] ABBRUCH: identitySeed ist leer');
       if (!_disposed && context.mounted) {
-        await AppDialogs.showMessage(context, title: 'Geräteidentität fehlt', message: 'Die sichere Geräteidentität ist nicht verfügbar.', tone: AppDialogTone.error);
+        await AppDialogs.showMessage(context,
+            title: 'Geräteidentität fehlt',
+            message: 'Die sichere Geräteidentität ist nicht verfügbar.',
+            tone: AppDialogTone.error);
       }
       return;
     }
@@ -316,11 +384,13 @@ class RealModeController extends ChangeNotifier {
         identitySeed: seed,
         expectedPeerIdentity: _signalBytes(contact),
       );
-      debugPrint('[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
+      debugPrint(
+          '[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
       final chatInvite = session.encodeInvitePayload();
       await _contactStore.attachChannelInvite(contact.id, chatInvite);
       await Clipboard.setData(ClipboardData(text: chatInvite));
-      debugPrint('[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen');
+      debugPrint(
+          '[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen');
       if (!_disposed && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -329,7 +399,8 @@ class RealModeController extends ChangeNotifier {
           ),
         );
       }
-      debugPrint('[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...');
+      debugPrint(
+          '[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...');
       await _attachSession(session);
       debugPrint('[openChannel] _attachSession abgeschlossen.');
       selectedSection = 1;
@@ -354,16 +425,21 @@ class RealModeController extends ChangeNotifier {
   Future<void> _attachSession(EphemeralChannelSession session) async {
     await _shutdownSession();
     if (_disposed) return;
-    debugPrint('[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
+    debugPrint(
+        '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
     final enc = await _relay.openEncryptedSession(session);
-    debugPrint('[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
+    debugPrint(
+        '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
     _frameSub = enc.incomingFrames.listen((frame) {
       debugPrint('[attachSession] Eingehender Frame: ${frame.payloadAsText}');
       final digest = '${frame.aad}|${base64Encode(frame.payload)}';
       if (!_seenDigests.add(digest)) return;
       if (_seenDigests.length > 2048) _seenDigests.remove(_seenDigests.first);
-      _feedItems.addFirst(ChatMessage(text: frame.payloadAsText, aad: frame.aad, isOutgoing: false));
-      while (_feedItems.length > 500) { _feedItems.removeLast(); }
+      _feedItems.addFirst(ChatMessage(
+          text: frame.payloadAsText, aad: frame.aad, isOutgoing: false));
+      while (_feedItems.length > 500) {
+        _feedItems.removeLast();
+      }
       notifyListeners();
     }, onError: (Object error, StackTrace stackTrace) {
       debugPrint('[frameSub] Stream-Fehler abgefangen: $error');
@@ -376,8 +452,10 @@ class RealModeController extends ChangeNotifier {
   Future<void> _completeHandshake(EncryptedRelaySession session) async {
     try {
       debugPrint('[completeHandshake] Starte Handshake...');
-      await session.establishHandshake(timeout: Duration(seconds: session.session.ttlSeconds));
-      debugPrint('[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
+      await session.establishHandshake(
+          timeout: Duration(seconds: session.session.ttlSeconds));
+      debugPrint(
+          '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
       notifyListeners();
     } catch (e) {
       debugPrint('[completeHandshake] Handshake fehlgeschlagen: $e');
@@ -394,7 +472,8 @@ class RealModeController extends ChangeNotifier {
     final enc = _encryptedSession;
     final text = messageController.text.trim();
     if (enc == null || text.isEmpty || !enc.isReady) {
-      debugPrint('[sendMessage] Abbruch: enc=${enc != null}, empty=${text.isEmpty}, isReady=${enc?.isReady}');
+      debugPrint(
+          '[sendMessage] Abbruch: enc=${enc != null}, empty=${text.isEmpty}, isReady=${enc?.isReady}');
       return;
     }
     busy = true;
@@ -404,16 +483,21 @@ class RealModeController extends ChangeNotifier {
       final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
       final socket = enc.ws;
       if (socket == null || !enc.isSocketOpen) {
-        throw StateError('Relay-WebSocket ist nicht mehr offen (bitte Kanal neu verbinden).');
+        throw StateError(
+            'Relay-WebSocket ist nicht mehr offen (bitte Kanal neu verbinden).');
       }
       enc.rememberOutgoingFrame(framed);
-      debugPrint('[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=${enc.session.channelId}');
+      debugPrint(
+          '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=${enc.session.channelId}');
       socket.add(framed);
       final aad = '${enc.session.channelId}:epoch=${enc.frameCounter}';
       final digest = '$aad|${base64Encode(bytes)}';
       if (_seenDigests.add(digest)) {
-        _feedItems.addFirst(ChatMessage(text: text, aad: aad, isOutgoing: true));
-        while (_feedItems.length > 500) { _feedItems.removeLast(); }
+        _feedItems
+            .addFirst(ChatMessage(text: text, aad: aad, isOutgoing: true));
+        while (_feedItems.length > 500) {
+          _feedItems.removeLast();
+        }
       }
       messageController.clear();
     } catch (e) {
@@ -435,7 +519,10 @@ class RealModeController extends ChangeNotifier {
     final s = _encryptedSession;
     _encryptedSession = null;
     if (s != null) {
-      try { await s.close(); _relay.forgetSession(s.session.channelId); } catch (_) {}
+      try {
+        await s.close();
+        _relay.forgetSession(s.session.channelId);
+      } catch (_) {}
     }
     _seenDigests.clear();
     _feedItems.clear();
@@ -443,7 +530,8 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<VaultContact?> _chooseVerifiedContact() async {
-    final contacts = _contactStore.contacts.where(isSignalVerifiedContact).toList();
+    final contacts =
+        _contactStore.contacts.where(isSignalVerifiedContact).toList();
     if (contacts.isEmpty) return null;
     return showDialog<VaultContact>(
       context: context,
@@ -452,11 +540,13 @@ class RealModeController extends ChangeNotifier {
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: contacts.map((c) => ListTile(
-              title: Text(c.alias),
-              subtitle: Text(c.safetyCode),
-              onTap: () => Navigator.pop(ctx, c),
-            )).toList(),
+            children: contacts
+                .map((c) => ListTile(
+                      title: Text(c.alias),
+                      subtitle: Text(c.safetyCode),
+                      onTap: () => Navigator.pop(ctx, c),
+                    ))
+                .toList(),
           ),
         ),
       ),
@@ -473,7 +563,10 @@ class RealModeController extends ChangeNotifier {
 
   Uint8List _signalBytes(VaultContact c) {
     final v = c.signalIdentityKey;
-    return Uint8List.fromList([for (var i = 0; i < v.length; i += 2) int.parse(v.substring(i, i + 2), radix: 16)]);
+    return Uint8List.fromList([
+      for (var i = 0; i < v.length; i += 2)
+        int.parse(v.substring(i, i + 2), radix: 16)
+    ]);
   }
 
   Future<void> showJoinChannelDialog() async {
@@ -524,13 +617,16 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
-  Future<void> joinWithInvitePayload(String payload, {VaultContact? contact}) async {
+  Future<void> joinWithInvitePayload(String payload,
+      {VaultContact? contact}) async {
     touchActivity();
     final target = contact ?? await _chooseVerifiedContact();
     if (target == null || !isSignalVerifiedContact(target)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Bitte zuerst einen verifizierten Kontakt auswählen.')),
+          const SnackBar(
+              content:
+                  Text('Bitte zuerst einen verifizierten Kontakt auswählen.')),
         );
       }
       return;
@@ -539,7 +635,8 @@ class RealModeController extends ChangeNotifier {
     if (seed == null || seed.isEmpty) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Keine Identity-Seed im Vault vorhanden.')),
+          const SnackBar(
+              content: Text('Keine Identity-Seed im Vault vorhanden.')),
         );
       }
       return;
@@ -547,7 +644,8 @@ class RealModeController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final session = _relay.joinFromInvite(payload, identitySeed: seed, expectedPeerIdentity: _signalBytes(target));
+      final session = _relay.joinFromInvite(payload,
+          identitySeed: seed, expectedPeerIdentity: _signalBytes(target));
       await _attachSession(session);
       selectedSection = 1;
     } catch (e) {
@@ -607,7 +705,8 @@ class RealModeController extends ChangeNotifier {
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('QR-Scanner wird in einem zukünftigen Update freigeschaltet.'),
+                    content: Text(
+                        'QR-Scanner wird in einem zukünftigen Update freigeschaltet.'),
                   ),
                 );
               },
@@ -626,7 +725,8 @@ class RealModeController extends ChangeNotifier {
               leading: const Icon(Icons.content_paste,
                   color: MysticPalette.emberGold, size: 28),
               title: const Text('Aus Zwischenablage einfügen'),
-              subtitle: const Text('Einladungscode aus einer Nachricht einfügen'),
+              subtitle:
+                  const Text('Einladungscode aus einer Nachricht einfügen'),
               onTap: () {
                 Navigator.pop(ctx);
                 showInviteContactDialog();
@@ -747,8 +847,8 @@ class RealModeController extends ChangeNotifier {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: MysticPalette.astralCyan
-                              .withValues(alpha: 0.5),
+                          color:
+                              MysticPalette.astralCyan.withValues(alpha: 0.5),
                         ),
                       ),
                       child: Column(
@@ -773,8 +873,8 @@ class RealModeController extends ChangeNotifier {
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       value: markVerifiedNow,
-                      onChanged: (val) => setModalState(
-                          () => markVerifiedNow = val ?? false),
+                      onChanged: (val) =>
+                          setModalState(() => markVerifiedNow = val ?? false),
                       title: const Text('Prüfcode mit Kontakt abgeglichen'),
                     ),
                   ],
@@ -814,14 +914,11 @@ class RealModeController extends ChangeNotifier {
     try {
       await _contactStore.addOrUpdateFromInvite(
         inviteToSave,
-        customAlias:
-            aliasToSave.isEmpty ? inviteToSave.alias : aliasToSave,
+        customAlias: aliasToSave.isEmpty ? inviteToSave.alias : aliasToSave,
         markVerified: verifiedFlag,
       );
       if (_disposed) return;
-      final display = aliasToSave.isEmpty
-          ? inviteToSave.alias
-          : aliasToSave;
+      final display = aliasToSave.isEmpty ? inviteToSave.alias : aliasToSave;
       busy = false;
       notifyListeners();
       if (context.mounted) {
@@ -889,7 +986,6 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> lockRealMode() async {
     isLocked = true;
-    PrivacyBridge.setSecureMode(false);
     await _shutdownSession();
     _contactStore.lock();
     onLock();
@@ -897,7 +993,6 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> triggerPanicMode() async {
     isLocked = true;
-    PrivacyBridge.setSecureMode(false);
     await _shutdownSession();
     _contactStore.lock();
     onLock();
@@ -945,7 +1040,8 @@ class RealModeController extends ChangeNotifier {
     try {
       await joinWithInvitePayload(trimmed);
     } catch (_) {
-      _showInviteFeedback('Format nicht erkannt. Bitte Code erneut kopieren oder scannen.');
+      _showInviteFeedback(
+          'Format nicht erkannt. Bitte Code erneut kopieren oder scannen.');
     }
   }
 
@@ -953,7 +1049,8 @@ class RealModeController extends ChangeNotifier {
     var value = raw.trim();
     final uri = Uri.tryParse(value);
     if (uri != null && uri.queryParameters.isNotEmpty) {
-      final candidate = uri.queryParameters['invite'] ?? uri.queryParameters['code'];
+      final candidate =
+          uri.queryParameters['invite'] ?? uri.queryParameters['code'];
       if (candidate != null && candidate.trim().isNotEmpty) {
         value = Uri.decodeComponent(candidate.trim());
       }
@@ -976,7 +1073,8 @@ class RealModeController extends ChangeNotifier {
         return;
       }
       await Clipboard.setData(ClipboardData(text: rawPayload));
-      _showInviteFeedback('Kontakt-Code für ${parsedInvite.alias} erkannt – bitte im Dialog bestätigen.');
+      _showInviteFeedback(
+          'Kontakt-Code für ${parsedInvite.alias} erkannt – bitte im Dialog bestätigen.');
       selectedSection = 2;
       if (!_disposed && context.mounted) {
         await showInviteContactDialog();
@@ -998,15 +1096,25 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> handleMenuAction(ShadowMenuAction action) async {
     switch (action) {
-      case ShadowMenuAction.newChannel: await openChannel();
-      case ShadowMenuAction.joinChannel: await showJoinChannelDialog();
-      case ShadowMenuAction.openContacts: selectedSection = 2; notifyListeners();
-      case ShadowMenuAction.toggleEpochRotation: await updateEpochRotation(!rotateOnSend);
-      case ShadowMenuAction.closeChannel: await confirmCloseActiveChannel();
-      case ShadowMenuAction.simulateScreenSaver: _showScreenSaver();
-      case ShadowMenuAction.lockApp: await lockRealMode();
-      case ShadowMenuAction.panicWipe: await triggerPanicMode();
-      default: break;
+      case ShadowMenuAction.newChannel:
+        await openChannel();
+      case ShadowMenuAction.joinChannel:
+        await showJoinChannelDialog();
+      case ShadowMenuAction.openContacts:
+        selectedSection = 2;
+        notifyListeners();
+      case ShadowMenuAction.toggleEpochRotation:
+        await updateEpochRotation(!rotateOnSend);
+      case ShadowMenuAction.closeChannel:
+        await confirmCloseActiveChannel();
+      case ShadowMenuAction.simulateScreenSaver:
+        _showScreenSaver();
+      case ShadowMenuAction.lockApp:
+        await lockRealMode();
+      case ShadowMenuAction.panicWipe:
+        await triggerPanicMode();
+      default:
+        break;
     }
   }
 
@@ -1146,11 +1254,13 @@ class RealModeController extends ChangeNotifier {
   String _cleanWhitespace(String raw) {
     final buffer = StringBuffer();
     for (final rune in raw.runes) {
-      if (rune == 0x0a || rune == 0x0d || rune == 0x09 || (rune >= 0x20 && rune <= 0x7e)) {
+      if (rune == 0x0a ||
+          rune == 0x0d ||
+          rune == 0x09 ||
+          (rune >= 0x20 && rune <= 0x7e)) {
         buffer.writeCharCode(rune);
       }
     }
     return buffer.toString().trim();
   }
 }
-

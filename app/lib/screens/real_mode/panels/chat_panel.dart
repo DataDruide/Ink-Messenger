@@ -89,17 +89,21 @@ class ChatPanel extends StatelessWidget {
                       Icon(
                         isReady ? Icons.lock_rounded : Icons.sync_rounded,
                         size: 13,
-                        color: isReady ? _brightOrange : MysticPalette.emberGold,
+                        color:
+                            isReady ? _brightOrange : MysticPalette.emberGold,
                       ),
                       const SizedBox(width: 4),
                       Text(
                         isReady
-                            ? (rotateOnSend ? 'Verschlüsselt · Rotation aktiv' : 'Verschlüsselt')
+                            ? (rotateOnSend
+                                ? 'Verschlüsselt · Rotation aktiv'
+                                : 'Verschlüsselt')
                             : 'Verbinde...',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: isReady ? _brightOrange : MysticPalette.emberGold,
+                          color:
+                              isReady ? _brightOrange : MysticPalette.emberGold,
                         ),
                       ),
                     ],
@@ -136,7 +140,8 @@ class ChatPanel extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: _primaryOrange.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: _primaryOrange.withValues(alpha: 0.35)),
+                  border:
+                      Border.all(color: _primaryOrange.withValues(alpha: 0.35)),
                 ),
                 child: const Icon(
                   Icons.forum_outlined,
@@ -176,7 +181,8 @@ class ChatPanel extends StatelessWidget {
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: _brightOrange,
-                    side: BorderSide(color: _primaryOrange.withValues(alpha: 0.65)),
+                    side: BorderSide(
+                        color: _primaryOrange.withValues(alpha: 0.65)),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   onPressed: busy ? null : onJoinChannel,
@@ -210,7 +216,9 @@ class ChatPanel extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                isReady ? 'Noch keine Nachrichten' : 'Warte auf bestätigten Handshake',
+                isReady
+                    ? 'Noch keine Nachrichten'
+                    : 'Warte auf bestätigten Handshake',
                 style: Theme.of(context).textTheme.titleMedium,
                 textAlign: TextAlign.center,
               ),
@@ -237,11 +245,13 @@ class ChatPanel extends StatelessWidget {
   }
 
   Widget _buildMessage(BuildContext context, ChatMessage message) {
-    final alignment = message.isOutgoing ? Alignment.centerRight : Alignment.centerLeft;
+    final alignment =
+        message.isOutgoing ? Alignment.centerRight : Alignment.centerLeft;
     final bubbleColor = message.isOutgoing
         ? _primaryOrange.withValues(alpha: 0.18)
         : MysticPalette.slateNight;
-    final accentColor = message.isOutgoing ? _brightOrange : MysticPalette.astralCyan;
+    final accentColor =
+        message.isOutgoing ? _brightOrange : MysticPalette.astralCyan;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
@@ -286,7 +296,7 @@ class ChatPanel extends StatelessWidget {
                 SelectableText(
                   message.text,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: MysticPalette.slateNight,
+                        color: Colors.white,
                       ),
                 ),
                 if (controller.showTechnicalDetails) ...[
@@ -322,8 +332,12 @@ class ChatPanel extends StatelessWidget {
               controller.touchActivity();
               final current = messageController.value;
               final text = current.text;
-              final start = current.selection.start >= 0 ? current.selection.start : text.length;
-              final end = current.selection.end >= 0 ? current.selection.end : text.length;
+              final start = current.selection.start >= 0
+                  ? current.selection.start
+                  : text.length;
+              final end = current.selection.end >= 0
+                  ? current.selection.end
+                  : text.length;
               final updatedText = text.replaceRange(start, end, emoji.emoji);
               final nextOffset = start + emoji.emoji.length;
               messageController.value = TextEditingValue(
@@ -365,6 +379,7 @@ class ChatPanel extends StatelessWidget {
               child: TextField(
                 controller: messageController,
                 enabled: canSend,
+                style: const TextStyle(color: Colors.white),
                 minLines: 1,
                 maxLines: 4,
                 textInputAction: TextInputAction.send,
@@ -379,14 +394,17 @@ class ChatPanel extends StatelessWidget {
                   hintText: 'Nachricht schreiben…',
                   filled: true,
                   fillColor: MysticPalette.slateNight,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide(color: _primaryOrange.withValues(alpha: 0.25)),
+                    borderSide: BorderSide(
+                        color: _primaryOrange.withValues(alpha: 0.25)),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(24),
-                    borderSide: const BorderSide(color: _primaryOrange, width: 1.5),
+                    borderSide:
+                        const BorderSide(color: _primaryOrange, width: 1.5),
                   ),
                 ),
               ),

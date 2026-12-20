@@ -24,14 +24,19 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "setSecureMode" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
+
                     runOnUiThread {
-                        if (enabled) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        try {
+                            if (enabled) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                            result.success(true)
+                        } catch (error: Exception) {
+                            result.error("secure_mode_error", error.message, null)
                         }
                     }
-                    result.success(true)
                 }
                 "clearClipboard" -> {
                     val manager = getSystemService(Context.CLIPBOARD_SERVICE)
@@ -55,13 +60,26 @@ class MainActivity : FlutterActivity() {
                         result.error("invalid_seed", "Missing identity seed", null)
                     } else {
                         try {
+                            val decoded = Base64.decode(seed, Base64.DEFAULT)
+                            if (decoded.size != 32) {
+                                result.error("invalid_seed", "Identity seed must decode to 32 bytes", null)
+                                return@setMethodCallHandler
+                            }
+
                             val prefs = getSharedPreferences(
                                 "shadowspeak_secure",
                                 Context.MODE_PRIVATE,
                             )
                             val encrypted = encryptIdentitySeed(seed)
-                            prefs.edit().putString("identity_seed", encrypted).commit()
-                            result.success(seed)
+                            val saved = prefs.edit()
+                                .putString("identity_seed", encrypted)
+                                .commit()
+
+                            if (saved) {
+                                result.success(true)
+                            } else {
+                                result.error("storage_error", "Could not persist identity seed", null)
+                            }
                         } catch (error: Exception) {
                             result.error("keystore_error", error.message, null)
                         }
@@ -137,18 +155,27 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "deleteIdentitySeed" -> {
-                    val prefs = getSharedPreferences(
-                        "shadowspeak_secure",
-                        Context.MODE_PRIVATE,
-                    )
-                    prefs.edit().remove("identity_seed").commit()
                     try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val removed = prefs.edit()
+                            .remove("identity_seed")
+                            .commit()
+
+                        if (!removed) {
+                            result.error("storage_error", "Could not remove identity seed", null)
+                            return@setMethodCallHandler
+                        }
+
                         val store = KeyStore.getInstance("AndroidKeyStore")
                         store.load(null)
                         store.deleteEntry("shadowspeak_identity_key")
-                    } catch (_: Exception) {
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
                     }
-                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

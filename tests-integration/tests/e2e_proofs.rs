@@ -113,9 +113,12 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
     // 3. Fail-Closed prüfen: falsches Join-Secret wird abgewiesen
     let bad_ws_url = format!("ws://{addr}/ws/{}", created.channel_id);
     let mut bad_request = bad_ws_url.clone().into_client_request().unwrap();
+    bad_request
+        .headers_mut()
+        .insert("x-shadow-secret", HeaderValue::from_static("wrong-secret"));
     bad_request.headers_mut().insert(
         "sec-websocket-protocol",
-        HeaderValue::from_static("shadow-v1-wrong-secret"),
+        HeaderValue::from_static("shadow-v1"),
     );
     assert!(connect_async(bad_request).await.is_err());
 
@@ -123,13 +126,21 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
     let good_ws_url = format!("ws://{addr}/ws/{}", created.channel_id);
     let mut sender_request = good_ws_url.clone().into_client_request().unwrap();
     sender_request.headers_mut().insert(
+        "x-shadow-secret",
+        HeaderValue::from_str(&created.join_secret).unwrap(),
+    );
+    sender_request.headers_mut().insert(
         "sec-websocket-protocol",
-        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+        HeaderValue::from_static("shadow-v1"),
     );
     let mut receiver_request = good_ws_url.clone().into_client_request().unwrap();
     receiver_request.headers_mut().insert(
+        "x-shadow-secret",
+        HeaderValue::from_str(&created.join_secret).unwrap(),
+    );
+    receiver_request.headers_mut().insert(
         "sec-websocket-protocol",
-        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+        HeaderValue::from_static("shadow-v1"),
     );
     let (mut ws_sender, _) = connect_async(sender_request).await.unwrap();
     let (mut ws_receiver, _) = connect_async(receiver_request).await.unwrap();
@@ -179,8 +190,12 @@ async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
 
     let mut expired_request = good_ws_url.into_client_request().unwrap();
     expired_request.headers_mut().insert(
+        "x-shadow-secret",
+        HeaderValue::from_str(&created.join_secret).unwrap(),
+    );
+    expired_request.headers_mut().insert(
         "sec-websocket-protocol",
-        HeaderValue::from_str(&format!("shadow-v1-{}", created.join_secret)).unwrap(),
+        HeaderValue::from_static("shadow-v1"),
     );
     assert!(connect_async(expired_request).await.is_err());
 

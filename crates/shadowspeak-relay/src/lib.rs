@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     extract::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         ConnectInfo, DefaultBodyLimit, Path, State,
@@ -20,9 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::{broadcast, oneshot, Mutex, RwLock};
+use tokio::sync::{broadcast, oneshot, watch, Mutex, RwLock};
 use uuid::Uuid;
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 pub const DEFAULT_TTL_SECS: u64 = 900;
 pub const MAX_TTL_SECS: u64 = 3600;
@@ -37,20 +38,13 @@ const CHANNEL_CREATION_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct EphemeralChannel {
-    join_secret: String,
+    join_secret: Arc<Zeroizing<String>>,
     expires_at: Instant,
     tx: broadcast::Sender<Vec<u8>>,
     active_connections: Arc<std::sync::atomic::AtomicUsize>,
+    close_tx: watch::Sender<bool>,
     frame_window_start: Arc<tokio::sync::Mutex<Instant>>,
     frame_window_count: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl Drop for EphemeralChannel {
-    fn drop(&mut self) {
-        unsafe {
-            self.join_secret.as_bytes_mut().zeroize();
-        }
-    }
 }
 
 #[derive(Default)]
@@ -230,8 +224,19 @@ struct CreateChannelRequest {
 #[derive(Serialize)]
 struct CreateChannelResponse {
     channel_id: String,
-    join_secret: String,
+    #[serde(serialize_with = "serialize_zeroizing_string")]
+    join_secret: Zeroizing<String>,
     ttl_seconds: u64,
+}
+
+fn serialize_zeroizing_string<S>(
+    value: &Zeroizing<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(value.as_str())
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -282,7 +287,7 @@ async fn create_channel(
     State(state): State<RelayState>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
-    payload: Option<Json<CreateChannelRequest>>,
+    body: Bytes,
 ) -> impl IntoResponse {
     let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
     if !state.allow_channel_creation(client_ip).await {
@@ -293,41 +298,50 @@ async fn create_channel(
         return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
     }
 
-    let requested_ttl = payload
-        .and_then(|p| p.ttl_seconds)
-        .unwrap_or(DEFAULT_TTL_SECS);
+    let requested_ttl = if body.is_empty() {
+        DEFAULT_TTL_SECS
+    } else {
+        match serde_json::from_slice::<CreateChannelRequest>(&body) {
+            Ok(payload) => payload.ttl_seconds.unwrap_or(DEFAULT_TTL_SECS),
+            Err(_) => {
+                state
+                    .metrics
+                    .rejected_requests
+                    .fetch_add(1, Ordering::Relaxed);
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+        }
+    };
     let ttl_seconds = requested_ttl.clamp(5, MAX_TTL_SECS);
 
-    {
-        let map = state.channels.read().await;
-        if map.len() >= MAX_CHANNELS {
-            state
-                .metrics
-                .rejected_requests
-                .fetch_add(1, Ordering::Relaxed);
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-    }
-
     let channel_id = Uuid::new_v4().to_string();
-    let join_secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let join_secret = Arc::new(Zeroizing::new(format!(
+        "{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    )));
     let now = Instant::now();
     let expires_at = now + Duration::from_secs(ttl_seconds);
 
     let (tx, _) = broadcast::channel::<Vec<u8>>(128);
+    let (close_tx, _) = watch::channel(false);
 
     let channel = EphemeralChannel {
-        join_secret: join_secret.clone(),
+        join_secret: Arc::clone(&join_secret),
         expires_at,
         tx,
         active_connections: Arc::new(AtomicUsize::new(0)),
+        close_tx,
         frame_window_start: Arc::new(tokio::sync::Mutex::new(now)),
         frame_window_count: Arc::new(AtomicUsize::new(0)),
     };
 
-    {
-        let mut map = state.channels.write().await;
-        map.insert(channel_id.clone(), channel);
+    if !insert_channel_if_capacity(&state, channel_id.clone(), channel).await {
+        state
+            .metrics
+            .rejected_requests
+            .fetch_add(1, Ordering::Relaxed);
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
 
     state
@@ -339,25 +353,31 @@ async fn create_channel(
         StatusCode::CREATED,
         Json(CreateChannelResponse {
             channel_id,
-            join_secret,
+            join_secret: Zeroizing::new(join_secret.as_str().to_owned()),
             ttl_seconds,
         }),
     )
         .into_response()
 }
 
-fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
-    if let Some(value) = headers.get("x-shadow-secret") {
-        return value.to_str().ok();
+async fn insert_channel_if_capacity(
+    state: &RelayState,
+    channel_id: String,
+    channel: EphemeralChannel,
+) -> bool {
+    let mut map = state.channels.write().await;
+
+    if map.len() >= MAX_CHANNELS {
+        return false;
     }
-    let value = headers.get("sec-websocket-protocol")?.to_str().ok()?;
-    value
-        .split(',')
-        .map(str::trim)
-        .find_map(|protocol| protocol.strip_prefix("shadow-v1-"))
+
+    map.insert(channel_id, channel);
+    true
 }
 
-
+fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-shadow-secret")?.to_str().ok()
+}
 
 fn secret_matches(expected: &str, provided: &str) -> bool {
     if expected.len() != provided.len() {
@@ -371,52 +391,56 @@ async fn close_channel(
     connect_info: Option<ConnectInfo<SocketAddr>>,
     Path(channel_id): Path<String>,
     headers: HeaderMap,
+    _body: Bytes,
 ) -> impl IntoResponse {
-    let Some(provided_secret) = websocket_secret(&headers) else {
-        state
-            .metrics
-            .rejected_requests
-            .fetch_add(1, Ordering::Relaxed);
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
     let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
-    if state.record_auth_failure(client_ip).await {
-        state
-            .metrics
-            .rejected_requests
-            .fetch_add(1, Ordering::Relaxed);
-        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
-    }
 
-    let authorized = {
-        let map = state.channels.read().await;
-        map.get(&channel_id)
-            .is_some_and(|channel| secret_matches(&channel.join_secret, provided_secret))
-    };
-    if !authorized {
+    let Some(provided_secret) = websocket_secret(&headers) else {
+        let throttled = state.record_auth_failure(client_ip).await;
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
+        return if throttled {
+            (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        };
+    };
+
+    // Autorisierung und Entfernung erfolgen atomar unter demselben Schreib-Lock.
     let removed = {
         let mut map = state.channels.write().await;
-        map.remove(&channel_id)
+
+        let authorized = map
+            .get(&channel_id)
+            .is_some_and(|channel| secret_matches(channel.join_secret.as_str(), provided_secret));
+
+        if authorized {
+            map.remove(&channel_id)
+        } else {
+            None
+        }
     };
 
-    if removed.is_some() {
+    if let Some(channel) = removed {
+        let _ = channel.close_tx.send(true);
         state
             .metrics
             .channels_closed_manual
             .fetch_add(1, Ordering::Relaxed);
         StatusCode::NO_CONTENT.into_response()
     } else {
+        let throttled = state.record_auth_failure(client_ip).await;
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
-        StatusCode::NOT_FOUND.into_response()
+        if throttled {
+            (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        }
     }
 }
 
@@ -427,26 +451,24 @@ async fn ws_handler(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let now = Instant::now();
-    let Some(provided_secret) = websocket_secret(&headers) else {
-        state
-            .metrics
-            .rejected_requests
-            .fetch_add(1, Ordering::Relaxed);
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
     let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
-    if state.record_auth_failure(client_ip).await {
+    let Some(provided_secret) = websocket_secret(&headers) else {
+        let throttled = state.record_auth_failure(client_ip).await;
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
-        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response();
-    }
+        return if throttled {
+            (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        };
+    };
 
-
-    let channel_opt = {
+    let (channel_opt, auth_failed) = {
         let mut map = state.channels.write().await;
+        let now = Instant::now();
+
         match map.get(&channel_id) {
             Some(ch) if now >= ch.expires_at => {
                 map.remove(&channel_id);
@@ -454,29 +476,44 @@ async fn ws_handler(
                     .metrics
                     .channels_expired
                     .fetch_add(1, Ordering::Relaxed);
-                None
+                (None, false)
             }
+            Some(ch) if !secret_matches(ch.join_secret.as_str(), provided_secret) => (None, true),
             Some(ch)
-                if secret_matches(&ch.join_secret, provided_secret)
-                    && ch.active_connections.load(Ordering::SeqCst)
-                        < MAX_CONNECTIONS_PER_CHANNEL =>
+                if ch.active_connections.load(Ordering::SeqCst) < MAX_CONNECTIONS_PER_CHANNEL =>
             {
                 ch.active_connections.fetch_add(1, Ordering::SeqCst);
-                Some(ch.clone())
+                (Some(ch.clone()), false)
             }
-            _ => None,
+            Some(_) => (None, false),
+            None => (None, true),
         }
     };
 
     let Some(channel) = channel_opt else {
+        let throttled = if auth_failed {
+            state.record_auth_failure(client_ip).await
+        } else {
+            false
+        };
         state
             .metrics
             .rejected_requests
             .fetch_add(1, Ordering::Relaxed);
-        return StatusCode::UNAUTHORIZED.into_response();
+        return if throttled {
+            (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response()
+        } else {
+            StatusCode::UNAUTHORIZED.into_response()
+        };
     };
 
+    let failed_upgrade_counter = channel.active_connections.clone();
+
     ws.protocols(["shadow-v1"])
+        .max_message_size(MAX_PAYLOAD_BYTES + 1)
+        .on_failed_upgrade(move |_error| {
+            failed_upgrade_counter.fetch_sub(1, Ordering::SeqCst);
+        })
         .on_upgrade(move |socket| handle_socket(socket, channel, state))
 }
 
@@ -486,12 +523,24 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     let tx = channel.tx.clone();
     let expires_at = channel.expires_at;
     let active_connections = channel.active_connections.clone();
+    let mut channel_close_rx = channel.close_tx.subscribe();
     let frame_window_start = channel.frame_window_start.clone();
     let frame_window_count = channel.frame_window_count.clone();
 
     let (close_tx, mut close_rx) = oneshot::channel::<CloseFrame>();
     let mut send_task = tokio::spawn(async move {
         loop {
+            if *channel_close_rx.borrow() {
+                let _ = ws_sender
+                    .send(Message::Close(Some(CloseFrame {
+                        code: 1000,
+                        reason: "channel_closed".into(),
+                    })))
+                    .await;
+                let _ = ws_sender.close().await;
+                break;
+            }
+
             let now = Instant::now();
             if now >= expires_at {
                 let _ = ws_sender.close().await;
@@ -529,6 +578,16 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                             break;
                         }
                     }
+                }
+                _ = channel_close_rx.changed() => {
+                    if *channel_close_rx.borrow() {
+                        let _ = ws_sender.send(Message::Close(Some(CloseFrame {
+                            code: 1000,
+                            reason: "channel_closed".into(),
+                        }))).await;
+                    }
+                    let _ = ws_sender.close().await;
+                    break;
                 }
                 close_frame = &mut close_rx => {
                     if let Ok(frame) = close_frame {
@@ -602,16 +661,26 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
         }
     });
 
-    let _reason = tokio::select! {
+    let reason = tokio::select! {
         res = &mut send_task => {
             recv_task.abort();
             format!("send_task beendet: {:?}", res)
         }
         res = &mut recv_task => {
-            send_task.abort();
-            format!("recv_task beendet: {:?}", res)
+            let close_result = tokio::time::timeout(
+                Duration::from_secs(2),
+                &mut send_task,
+            ).await;
+
+            if close_result.is_err() {
+                send_task.abort();
+            }
+
+            format!("recv_task beendet: {:?}; send_task: {:?}", res, close_result)
         }
     };
+
+    eprintln!("[relay] WebSocket beendet: {}", reason);
     active_connections.fetch_sub(1, Ordering::SeqCst);
 }
 
@@ -666,5 +735,167 @@ mod tests {
             ),
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         );
+    }
+
+    #[tokio::test]
+    async fn channel_creation_limiter_rejects_new_ips_at_capacity() {
+        let state = RelayState::new();
+        let client_ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 200));
+        let target_bucket = state.bucket_key(client_ip, Instant::now()).await;
+        let now = Instant::now();
+
+        {
+            let mut limits = state.create_rate_limits.lock().await;
+            let mut candidate = 0u64;
+            while limits.len() < MAX_TRACKED_RATE_LIMIT_IPS {
+                if candidate != target_bucket {
+                    limits.insert(
+                        candidate,
+                        CreateRateWindow {
+                            started_at: now,
+                            count: 1,
+                        },
+                    );
+                }
+                candidate += 1;
+            }
+        }
+
+        assert!(!state.allow_channel_creation(client_ip).await);
+        assert_eq!(
+            state.create_rate_limits.lock().await.len(),
+            MAX_TRACKED_RATE_LIMIT_IPS
+        );
+    }
+
+    #[tokio::test]
+    async fn channel_creation_limiter_cleans_expired_entries() {
+        let state = RelayState::new();
+        let client_ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 201));
+        let target_bucket = state.bucket_key(client_ip, Instant::now()).await;
+        let expired_at = Instant::now() - CHANNEL_CREATION_WINDOW - Duration::from_secs(1);
+
+        state.create_rate_limits.lock().await.insert(
+            target_bucket,
+            CreateRateWindow {
+                started_at: expired_at,
+                count: MAX_CHANNEL_CREATIONS_PER_MINUTE,
+            },
+        );
+
+        assert!(state.allow_channel_creation(client_ip).await);
+
+        let limits = state.create_rate_limits.lock().await;
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits.get(&target_bucket).unwrap().count, 1);
+    }
+
+    #[tokio::test]
+    async fn auth_failure_limiter_rejects_new_ips_at_capacity() {
+        let state = RelayState::new();
+        let client_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 200));
+        let target_bucket = state.bucket_key(client_ip, Instant::now()).await;
+        let now = Instant::now();
+
+        {
+            let mut limits = state.auth_fail_limits.lock().await;
+            let mut candidate = 0u64;
+            while limits.len() < MAX_TRACKED_RATE_LIMIT_IPS {
+                if candidate != target_bucket {
+                    limits.insert(
+                        candidate,
+                        CreateRateWindow {
+                            started_at: now,
+                            count: 1,
+                        },
+                    );
+                }
+                candidate += 1;
+            }
+        }
+
+        assert!(state.record_auth_failure(client_ip).await);
+        assert_eq!(
+            state.auth_fail_limits.lock().await.len(),
+            MAX_TRACKED_RATE_LIMIT_IPS
+        );
+    }
+
+    #[tokio::test]
+    async fn auth_failure_limiter_cleans_expired_entries() {
+        let state = RelayState::new();
+        let client_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 201));
+        let target_bucket = state.bucket_key(client_ip, Instant::now()).await;
+        let expired_at = Instant::now() - AUTH_FAILURE_WINDOW - Duration::from_secs(1);
+
+        state.auth_fail_limits.lock().await.insert(
+            target_bucket,
+            CreateRateWindow {
+                started_at: expired_at,
+                count: MAX_AUTH_FAILURES_PER_WINDOW,
+            },
+        );
+
+        assert!(!state.record_auth_failure(client_ip).await);
+
+        let limits = state.auth_fail_limits.lock().await;
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits.get(&target_bucket).unwrap().count, 1);
+    }
+
+    fn test_channel() -> EphemeralChannel {
+        let (tx, _) = broadcast::channel::<Vec<u8>>(128);
+        let (close_tx, _) = watch::channel(false);
+        let now = Instant::now();
+
+        EphemeralChannel {
+            join_secret: Arc::new(Zeroizing::new("test-secret".to_string())),
+            expires_at: now + Duration::from_secs(60),
+            tx,
+            active_connections: Arc::new(AtomicUsize::new(0)),
+            close_tx,
+            frame_window_start: Arc::new(tokio::sync::Mutex::new(now)),
+            frame_window_count: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_channel_insertions_never_exceed_capacity() {
+        let state = RelayState::new();
+
+        {
+            let mut map = state.channels.write().await;
+
+            for index in 0..(MAX_CHANNELS - 1) {
+                map.insert(format!("existing-{index}"), test_channel());
+            }
+        }
+
+        let first_state = state.clone();
+        let second_state = state.clone();
+
+        let first = tokio::spawn(async move {
+            insert_channel_if_capacity(&first_state, "concurrent-first".to_string(), test_channel())
+                .await
+        });
+
+        let second = tokio::spawn(async move {
+            insert_channel_if_capacity(
+                &second_state,
+                "concurrent-second".to_string(),
+                test_channel(),
+            )
+            .await
+        });
+
+        let first_inserted = first.await.unwrap();
+        let second_inserted = second.await.unwrap();
+
+        assert_ne!(
+            first_inserted, second_inserted,
+            "Genau eine Einfügung darf den letzten freien Platz erhalten"
+        );
+
+        assert_eq!(state.active_channel_count().await, MAX_CHANNELS);
     }
 }

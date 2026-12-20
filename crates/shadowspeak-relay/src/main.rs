@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = app_router(state);
     let bind =
-        std::env::var("SHADOWSPEAK_RELAY_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        std::env::var("SHADOWSPEAK_RELAY_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let addr: SocketAddr = bind.parse()?;
     println!("ShadowSpeak ephemeral relay listening on {addr} (RAM-only, TTL-gated)");
 

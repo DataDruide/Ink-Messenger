@@ -23,11 +23,14 @@ automatischem TLS und privatem Relay-Backend liegt unter
 |---|---|
 | `POST /channels` | Erstellt Kanal; optionales JSON-Feld `ttl_seconds` |
 | `POST /channels/:id/close` | Schliesst Kanal mit `x-shadow-secret` |
-| `GET /ws/:id` | WebSocket-Join, Secret im Subprotocol `shadow-v1-<secret>` |
+| `GET /ws/:id` | WebSocket-Join mit `x-shadow-secret` und Subprotocol `shadow-v1` |
 
 Kanal-Erstellung ist nicht authentisiert. Ein Kanal hat standardmaessig
 900 Sekunden TTL, begrenzt auf 5 bis 3600 Sekunden. Das Join-Secret ist ein
-Bearer-Geheimnis. Bei `ws://`/`http://` wird es nicht durch TLS geschuetzt.
+Bearer-Geheimnis und wird beim WebSocket-Join ueber den Header
+`x-shadow-secret` uebermittelt. Das WebSocket-Subprotocol ist unabhaengig
+davon `shadow-v1`. Bei `ws://`/`http://` wird das Secret nicht durch TLS
+geschuetzt.
 
 ## Ressourcenlimits
 

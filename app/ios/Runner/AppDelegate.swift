@@ -47,19 +47,43 @@ import Security
       case "storeIdentitySeed":
         guard let arguments = call.arguments as? [String: Any],
               let seed = arguments["seed"] as? String,
-              let data = seed.data(using: .utf8) else {
-          result(FlutterError(code: "invalid_seed", message: nil, details: nil))
+              let data = seed.data(using: .utf8),
+              let decoded = Data(base64Encoded: seed),
+              decoded.count == 32 else {
+          result(FlutterError(code: "invalid_seed", message: "Identity seed must be 32 bytes encoded as Base64.", details: nil))
           return
         }
+
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
           kSecAttrAccount as String: "shadowspeak_identity_seed",
-          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-          kSecValueData as String: data,
         ]
-        SecItemDelete(query as CFDictionary)
-        let status = SecItemAdd(query as CFDictionary, nil)
-        result(status == errSecSuccess)
+
+        let attributes: [String: Any] = [
+          kSecValueData as String: data,
+          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+
+        let addStatus = SecItemAdd(
+          query.merging(attributes) { _, new in new } as CFDictionary,
+          nil
+        )
+
+        if addStatus == errSecSuccess {
+          result(true)
+        } else if addStatus == errSecDuplicateItem {
+          let updateStatus = SecItemUpdate(
+            query as CFDictionary,
+            attributes as CFDictionary
+          )
+          if updateStatus == errSecSuccess {
+            result(true)
+          } else {
+            result(FlutterError(code: "keychain_error", message: "Could not update identity seed.", details: updateStatus))
+          }
+        } else {
+          result(FlutterError(code: "keychain_error", message: "Could not store identity seed.", details: addStatus))
+        }
       case "loadIdentitySeed":
         let query: [String: Any] = [
           kSecClass as String: kSecClassGenericPassword,
@@ -69,12 +93,17 @@ import Security
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecSuccess,
-           let data = item as? Data,
-           let seed = String(data: data, encoding: .utf8) {
+
+        if status == errSecItemNotFound {
+          result(nil)
+        } else if status == errSecSuccess,
+                  let data = item as? Data,
+                  let seed = String(data: data, encoding: .utf8),
+                  let decoded = Data(base64Encoded: seed),
+                  decoded.count == 32 {
           result(seed)
         } else {
-          result(nil)
+          result(FlutterError(code: "keychain_error", message: "Could not read a valid identity seed.", details: status))
         }
       case "storeScreenSaverVerifier":
         guard let arguments = call.arguments as? [String: Any],
@@ -123,8 +152,12 @@ import Security
           kSecClass as String: kSecClassGenericPassword,
           kSecAttrAccount as String: "shadowspeak_identity_seed",
         ]
-        SecItemDelete(query as CFDictionary)
-        result(true)
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+          result(true)
+        } else {
+          result(FlutterError(code: "keychain_error", message: "Could not delete identity seed.", details: status))
+        }
       default:
         result(FlutterMethodNotImplemented)
       }

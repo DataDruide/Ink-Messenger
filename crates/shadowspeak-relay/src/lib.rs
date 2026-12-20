@@ -286,7 +286,6 @@ async fn create_channel(
 }
 
 fn websocket_secret(headers: &HeaderMap) -> Option<&str> {
-    println!("[websocket_secret] Header: {:?}", headers);
     if let Some(value) = headers.get("x-shadow-secret") {
         println!("[websocket_secret] x-shadow-secret gefunden");
         return value.to_str().ok();

@@ -359,17 +359,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    final allTexts = find.byType(Text).evaluate()
-        .map((e) => (e.widget as Text).data)
-        .where((t) => t != null)
-        .toList();
-    debugPrint('Sichtbare Texte: $allTexts');
-    
     expect(
       find.text('Bildschirmschoner einrichten'),
       findsOneWidget,
       reason: 'Screensaver-Setup wird nach PIN-Entsperren erwartet, '
-          'UI zeigt aber: $allTexts',
+          'Das Screensaver-Setup sollte nach dem Entsperren sichtbar sein.',
     );
 
     // Reject short password.
@@ -381,9 +375,21 @@ void main() {
       find.byKey(const ValueKey('screen-saver-confirmation')),
       '12345',
     );
-    await tester.tap(find.byKey(const ValueKey('screen-saver-setup-submit')));
-    await tester.pumpAndSettle();
-    expect(find.text('Verwende 6 bis 12 Ziffern (0-9).'), findsOneWidget);
+    final shortCodeSubmit = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('screen-saver-setup-submit')),
+    );
+    expect(
+      shortCodeSubmit.onPressed,
+      isNull,
+      reason:
+          'Ein zu kurzer Bildschirmschoner-Code darf nicht abgesendet werden.',
+    );
+    expect(
+      find.text('Verwende 6 bis 12 Ziffern (0-9).'),
+      findsNothing,
+      reason:
+          'Die UI blockiert den ungültigen Code bereits vor dem Controller.',
+    );
 
     // Digits-only formatter strips letters.
     await tester.enterText(
@@ -394,6 +400,8 @@ void main() {
       find.byKey(const ValueKey('screen-saver-confirmation')),
       '12ab3456',
     );
+    await tester.pump();
+
     expect(
       tester
           .widget<TextField>(
@@ -403,6 +411,27 @@ void main() {
           .text,
       '123456',
     );
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('screen-saver-confirmation')),
+          )
+          .controller!
+          .text,
+      '123456',
+      reason: 'Das Bestätigungsfeld muss ebenfalls sechs Ziffern enthalten.',
+    );
+
+    final validCodeSubmit = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('screen-saver-setup-submit')),
+    );
+    expect(
+      validCodeSubmit.onPressed,
+      isNotNull,
+      reason:
+          'Bei zwei übereinstimmenden sechsstelligen Codes muss Speichern aktiv sein.',
+    );
+
     await tester.tap(find.byKey(const ValueKey('screen-saver-setup-submit')));
     await tester.pumpAndSettle();
 
@@ -416,21 +445,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Neuen geheimen Chat starten'), findsOneWidget);
     expect(find.text('Einladungscode annehmen'), findsOneWidget);
-    await tester.tapAt(const Offset(10, 10));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // Settings: rotation toggle is confirmed via dialog.
-    await tester.tap(find.byIcon(Icons.settings_outlined));
+    expect(
+      find.text('Neuen geheimen Chat starten'),
+      findsNothing,
+      reason:
+          'Das Popup-Menü muss vor dem Wechsel zu Einstellungen geschlossen sein.',
+    );
+    expect(
+      find.text('Einladungscode annehmen'),
+      findsNothing,
+      reason: 'Die Menüeinträge dürfen nach Escape nicht mehr sichtbar sein.',
+    );
+
+    // Settings: Setup-Overlay muss nach erfolgreichem Speichern verschwunden sein.
+    expect(
+      find.byKey(const ValueKey('screen-saver-setup-submit')),
+      findsNothing,
+      reason:
+          'Das Bildschirmschoner-Setup darf nach dem Speichern nicht mehr blockieren.',
+    );
+
+    await tester.tap(find.text('Einstellungen').last);
     await tester.pumpAndSettle();
 
-    // Technical details toggle is accessible in settings.
-    final techDetails = find.text('Technische Details');
-    await tester.scrollUntilVisible(techDetails, 200);
-    await tester.tap(techDetails);
+    final settingsNavigation = tester.widget<NavigationBar>(
+      find.byType(NavigationBar),
+    );
+    expect(
+      settingsNavigation.selectedIndex,
+      3,
+      reason: 'Der Einstellungs-Tab muss tatsächlich ausgewählt sein.',
+    );
+
+    // Epoch-Rotation ist direkt in den Einstellungen erreichbar.
+    final epochRotation = find.text('Epoch-Rotation').first;
+    await tester.ensureVisible(epochRotation);
     await tester.pumpAndSettle();
+    await tester.tap(epochRotation);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Epoch-Rotation').first);
-    await tester.pumpAndSettle();
+
     expect(find.text('Schlüsselrotation deaktivieren?'), findsOneWidget);
 
     await tester.tap(find.text('Abbrechen'));

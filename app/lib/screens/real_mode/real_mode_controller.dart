@@ -479,13 +479,13 @@ class RealModeController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final bytes = Uint8List.fromList(utf8.encode(text));
-      final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
       final socket = enc.ws;
       if (socket == null || !enc.isSocketOpen) {
         throw StateError(
             'Relay-WebSocket ist nicht mehr offen (bitte Kanal neu verbinden).');
       }
+      final bytes = Uint8List.fromList(utf8.encode(text));
+      final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
       enc.rememberOutgoingFrame(framed);
       debugPrint(
           '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=${enc.session.channelId}');

@@ -16,6 +16,8 @@ use std::{ffi::CStr, os::raw::c_char, time::SystemTime};
 use zeroize::Zeroize;
 
 const MAX_SIGNAL_MESSAGE_BYTES: usize = 64 * 1024;
+const MAX_SIGNAL_CIPHERTEXT_BYTES: usize = MAX_SIGNAL_MESSAGE_BYTES + 2048;
+const SIGNAL_IDENTITY_BYTES: usize = 33;
 const MAX_SIGNAL_BUNDLE_BYTES: usize = 16 * 1024;
 const PREKEY_MESSAGE_TAG: u8 = 1;
 const SIGNAL_MESSAGE_TAG: u8 = 2;
@@ -205,7 +207,7 @@ impl SignalEndpoint {
     }
 
     fn decrypt(&mut self, tagged_ciphertext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
-        if tagged_ciphertext.len() < 2 || tagged_ciphertext.len() > MAX_SIGNAL_MESSAGE_BYTES {
+        if tagged_ciphertext.len() < 2 || tagged_ciphertext.len() > MAX_SIGNAL_CIPHERTEXT_BYTES {
             return Err("Invalid Signal ciphertext length".into());
         }
         let message = match tagged_ciphertext[0] {
@@ -333,9 +335,16 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
 }
 
 fn copy_output(bytes: &[u8], output: *mut u8, capacity: u32, length: *mut u32) -> bool {
+    if !length.is_null() {
+        unsafe {
+            *length = 0;
+        }
+    }
+
     if output.is_null() || length.is_null() || bytes.len() > capacity as usize {
         return false;
     }
+
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
         *length = bytes.len() as u32;
@@ -372,6 +381,12 @@ pub extern "C" fn shadowspeak_signal_endpoint_create(
     bundle_capacity: u32,
     bundle_len_output: *mut u32,
 ) -> usize {
+    if !bundle_len_output.is_null() {
+        unsafe {
+            *bundle_len_output = 0;
+        }
+    }
+
     if identity_seed.is_null() || bundle_output.is_null() || bundle_len_output.is_null() {
         return 0;
     }
@@ -451,13 +466,23 @@ pub extern "C" fn shadowspeak_signal_endpoint_encrypt(
     output_capacity: u32,
     output_len: *mut u32,
 ) -> i32 {
+    if !output_len.is_null() {
+        unsafe {
+            *output_len = 0;
+        }
+    }
+
     if handle == 0
         || plaintext.is_null()
+        || output.is_null()
+        || output_len.is_null()
         || plaintext_len == 0
         || plaintext_len as usize > MAX_SIGNAL_MESSAGE_BYTES
+        || (output_capacity as usize) < MAX_SIGNAL_CIPHERTEXT_BYTES
     {
         return 0;
     }
+
     let endpoint = unsafe { &mut *(handle as *mut SignalEndpoint) };
     let plaintext = unsafe { std::slice::from_raw_parts(plaintext, plaintext_len as usize) };
     match endpoint.encrypt(plaintext) {
@@ -478,13 +503,31 @@ pub extern "C" fn shadowspeak_signal_endpoint_decrypt(
     identity_capacity: u32,
     identity_len_output: *mut u32,
 ) -> i32 {
+    if !plaintext_len_output.is_null() {
+        unsafe {
+            *plaintext_len_output = 0;
+        }
+    }
+    if !identity_len_output.is_null() {
+        unsafe {
+            *identity_len_output = 0;
+        }
+    }
+
     if handle == 0
         || ciphertext.is_null()
+        || plaintext_output.is_null()
+        || plaintext_len_output.is_null()
+        || identity_output.is_null()
+        || identity_len_output.is_null()
         || ciphertext_len < 2
-        || ciphertext_len as usize > MAX_SIGNAL_MESSAGE_BYTES
+        || ciphertext_len as usize > MAX_SIGNAL_CIPHERTEXT_BYTES
+        || (plaintext_capacity as usize) < MAX_SIGNAL_MESSAGE_BYTES
+        || (identity_capacity as usize) < SIGNAL_IDENTITY_BYTES
     {
         return 0;
     }
+
     let endpoint = unsafe { &mut *(handle as *mut SignalEndpoint) };
     let ciphertext = unsafe { std::slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
     match endpoint.decrypt(ciphertext) {
@@ -544,5 +587,91 @@ mod tests {
         let (plaintext, peer_identity) = alice.decrypt(&reply).unwrap();
         assert_eq!(plaintext, b"hello from Bob");
         assert_eq!(peer_identity, bob_identity);
+    }
+
+    #[test]
+    fn ffi_rejects_small_output_buffers_without_advancing_ratchets() {
+        let (mut alice, alice_bundle) = SignalEndpoint::new(&identity_seed(11)).unwrap();
+        let (mut bob, bob_bundle) = SignalEndpoint::new(&identity_seed(22)).unwrap();
+
+        let alice_identity = identity(&alice_bundle);
+        let bob_identity = identity(&bob_bundle);
+
+        alice.pin_peer_identity(&bob_identity).unwrap();
+        bob.pin_peer_identity(&alice_identity).unwrap();
+        alice.initiate(&bob_bundle, &bob_identity).unwrap();
+
+        let alice_handle = Box::into_raw(Box::new(alice)) as usize;
+        let bob_handle = Box::into_raw(Box::new(bob)) as usize;
+
+        let plaintext = b"FFI ratchet buffer regression";
+        let mut ciphertext = vec![0u8; MAX_SIGNAL_CIPHERTEXT_BYTES];
+        let mut ciphertext_len = 123u32;
+
+        let failed_encrypt = shadowspeak_signal_endpoint_encrypt(
+            alice_handle,
+            plaintext.as_ptr(),
+            plaintext.len() as u32,
+            ciphertext.as_mut_ptr(),
+            (MAX_SIGNAL_CIPHERTEXT_BYTES - 1) as u32,
+            &mut ciphertext_len,
+        );
+
+        assert_eq!(failed_encrypt, 0);
+        assert_eq!(ciphertext_len, 0);
+
+        let successful_encrypt = shadowspeak_signal_endpoint_encrypt(
+            alice_handle,
+            plaintext.as_ptr(),
+            plaintext.len() as u32,
+            ciphertext.as_mut_ptr(),
+            MAX_SIGNAL_CIPHERTEXT_BYTES as u32,
+            &mut ciphertext_len,
+        );
+
+        assert_eq!(successful_encrypt, 1);
+        assert!(ciphertext_len >= 2);
+        assert!(ciphertext_len as usize <= MAX_SIGNAL_CIPHERTEXT_BYTES);
+
+        let mut decrypted = vec![0u8; MAX_SIGNAL_MESSAGE_BYTES];
+        let mut decrypted_len = 123u32;
+        let mut peer_identity = vec![0u8; SIGNAL_IDENTITY_BYTES];
+        let mut peer_identity_len = 123u32;
+
+        let failed_decrypt = shadowspeak_signal_endpoint_decrypt(
+            bob_handle,
+            ciphertext.as_ptr(),
+            ciphertext_len,
+            decrypted.as_mut_ptr(),
+            MAX_SIGNAL_MESSAGE_BYTES as u32,
+            &mut decrypted_len,
+            peer_identity.as_mut_ptr(),
+            (SIGNAL_IDENTITY_BYTES - 1) as u32,
+            &mut peer_identity_len,
+        );
+
+        assert_eq!(failed_decrypt, 0);
+        assert_eq!(decrypted_len, 0);
+        assert_eq!(peer_identity_len, 0);
+
+        let successful_decrypt = shadowspeak_signal_endpoint_decrypt(
+            bob_handle,
+            ciphertext.as_ptr(),
+            ciphertext_len,
+            decrypted.as_mut_ptr(),
+            MAX_SIGNAL_MESSAGE_BYTES as u32,
+            &mut decrypted_len,
+            peer_identity.as_mut_ptr(),
+            SIGNAL_IDENTITY_BYTES as u32,
+            &mut peer_identity_len,
+        );
+
+        assert_eq!(successful_decrypt, 1);
+        assert_eq!(&decrypted[..decrypted_len as usize], plaintext);
+        assert_eq!(peer_identity_len as usize, SIGNAL_IDENTITY_BYTES);
+        assert_eq!(&peer_identity, &alice_identity);
+
+        shadowspeak_signal_endpoint_free(alice_handle);
+        shadowspeak_signal_endpoint_free(bob_handle);
     }
 }

@@ -19,6 +19,9 @@ const int _kHybridHandshakeLen = 1600;
 const int _kSignalIdentityLen = 33;
 const int _kSignalBundleMax = 16 * 1024;
 const int _kSignalMessageMax = 64 * 1024;
+const int _kSignalCiphertextMax = _kSignalMessageMax + 2048;
+const int _kMaxControlFrameBytes = 16 * 1024;
+const int _kMaxSeenControlDigests = 128;
 const int _kMaxChannelIdLen = 256;
 const int _kMaxSeenDigests = 2048;
 
@@ -230,8 +233,7 @@ class HybridHandshake {
         throw StateError('Hybrid-Handshake lieferte ungültige Länge.');
       }
       return (
-        handshake:
-            Uint8List.fromList(handshakePtr.asTypedList(produced)),
+        handshake: Uint8List.fromList(handshakePtr.asTypedList(produced)),
         sessionKey: Uint8List.fromList(sessionPtr.asTypedList(_kSessionKeyLen)),
       );
     } finally {
@@ -255,9 +257,7 @@ class HybridHandshake {
     final handshakePtr = calloc<Uint8>(_kHybridHandshakeLen);
     final sessionPtr = calloc<Uint8>(_kSessionKeyLen);
     try {
-      handshakePtr
-          .asTypedList(_kHybridHandshakeLen)
-          .setAll(0, handshake);
+      handshakePtr.asTypedList(_kHybridHandshakeLen).setAll(0, handshake);
       if (_decapsulate!(
             handle,
             handshakePtr,
@@ -364,7 +364,6 @@ class _RelayCrypto {
     );
     _library = loaded;
   }
-
 
   static Uint8List ratchetSession(Uint8List currentKey) {
     _open();
@@ -499,10 +498,12 @@ class SignalProtocol {
     _pin = loaded.lookupFunction<_SignalPinNative, _SignalPinDart>(
       'shadowspeak_signal_endpoint_pin_peer',
     );
-    _initiate = loaded.lookupFunction<_SignalInitiateNative,
-        _SignalInitiateDart>('shadowspeak_signal_endpoint_initiate');
-    _encrypt = loaded.lookupFunction<_SignalTransformNative,
-        _SignalTransformDart>('shadowspeak_signal_endpoint_encrypt');
+    _initiate =
+        loaded.lookupFunction<_SignalInitiateNative, _SignalInitiateDart>(
+            'shadowspeak_signal_endpoint_initiate');
+    _encrypt =
+        loaded.lookupFunction<_SignalTransformNative, _SignalTransformDart>(
+            'shadowspeak_signal_endpoint_encrypt');
     _decrypt = loaded.lookupFunction<_SignalDecryptNative, _SignalDecryptDart>(
       'shadowspeak_signal_endpoint_decrypt',
     );
@@ -594,9 +595,7 @@ class SignalEndpoint {
     }
     final identityPtr = calloc<Uint8>(_kSignalIdentityLen);
     try {
-      identityPtr
-          .asTypedList(_kSignalIdentityLen)
-          .setAll(0, peerIdentity);
+      identityPtr.asTypedList(_kSignalIdentityLen).setAll(0, peerIdentity);
       if (SignalProtocol._pin!(_handle, identityPtr, _kSignalIdentityLen) !=
           1) {
         throw StateError(
@@ -622,9 +621,7 @@ class SignalEndpoint {
     final identityPtr = calloc<Uint8>(_kSignalIdentityLen);
     try {
       bundlePtr.asTypedList(peerBundle.length).setAll(0, peerBundle);
-      identityPtr
-          .asTypedList(_kSignalIdentityLen)
-          .setAll(0, expectedIdentity);
+      identityPtr.asTypedList(_kSignalIdentityLen).setAll(0, expectedIdentity);
       if (SignalProtocol._initiate!(
             _handle,
             bundlePtr,
@@ -633,8 +630,7 @@ class SignalEndpoint {
             _kSignalIdentityLen,
           ) !=
           1) {
-        throw StateError(
-            'Signal-Prekey-Bundle oder Identität ist ungültig.');
+        throw StateError('Signal-Prekey-Bundle oder Identität ist ungültig.');
       }
     } finally {
       bundlePtr
@@ -671,8 +667,7 @@ class SignalEndpoint {
             outputLenPtr,
           ) !=
           1) {
-        throw StateError(
-            'Signal-Nachricht konnte nicht verschlüsselt werden.');
+        throw StateError('Signal-Nachricht konnte nicht verschlüsselt werden.');
       }
       final produced = outputLenPtr.value;
       if (produced == 0 || produced > capacity) {
@@ -705,16 +700,16 @@ class SignalEndpoint {
     try {
       ciphertextPtr.asTypedList(ciphertext.length).setAll(0, ciphertext);
       if (SignalProtocol._decrypt!(
-            _handle,
-            ciphertextPtr,
-            ciphertext.length,
-            plaintextPtr,
-            _kSignalMessageMax,
-            plaintextLenPtr,
-            identityPtr,
-            _kSignalIdentityLen,
-            identityLenPtr,
-          ) !=
+                _handle,
+                ciphertextPtr,
+                ciphertext.length,
+                plaintextPtr,
+                _kSignalMessageMax,
+                plaintextLenPtr,
+                identityPtr,
+                _kSignalIdentityLen,
+                identityLenPtr,
+              ) !=
               1 ||
           identityLenPtr.value != _kSignalIdentityLen) {
         throw StateError(
@@ -1052,8 +1047,9 @@ class EncryptedRelaySession {
     final websocket = ws;
     if (websocket != null) {
       debugPrint('[EncryptedRelaySession] Abonniere WebSocket-Stream...');
-    debugPrint('[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
-    _channelSubscription = websocket.listen(
+      debugPrint(
+          '[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
+      _channelSubscription = websocket.listen(
         (event) => unawaited(_handleIncomingEvent(event)),
         onError: (Object error, StackTrace stackTrace) {
           debugPrint('[EncryptedRelaySession] onError: $error');
@@ -1061,7 +1057,8 @@ class EncryptedRelaySession {
           _failHandshake(error, stackTrace);
         },
         onDone: () {
-          debugPrint('[EncryptedRelaySession] onDone: Verbindung geschlossen (ready=$_ready, closed=$_closed, readyState=${websocket.readyState}, closeCode=${websocket.closeCode}, closeReason=${websocket.closeReason})');
+          debugPrint(
+              '[EncryptedRelaySession] onDone: Verbindung geschlossen (ready=$_ready, closed=$_closed, readyState=${websocket.readyState}, closeCode=${websocket.closeCode}, closeReason=${websocket.closeReason})');
           _remoteClosed = true;
           _closed = true;
           _ready = false;
@@ -1086,9 +1083,20 @@ class EncryptedRelaySession {
     }
   }
 
+  void _rememberControlDigest(String digest) {
+    if (!_seenControlDigests.add(digest)) return;
+    if (_seenControlDigests.length > _kMaxSeenControlDigests) {
+      _seenControlDigests.remove(_seenControlDigests.first);
+    }
+  }
+
   int get frameCounter => _frameCounter;
   bool get isReady => _ready;
-  bool get isSocketOpen => !_closed && !_remoteClosed && ws != null && ws!.readyState == WebSocket.open;
+  bool get isSocketOpen =>
+      !_closed &&
+      !_remoteClosed &&
+      ws != null &&
+      ws!.readyState == WebSocket.open;
 
   Future<void> establishHandshake({Duration? timeout}) {
     if (_ready) return Future<void>.value();
@@ -1134,12 +1142,27 @@ class EncryptedRelaySession {
   }
 
   Future<void> _handleIncomingEvent(dynamic event) async {
-    final raw = switch (event) {
-      Uint8List bytes => bytes,
-      List<int> bytes => Uint8List.fromList(bytes),
-      _ => null,
-    };
-    if (raw == null) return;
+    if (event is! List<int> || event.length < 4) return;
+
+    final isControl = event[0] == _controlMagic[0] &&
+        event[1] == _controlMagic[1] &&
+        event[2] == _controlMagic[2] &&
+        event[3] == _controlMagic[3];
+
+    if (isControl && event.length > _kMaxControlFrameBytes) {
+      _failHandshake(
+        const FormatException(
+            'Handshake-Control-Frame überschreitet das Größenlimit.'),
+      );
+      return;
+    }
+
+    if (!isControl && event.length > 8 + _kSignalCiphertextMax) {
+      return;
+    }
+
+    final raw = event is Uint8List ? event : Uint8List.fromList(event);
+
     if (_hasMagic(raw, _controlMagic)) {
       try {
         await _handleControl(raw);
@@ -1162,17 +1185,25 @@ class EncryptedRelaySession {
   }
 
   Future<void> _handleControl(Uint8List raw) async {
-    if (_closed || raw.length < _controlHeaderLength + 2) return;
+    if (_closed) return;
+    if (raw.length > _kMaxControlFrameBytes ||
+        raw.length < _controlHeaderLength + 2) {
+      throw const FormatException('Ungültige Handshake-Control-Frame-Länge.');
+    }
     if (raw[4] != _controlVersion) {
       throw const FormatException('Unbekannte Handshake-Version.');
     }
     final type = raw[5];
+    if (type < _initControl || type > _finalProofControl) {
+      throw const FormatException('Unbekannter Handshake-Nachrichtentyp.');
+    }
+
+    final controlKey = base64Encode(raw);
+    if (_seenControlDigests.contains(controlKey)) return;
+    _rememberControlDigest(controlKey);
+
     final handshakeId = Uint8List.fromList(raw.sublist(6, 22));
     final payload = Uint8List.fromList(raw.sublist(_controlHeaderLength));
-    final controlKey = '$type:${_hex(handshakeId)}:${payload.length}:${payload.isEmpty ? 0 : payload.first}:${payload.last}';
-    if (!_seenControlDigests.add(controlKey)) {
-      return;
-    }
     switch (type) {
       case _initControl:
         await _handleInit(handshakeId, payload);
@@ -1315,30 +1346,37 @@ class EncryptedRelaySession {
   }
 
   void _sendControl(int type, Uint8List handshakeId, Uint8List payload) {
-    debugPrint('[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed');
-    if (handshakeId.length != 16 || _closed) {
+    debugPrint(
+        '[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed');
+    if (handshakeId.length != 16 ||
+        type < _initControl ||
+        type > _finalProofControl ||
+        payload.length < 2 ||
+        payload.length + _controlHeaderLength > _kMaxControlFrameBytes ||
+        _closed) {
       throw StateError('Handshake-Control-Frame kann nicht gesendet werden.');
     }
-    final websocket = ws;
-    if (websocket == null) throw StateError('Relay-Verbindung fehlt.');
-    final sentKey = '$type:${_hex(handshakeId)}:${payload.length}:${payload.isEmpty ? 0 : payload.first}:${payload.last}';
-    _seenControlDigests.add(sentKey);
-    websocket.add(
-      Uint8List.fromList([
-        ..._controlMagic,
-        _controlVersion,
-        type,
-        ...handshakeId,
-        ...payload,
-      ]),
-    );
+
+    if (!isSocketOpen) {
+      throw StateError('Relay-WebSocket ist nicht mehr offen.');
+    }
+    final websocket = ws!;
+
+    final frame = Uint8List(_controlHeaderLength + payload.length)
+      ..setAll(0, _controlMagic)
+      ..[4] = _controlVersion
+      ..[5] = type
+      ..setAll(6, handshakeId)
+      ..setAll(_controlHeaderLength, payload);
+
+    _rememberControlDigest(base64Encode(frame));
+    websocket.add(frame);
   }
 
   bool _matchesHandshakeId(Uint8List handshakeId) {
     final expected = _handshakeId;
     return expected != null && _constantTimeEqual(expected, handshakeId);
   }
-
 
   void _markReady() {
     if (_ready || _closed) return;
@@ -1362,7 +1400,8 @@ class EncryptedRelaySession {
   }
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
-    debugPrint('[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
+    debugPrint(
+        '[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
     if (!_ready || _closed || _remoteClosed) {
       throw StateError(
         'Nachrichten erst nach bestätigtem Signal-Handshake senden.',
@@ -1377,7 +1416,7 @@ class EncryptedRelaySession {
     final endpoint = session.signalEndpoint;
     if (endpoint == null) throw StateError('Signal-Sitzung fehlt.');
     final ciphertext = endpoint.encrypt(plaintext);
-    if (ciphertext.length > _kSignalMessageMax) {
+    if (ciphertext.length > _kSignalCiphertextMax) {
       ciphertext.fillRange(0, ciphertext.length, 0);
       throw StateError('Signal-Nachricht überschreitet das Größenlimit.');
     }
@@ -1395,7 +1434,7 @@ class EncryptedRelaySession {
     if (!_ready || raw.length < 8) return;
     final length = ByteData.sublistView(raw).getUint32(4, Endian.big);
     if (length < 2 ||
-        length > _kSignalMessageMax ||
+        length > _kSignalCiphertextMax ||
         raw.length != 8 + length) {
       return;
     }
@@ -1431,8 +1470,7 @@ class EncryptedRelaySession {
           ),
         );
       } finally {
-        result.peerIdentity
-            .fillRange(0, result.peerIdentity.length, 0);
+        result.peerIdentity.fillRange(0, result.peerIdentity.length, 0);
       }
     } catch (error, stackTrace) {
       debugPrint(
@@ -1452,7 +1490,8 @@ class EncryptedRelaySession {
       if (isIdentityMismatch) {
         _ready = false;
         Future<void>.microtask(close);
-      }} finally {
+      }
+    } finally {
       ciphertext.fillRange(0, ciphertext.length, 0);
     }
   }
@@ -1461,8 +1500,10 @@ class EncryptedRelaySession {
     Uint8List plaintext, {
     bool rotate = false,
   }) async {
-    final websocket = ws;
-    if (websocket == null) throw StateError('Relay-Verbindung fehlt.');
+    if (!isSocketOpen) {
+      throw StateError('Relay-WebSocket ist nicht mehr offen.');
+    }
+    final websocket = ws!;
     websocket.add(buildFramedPayload(plaintext, rotate: rotate));
   }
 
@@ -1477,7 +1518,8 @@ class EncryptedRelaySession {
   }
 
   Future<void> _closeInternal() async {
-    debugPrint('[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
+    debugPrint(
+        '[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
     if (_cleanupComplete) return;
     _closed = true;
     _ready = false;
@@ -1503,6 +1545,7 @@ class EncryptedRelaySession {
       }
     }
   }
+
   Stream<DecodedRelayFrame> get incomingFrames => _incomingController.stream;
 }
 
@@ -1585,10 +1628,15 @@ class RelayClient {
     final wsScheme = switch (parsedBase.scheme.toLowerCase()) {
       'https' || 'wss' => 'wss',
       'http' || 'ws' when isLoopback => 'ws',
-      'http' || 'ws' => throw StateError('Unsicheres Relay-Schema ohne TLS: $baseUrl'),
+      'http' ||
+      'ws' =>
+        throw StateError('Unsicheres Relay-Schema ohne TLS: $baseUrl'),
       _ => throw ArgumentError('Ungültiges Relay-Schema: ${parsedBase.scheme}'),
     };
-    final wsBase = parsedBase.replace(scheme: wsScheme).toString().replaceFirst(RegExp(r'/$'), '');
+    final wsBase = parsedBase
+        .replace(scheme: wsScheme)
+        .toString()
+        .replaceFirst(RegExp(r'/$'), '');
     final uri = Uri.parse('$wsBase/ws/${Uri.encodeComponent(channelId)}');
     return EphemeralChannelSession(
       channelId: channelId,
@@ -1715,8 +1763,10 @@ class RelayClient {
     _activeSessions.remove(channelId);
   }
 
-  Future<EncryptedRelaySession> openEncryptedSession(EphemeralChannelSession session) async {
-    debugPrint('[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
+  Future<EncryptedRelaySession> openEncryptedSession(
+      EphemeralChannelSession session) async {
+    debugPrint(
+        '[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
     final ws = await WebSocket.connect(
       session.wsUri.toString(),
       headers: {
@@ -1727,11 +1777,11 @@ class RelayClient {
     );
     _activeSessions[session.channelId] = session;
     ws.pingInterval = const Duration(seconds: 15);
-    debugPrint('[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
+    debugPrint(
+        '[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
     return EncryptedRelaySession(
       session: session,
       ws: ws,
     );
   }
 }
-

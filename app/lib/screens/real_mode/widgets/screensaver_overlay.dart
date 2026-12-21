@@ -52,6 +52,11 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
     super.dispose();
   }
 
+  void _handleCodeChanged(String value) {
+    widget.onChanged(value);
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     const accentColor = Color(0xFFFF7A00);
@@ -60,7 +65,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
     final passLen = widget.passwordController.text.length;
     final confirmLen = widget.confirmationController.text.length;
     final isValidLength = passLen >= 6 && passLen <= 12;
-    final matches = confirmLen > 0 && confirmLen == passLen;
+    final matches = confirmLen > 0 &&
+        widget.confirmationController.text == widget.passwordController.text;
     final canSave = isValidLength && matches && !widget.isSaving;
 
     return Positioned.fill(
@@ -103,14 +109,12 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                   shape: BoxShape.circle,
                                   color: MysticPalette.obsidian,
                                   border: Border.all(
-                                    color:
-                                        accentColor.withValues(alpha: 0.5),
+                                    color: accentColor.withValues(alpha: 0.5),
                                     width: 1.5,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color:
-                                          accentColor.withValues(alpha: 0.2),
+                                      color: accentColor.withValues(alpha: 0.2),
                                       blurRadius: 24,
                                       spreadRadius: 2,
                                     ),
@@ -154,8 +158,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                               fontFamily: 'monospace',
                               fontSize: 13,
                               height: 1.5,
-                              color:
-                                  MysticPalette.parchment.withValues(alpha: 0.7),
+                              color: MysticPalette.parchment
+                                  .withValues(alpha: 0.7),
                             ),
                           ),
                           const SizedBox(height: 24),
@@ -173,8 +177,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   TextField(
-                                    key: const ValueKey(
-                                        'screen-saver-password'),
+                                    key:
+                                        const ValueKey('screen-saver-password'),
                                     controller: widget.passwordController,
                                     focusNode: _passFocus,
                                     obscureText: _obscurePass,
@@ -200,7 +204,7 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                     ],
                                     onChanged: (val) {
                                       HapticFeedback.lightImpact();
-                                      widget.onChanged(val);
+                                      _handleCodeChanged(val);
                                     },
                                     decoration: InputDecoration(
                                       labelText:
@@ -224,8 +228,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                           else
                                             Icon(
                                               Icons.pin_outlined,
-                                              color: accentBright
-                                                  .withValues(alpha: 0.6),
+                                              color: accentBright.withValues(
+                                                  alpha: 0.6),
                                               size: 20,
                                             ),
                                           IconButton(
@@ -238,12 +242,12 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                                   : Icons
                                                       .visibility_off_outlined,
                                               size: 20,
-                                              color: accentBright
-                                                  .withValues(alpha: 0.8),
+                                              color: accentBright.withValues(
+                                                  alpha: 0.8),
                                             ),
                                             onPressed: () => setState(
-                                              () => _obscurePass =
-                                                  !_obscurePass,
+                                              () =>
+                                                  _obscurePass = !_obscurePass,
                                             ),
                                           ),
                                         ],
@@ -281,7 +285,7 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                     ],
                                     onChanged: (val) {
                                       HapticFeedback.lightImpact();
-                                      widget.onChanged(val);
+                                      _handleCodeChanged(val);
                                     },
                                     decoration: InputDecoration(
                                       labelText: 'Zahlencode bestätigen',
@@ -304,8 +308,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                           else
                                             Icon(
                                               Icons.lock_clock_outlined,
-                                              color: accentBright
-                                                  .withValues(alpha: 0.6),
+                                              color: accentBright.withValues(
+                                                  alpha: 0.6),
                                               size: 20,
                                             ),
                                           IconButton(
@@ -318,8 +322,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                                   : Icons
                                                       .visibility_off_outlined,
                                               size: 20,
-                                              color: accentBright
-                                                  .withValues(alpha: 0.8),
+                                              color: accentBright.withValues(
+                                                  alpha: 0.8),
                                             ),
                                             onPressed: () => setState(
                                               () => _obscureConfirm =
@@ -391,9 +395,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                 child: Column(
                                   children: [
                                     CircularProgressIndicator(
-                                      valueColor:
-                                          AlwaysStoppedAnimation<Color>(
-                                              accentBright),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                          accentBright),
                                     ),
                                     SizedBox(height: 12),
                                     Text(
@@ -431,16 +434,14 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                             )
                           else
                             FilledButton(
-                              key: const ValueKey(
-                                  'screen-saver-setup-submit'),
+                              key: const ValueKey('screen-saver-setup-submit'),
                               onPressed: canSave ? widget.onSave : null,
                               style: FilledButton.styleFrom(
                                 backgroundColor: accentColor,
                                 foregroundColor: const Color(0xFF1A0D00),
-                                disabledBackgroundColor: accentColor
-                                    .withValues(alpha: 0.25),
-                                disabledForegroundColor: const Color(
-                                        0xFF1A0D00)
+                                disabledBackgroundColor:
+                                    accentColor.withValues(alpha: 0.25),
+                                disabledForegroundColor: const Color(0xFF1A0D00)
                                     .withValues(alpha: 0.5),
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 16),
@@ -546,7 +547,9 @@ class _StrengthIndicator extends StatelessWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  matches ? 'Codes stimmen überein' : 'Stimmt noch nicht überein',
+                  matches
+                      ? 'Codes stimmen überein'
+                      : 'Stimmt noch nicht überein',
                   textAlign: TextAlign.end,
                   maxLines: 1,
                   softWrap: false,
@@ -645,14 +648,13 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay> {
                                   shape: BoxShape.circle,
                                   color: MysticPalette.obsidian,
                                   border: Border.all(
-                                    color:
-                                        accentColor.withValues(alpha: 0.55),
+                                    color: accentColor.withValues(alpha: 0.55),
                                     width: 1.5,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: accentColor
-                                          .withValues(alpha: 0.22),
+                                      color:
+                                          accentColor.withValues(alpha: 0.22),
                                       blurRadius: 28,
                                       spreadRadius: 2,
                                     ),
@@ -711,8 +713,7 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay> {
                               child: Column(
                                 children: [
                                   TextField(
-                                    key: const ValueKey(
-                                        'screen-saver-unlock'),
+                                    key: const ValueKey('screen-saver-unlock'),
                                     controller: widget.unlockController,
                                     focusNode: _unlockFocus,
                                     autofocus: true,
@@ -748,11 +749,9 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay> {
                                       widget.onActivity();
                                     },
                                     onSubmitted: (_) => widget.onUnlock(),
-                                    onTapOutside: (_) =>
-                                        _unlockFocus.unfocus(),
+                                    onTapOutside: (_) => _unlockFocus.unfocus(),
                                     decoration: InputDecoration(
-                                      labelText:
-                                          'Bildschirmschoner-Passwort',
+                                      labelText: 'Bildschirmschoner-Passwort',
                                       labelStyle: const TextStyle(
                                         fontFamily: 'monospace',
                                         letterSpacing: 0,
@@ -784,8 +783,7 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay> {
                                             ),
                                           ),
                                           const Padding(
-                                            padding: EdgeInsets.only(
-                                                right: 8),
+                                            padding: EdgeInsets.only(right: 8),
                                             child: Icon(
                                               Icons.key_rounded,
                                               color: accentBright,
@@ -810,8 +808,8 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay> {
                                 style: FilledButton.styleFrom(
                                   backgroundColor: accentColor,
                                   foregroundColor: const Color(0xFF1A0D00),
-                                  padding: const EdgeInsets.symmetric(
-                                      vertical: 16),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 16),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),

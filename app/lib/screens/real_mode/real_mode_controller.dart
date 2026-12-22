@@ -19,6 +19,7 @@ import 'settings_screen.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+import '../../services/screen_protection_service.dart';
 
 class RealModeController extends ChangeNotifier {
   final StatefulWidget widget;
@@ -49,6 +50,8 @@ class RealModeController extends ChangeNotifier {
   bool busy = false;
   bool rotateOnSend = true;
   bool showTechnicalDetails = false;
+  bool screenshotProtection = true;
+  final ScreenProtectionService _screenProtection = ScreenProtectionService();
   int selectedSection = 0;
   bool isLocked = false;
   bool isScreenSaverVisible = false;
@@ -1058,6 +1061,7 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<void> lockRealMode() async {
+    unawaited(_screenProtection.clearClipboard());
     isLocked = true;
     await _shutdownSession();
     _contactStore.lock();
@@ -1065,6 +1069,8 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<void> triggerPanicMode() async {
+    unawaited(_screenProtection.setSecureMode(true));
+    unawaited(_screenProtection.clearClipboard());
     isLocked = true;
     await _shutdownSession();
     _contactStore.lock();
@@ -1198,10 +1204,16 @@ class RealModeController extends ChangeNotifier {
       busy: busy,
       rotateOnSend: rotateOnSend,
       showTechnicalDetails: showTechnicalDetails,
+      screenshotProtection: screenshotProtection,
       onRotateOnSendChanged: updateEpochRotation,
       onShowTechnicalDetailsChanged: (v) {
         showTechnicalDetails = v;
         notifyListeners();
+      },
+      onScreenshotProtectionChanged: (v) {
+        screenshotProtection = v;
+        notifyListeners();
+        unawaited(_screenProtection.setSecureMode(v));
       },
       onLockVault: lockRealMode,
     );

@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 
@@ -172,9 +173,9 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     });
 
     try {
-      developer.log(
+      if (kDebugMode) { developer.log(
           '[VAULT-UI-01] Beide PINs validiert; Initialisierung wird gestartet.',
-          name: 'ShadowSpeak.Vault');
+          name: 'ShadowSpeak.Vault'); }
       final controller = widget.controller;
       final VaultInitOutcome outcome;
       if (controller is VaultBridge) {
@@ -189,8 +190,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
         );
         outcome = ok ? VaultInitOutcome.ok : VaultInitOutcome.failed;
       }
-      developer.log('[VAULT-UI-06] Controller-Ergebnis: $outcome',
-          name: 'ShadowSpeak.Vault');
+      if (kDebugMode) { developer.log('[VAULT-UI-06] outcome=<redacted>',
+          name: 'ShadowSpeak.Vault'); }
       if (!mounted) return;
 
       final elapsed = DateTime.now().difference(startedAt);
@@ -219,12 +220,12 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
       if (elapsed < minDwell) {
         await Future.delayed(minDwell - elapsed);
       }
-      developer.log(
+      if (kDebugMode) { developer.log(
         '[VAULT-UI-ERROR] Tresor-Setup fehlgeschlagen.',
         name: 'ShadowSpeak.Vault',
         error: error,
         stackTrace: stackTrace,
-      );
+      ); }
       if (!mounted) return;
       setState(() {
         _saving = false;

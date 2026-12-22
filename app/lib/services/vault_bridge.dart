@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:ffi';
@@ -10,12 +11,12 @@ import 'package:path_provider/path_provider.dart';
 import 'privacy_bridge.dart';
 
 void _vaultLog(String message, {Object? error, StackTrace? stackTrace}) {
-  developer.log(
+  if (kDebugMode) { developer.log(
     message,
     name: 'ShadowSpeak.Vault',
     error: error,
     stackTrace: stackTrace,
-  );
+  ); }
 }
 
 const screenSaverNumericVerifierPrefix = 'numeric-v1:';

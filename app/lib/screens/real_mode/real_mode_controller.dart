@@ -173,7 +173,7 @@ class RealModeController extends ChangeNotifier {
     _disposed = true;
     unawaited(
       PrivacyBridge.setSecureMode(false).catchError((Object error) {
-        debugPrint('Secure Mode konnte nicht deaktiviert werden: $error');
+        if (kDebugMode) { debugPrint('Secure Mode konnte nicht deaktiviert werden: <redacted>'); }
       }),
     );
     _screenSaverTimer?.cancel();
@@ -318,15 +318,15 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> openChannel({String? forContactId}) async {
     touchActivity();
-    debugPrint('[openChannel] Start: forContactId=$forContactId');
+    if (kDebugMode) { debugPrint('[openChannel] Start: forContactId=<redacted>'); }
     var contact = forContactId == null
         ? await _chooseVerifiedContact()
         : _findContact(forContactId);
-    debugPrint(
-        '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
+    if (kDebugMode) { debugPrint(
+        '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)'); }
 
     if (contact == null) {
-      debugPrint('[openChannel] ABBRUCH: contact ist null');
+      if (kDebugMode) { debugPrint('[openChannel] ABBRUCH: contact ist null'); }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Kein Kontakt',
@@ -337,8 +337,8 @@ class RealModeController extends ChangeNotifier {
       return;
     }
     if (!isSignalVerifiedContact(contact)) {
-      debugPrint(
-          '[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}');
+      if (kDebugMode) { debugPrint(
+          '[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}'); }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Kontakt nicht verifiziert',
@@ -349,7 +349,7 @@ class RealModeController extends ChangeNotifier {
     }
     final seed = _contactStore.identitySeed;
     if (seed == null || seed.isEmpty) {
-      debugPrint('[openChannel] ABBRUCH: identitySeed ist leer');
+      if (kDebugMode) { debugPrint('[openChannel] ABBRUCH: identitySeed missing'); }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Geräteidentität fehlt',
@@ -358,12 +358,12 @@ class RealModeController extends ChangeNotifier {
       }
       return;
     }
-    debugPrint('[openChannel] Alle Checks OK, starte createChannel...');
+    if (kDebugMode) { debugPrint('[openChannel] Alle Checks OK, starte createChannel...'); }
     busy = true;
     notifyListeners();
     EphemeralChannelSession? session;
     try {
-      debugPrint('[openChannel] Rufe createChannel auf...');
+      if (kDebugMode) { debugPrint('[openChannel] Rufe createChannel auf...'); }
       session = await _relay.createChannel(
         ttlSeconds: 900,
         identitySeed: seed,
@@ -376,13 +376,13 @@ class RealModeController extends ChangeNotifier {
         return;
       }
 
-      debugPrint(
-          '[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
+      if (kDebugMode) { debugPrint(
+          '[openChannel] createChannel erfolgreich: channelId=${session.channelId}'); }
       final chatInvite = session.encodeInvitePayload();
       await _contactStore.attachChannelInvite(contact.id, chatInvite);
       await Clipboard.setData(ClipboardData(text: chatInvite));
-      debugPrint(
-          '[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen');
+      if (kDebugMode) { debugPrint(
+          '[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen'); }
       if (!_disposed && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -391,10 +391,10 @@ class RealModeController extends ChangeNotifier {
           ),
         );
       }
-      debugPrint(
-          '[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...');
+      if (kDebugMode) { debugPrint(
+          '[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...'); }
       await _attachSession(session);
-      debugPrint('[openChannel] _attachSession abgeschlossen.');
+      if (kDebugMode) { debugPrint('[openChannel] _attachSession abgeschlossen.'); }
       selectedSection = 1;
     } catch (e) {
       session?.dispose();
@@ -424,8 +424,8 @@ class RealModeController extends ChangeNotifier {
       return;
     }
 
-    debugPrint(
-        '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
+    if (kDebugMode) { debugPrint(
+        '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}'); }
 
     final EncryptedRelaySession enc;
     try {
@@ -442,8 +442,8 @@ class RealModeController extends ChangeNotifier {
       return;
     }
 
-    debugPrint(
-        '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
+    if (kDebugMode) { debugPrint(
+        '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...'); }
 
     _frameSub = enc.incomingFrames.listen((frame) {
       try {
@@ -476,11 +476,11 @@ class RealModeController extends ChangeNotifier {
         frame.dispose();
       }
     }, onError: (Object error, StackTrace stackTrace) {
-      debugPrint('[frameSub] Stream-Fehler abgefangen: $error');
+      if (kDebugMode) { debugPrint('[frameSub] Stream-Fehler abgefangen: <redacted>'); }
       unawaited(_handleSessionDisconnect(enc, reason: 'error: $error'));
     }, onDone: () {
-      debugPrint(
-          '[frameSub] Stream beendet (onDone) für channel=${enc.session.channelId}.');
+      if (kDebugMode) { debugPrint(
+          '[frameSub] Stream beendet (onDone) für channel=<redacted>nc.session.channelId}.'); }
       unawaited(_handleSessionDisconnect(enc, reason: 'done'));
     });
 
@@ -491,16 +491,16 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> _completeHandshake(EncryptedRelaySession session) async {
     try {
-      debugPrint('[completeHandshake] Starte Handshake...');
+      if (kDebugMode) { debugPrint('[completeHandshake] Starte Handshake...'); }
       await session.establishHandshake(
           timeout: Duration(seconds: session.session.ttlSeconds));
-      debugPrint(
-          '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
+      if (kDebugMode) { debugPrint(
+          '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).'); }
       if (!_disposed && identical(_encryptedSession, session)) {
         notifyListeners();
       }
     } catch (e) {
-      debugPrint('[completeHandshake] Handshake fehlgeschlagen: $e');
+      if (kDebugMode) { debugPrint('[completeHandshake] Handshake fehlgeschlagen: <redacted>'); }
       await session.close();
       _relay.forgetSession(session.session.channelId);
 
@@ -521,8 +521,8 @@ class RealModeController extends ChangeNotifier {
     final enc = _encryptedSession;
     final text = messageController.text.trim();
     if (enc == null || text.isEmpty || !enc.isReady) {
-      debugPrint(
-          '[sendMessage] Abbruch: enc=${enc != null}, empty=${text.isEmpty}, isReady=${enc?.isReady}');
+      if (kDebugMode) { debugPrint(
+          '[sendMessage] Abbruch: enc=<redacted>nc != null}, empty=${text.isEmpty}, isReady=<redacted>nc?.isReady}'); }
       return;
     }
     busy = true;
@@ -536,8 +536,8 @@ class RealModeController extends ChangeNotifier {
       final bytes = Uint8List.fromList(utf8.encode(text));
       final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
       enc.rememberOutgoingFrame(framed);
-      debugPrint(
-          '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=${enc.session.channelId}');
+      if (kDebugMode) { debugPrint(
+          '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=<redacted>nc.session.channelId}'); }
       socket.add(framed);
       final aad = '${enc.session.channelId}:epoch=${enc.frameCounter}';
       final digest = '$aad|${base64Encode(bytes)}';
@@ -574,8 +574,8 @@ class RealModeController extends ChangeNotifier {
       await enc.close();
       _relay.forgetSession(enc.session.channelId);
     } catch (_) {}
-    debugPrint(
-        '[session] Session getrennt ($reason), Verlauf bleibt erhalten.');
+    if (kDebugMode) { debugPrint(
+        '[session] Session getrennt ($reason), Verlauf bleibt erhalten.'); }
     if (!_disposed) {
       notifyListeners();
     }

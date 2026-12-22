@@ -51,8 +51,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         tracing::debug!(deleted, "Old auth challenges removed");
                     }
                 }
-                Err(error) => {
-                    tracing::error!(%error, "Challenge cleanup failed");
+                Err(_error) => {
+                    tracing::error!("Challenge cleanup failed");
                 }
             }
         }
@@ -85,8 +85,8 @@ async fn shutdown_signal() {
 
         let mut terminate = match signal(SignalKind::terminate()) {
             Ok(signal) => signal,
-            Err(error) => {
-                tracing::error!(%error, "Could not register SIGTERM handler");
+            Err(_error) => {
+                tracing::error!("Could not register SIGTERM handler");
                 let _ = tokio::signal::ctrl_c().await;
                 return;
             }
@@ -94,8 +94,8 @@ async fn shutdown_signal() {
 
         tokio::select! {
             result = tokio::signal::ctrl_c() => {
-                if let Err(error) = result {
-                    tracing::error!(%error, "Ctrl+C handler failed");
+                if let Err(_error) = result {
+                    tracing::error!("Ctrl+C handler failed");
                 }
             }
             _ = terminate.recv() => {
@@ -107,7 +107,7 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "Ctrl+C handler failed");
+            tracing::error!("Ctrl+C handler failed");
         }
     }
 }

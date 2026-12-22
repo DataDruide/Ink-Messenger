@@ -15,14 +15,12 @@ enum ShadowMenuAction {
 }
 
 class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
-  static const String logoAssetPath = 'assets/images/shadowspeak_logo.png';
-
   final String title;
   final String? subtitle;
   final bool hasActiveChannel;
   final bool rotateOnSend;
   final bool busy;
-  final bool showLogo;
+  final bool showLogo; // bleibt für API-Kompatibilität, wird ignoriert
   final ValueChanged<ShadowMenuAction> onAction;
 
   const ShadowAppBar({
@@ -142,48 +140,44 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
         : MysticPalette.emberGold;
 
     return AppBar(
+      automaticallyImplyLeading: false,
+      centerTitle: true,
+      titleSpacing: 0,
       toolbarHeight: _barHeight,
       shape: Border(
         bottom: BorderSide(
           color: MysticPalette.emberGold.withValues(alpha: 0.25),
         ),
       ),
-      title: Row(
+      title: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (showLogo) ...[
-            const _ShadowAppBarLogo(),
-            const SizedBox(width: 12),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                        color: MysticPalette.parchment,
-                        height: 1.1,
-                      ),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w700,
+                  color: MysticPalette.parchment,
+                  height: 1.0,
                 ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: MysticPalette.astralCyan,
-                        ),
-                  ),
-                ],
-              ],
-            ),
           ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: MysticPalette.astralCyan,
+                  ),
+            ),
+          ],
         ],
       ),
       actions: [
@@ -234,34 +228,6 @@ class _ShadowMenuEntry {
         dividerHeight = height;
 
   bool get isDivider => action == null;
-}
-
-class _ShadowAppBarLogo extends StatelessWidget {
-  const _ShadowAppBarLogo();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(
-          color: MysticPalette.emberGold.withValues(alpha: 0.55),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.asset(
-        ShadowAppBar.logoAssetPath,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const Icon(
-          Icons.auto_awesome,
-          size: 20,
-          color: MysticPalette.emberGold,
-        ),
-      ),
-    );
-  }
 }
 
 class _MenuEntryRow extends StatelessWidget {

@@ -89,13 +89,7 @@ class SettingsScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
-        Text(
-          'Einstellungen',
-          style: textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: MysticPalette.parchment,
-          ),
-        ),
+
         const SizedBox(height: 6),
         Text(
           'Sicherheit, Sitzungsverhalten und Diagnose für deinen Schatten-Raum.',

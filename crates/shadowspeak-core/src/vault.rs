@@ -6,11 +6,23 @@ use hkdf::Hkdf;
 use rand_core::{OsRng, RngCore};
 use sha3::Sha3_256;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::Zeroizing;
+#[cfg(test)]
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::crypto::{decrypt_aead, encrypt_aead, SessionKey};
+
+const V2_MAGIC: &[u8; 8] = b"SHDWV002";
+const V2_SALT_LEN: usize = 16;
+const V2_SLOT_PLAIN_LEN: usize = 33;
+const V2_SLOT_WIRE_LEN: usize = 12 + V2_SLOT_PLAIN_LEN + 16;
+const V2_SLOT_LEN: usize = V2_SALT_LEN + V2_SLOT_WIRE_LEN;
+const V2_HEADER_LEN: usize = 8 + 2 * V2_SLOT_LEN;
+const V2_SLOT_AAD: &[u8] = b"shadowspeak-v2-pin-slot";
+const V2_DATA_AAD: &[u8] = b"shadowspeak-v2-data";
 
 #[derive(Debug, Error)]
 pub enum VaultError {
@@ -22,14 +34,25 @@ pub enum VaultError {
     CryptoError,
     #[error("invalid pin or configuration")]
     InvalidPin,
+    #[error("vault already initialized")]
+    AlreadyInitialized,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultStatus {
+    None,
+    Legacy,
+    V2,
+    Corrupt,
+}
+
+#[derive(Debug)]
 pub enum UnlockOutcome {
-    UnlockedReal(Vec<u8>),
+    UnlockedReal(Zeroizing<Vec<u8>>),
     DecoyTriggered,
 }
 
+#[cfg(test)]
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct VaultSecrets {
     real_pin_hash: String,
@@ -37,9 +60,16 @@ struct VaultSecrets {
     master_key: [u8; 32],
 }
 
+struct LegacyMetadata {
+    real_hash: Zeroizing<String>,
+    fake_hash: Zeroizing<String>,
+    wrapped_master_key: Zeroizing<Vec<u8>>,
+}
+
 pub struct SecureVault {
     vault_file: PathBuf,
     meta_file: PathBuf,
+    v2_file: PathBuf,
 }
 
 impl SecureVault {
@@ -47,11 +77,41 @@ impl SecureVault {
         Self {
             vault_file: base_dir.join("shadow_vault.bin"),
             meta_file: base_dir.join("shadow_auth.meta"),
+            v2_file: base_dir.join("shadow_vault.v2"),
         }
     }
 
+    pub fn status(&self) -> VaultStatus {
+        let v2_exists = self.v2_file.exists();
+        let legacy_meta_exists = self.meta_file.exists();
+        let legacy_vault_exists = self.vault_file.exists();
+
+        // Gleichzeitige V2- und Legacy-Dateien sind ein mehrdeutiger Zustand.
+        // Niemals automatisch eines der Formate bevorzugen.
+        if v2_exists && (legacy_meta_exists || legacy_vault_exists) {
+            return VaultStatus::Corrupt;
+        }
+
+        if v2_exists {
+            return match fs::read(&self.v2_file) {
+                Ok(bytes) if bytes.starts_with(V2_MAGIC) => VaultStatus::V2,
+                _ => VaultStatus::Corrupt,
+            };
+        }
+
+        if legacy_meta_exists && legacy_vault_exists {
+            return VaultStatus::Legacy;
+        }
+
+        if legacy_meta_exists || legacy_vault_exists {
+            return VaultStatus::Corrupt;
+        }
+
+        VaultStatus::None
+    }
+
     pub fn exists(&self) -> bool {
-        self.meta_file.exists() && self.vault_file.exists()
+        matches!(self.status(), VaultStatus::Legacy | VaultStatus::V2)
     }
 
     pub fn init(
@@ -60,52 +120,242 @@ impl SecureVault {
         fake_pin: &str,
         initial_payload: &[u8],
     ) -> Result<(), VaultError> {
-        if real_pin.is_empty() || fake_pin.is_empty() || real_pin == fake_pin {
-            return Err(VaultError::InvalidPin);
+        validate_pins(real_pin, fake_pin)?;
+
+        if self.status() != VaultStatus::None {
+            return Err(VaultError::AlreadyInitialized);
         }
-        if let Some(parent) = self.vault_file.parent() {
+
+        if let Some(parent) = self.v2_file.parent() {
             fs::create_dir_all(parent)?;
         }
+
+        let blob = build_v2_blob(real_pin, fake_pin, initial_payload)?;
+        write_all_and_sync(&self.v2_file, &blob)?;
+        Ok(())
+    }
+
+    pub fn unlock(&self, pin_attempt: &str) -> Result<UnlockOutcome, VaultError> {
+        match self.status() {
+            VaultStatus::V2 => {
+                let blob = Zeroizing::new(fs::read(&self.v2_file)?);
+                match unlock_v2_blob(&blob, pin_attempt)? {
+                    UnlockOutcome::DecoyTriggered => {
+                        self.crypto_shred()?;
+                        Ok(UnlockOutcome::DecoyTriggered)
+                    }
+                    real => Ok(real),
+                }
+            }
+            VaultStatus::Legacy => self.unlock_legacy(pin_attempt),
+            _ => Err(VaultError::InvalidPin),
+        }
+    }
+
+    fn unlock_legacy(&self, pin_attempt: &str) -> Result<UnlockOutcome, VaultError> {
+        let metadata = self.read_legacy_metadata()?;
+
+        if verify_pin(pin_attempt, &metadata.fake_hash) {
+            self.crypto_shred()?;
+            return Ok(UnlockOutcome::DecoyTriggered);
+        }
+
+        if !verify_pin(pin_attempt, &metadata.real_hash) {
+            return Err(VaultError::InvalidPin);
+        }
+
+        let master_key = unwrap_legacy_master(
+            pin_attempt,
+            &metadata.real_hash,
+            &metadata.wrapped_master_key,
+        )?;
+
+        let encrypted_data = Zeroizing::new(fs::read(&self.vault_file)?);
+        let payload = decrypt_aead(&master_key, b"vault-data", &encrypted_data)
+            .map_err(|_| VaultError::CryptoError)?;
+
+        Ok(UnlockOutcome::UnlockedReal(Zeroizing::new(payload)))
+    }
+
+    pub fn migrate_legacy(&self, real_pin: &str, fake_pin: &str) -> Result<(), VaultError> {
+        validate_pins(real_pin, fake_pin)?;
+
+        if self.status() != VaultStatus::Legacy {
+            return Err(VaultError::InvalidPin);
+        }
+
+        let metadata = self.read_legacy_metadata()?;
+
+        if !verify_pin(real_pin, &metadata.real_hash) || !verify_pin(fake_pin, &metadata.fake_hash)
+        {
+            return Err(VaultError::InvalidPin);
+        }
+
+        let master_key =
+            unwrap_legacy_master(real_pin, &metadata.real_hash, &metadata.wrapped_master_key)?;
+
+        let encrypted_data = Zeroizing::new(fs::read(&self.vault_file)?);
+        let payload = Zeroizing::new(
+            decrypt_aead(&master_key, b"vault-data", &encrypted_data)
+                .map_err(|_| VaultError::CryptoError)?,
+        );
+
+        let new_blob = build_v2_blob(real_pin, fake_pin, &payload)?;
+
+        if self.v2_file.exists() {
+            return Err(VaultError::InvalidPin);
+        }
+
+        write_all_and_sync(&self.v2_file, &new_blob)?;
+
+        let verification_result = (|| -> Result<(), VaultError> {
+            let verification_blob = Zeroizing::new(fs::read(&self.v2_file)?);
+
+            match unlock_v2_blob(&verification_blob, real_pin)? {
+                UnlockOutcome::UnlockedReal(check_payload)
+                    if check_payload.as_slice() == payload.as_slice() => {}
+                _ => return Err(VaultError::CryptoError),
+            }
+
+            match unlock_v2_blob(&verification_blob, fake_pin)? {
+                UnlockOutcome::DecoyTriggered => {}
+                _ => return Err(VaultError::CryptoError),
+            }
+
+            Ok(())
+        })();
+
+        if let Err(error) = verification_result {
+            // Die Legacy-Dateien bleiben erhalten. Nur die in diesem
+            // Migrationsversuch neu angelegte V2-Datei wird entfernt.
+            shred_file(&self.v2_file)?;
+            return Err(error);
+        }
+
+        // Erst nach erfolgreicher Prüfung beider PIN-Slots Legacy entfernen.
+        shred_file(&self.meta_file)?;
+        shred_file(&self.vault_file)?;
+
+        Ok(())
+    }
+
+    fn read_legacy_metadata(&self) -> Result<LegacyMetadata, VaultError> {
+        let meta_blob = Zeroizing::new(fs::read(&self.meta_file)?);
+
+        if meta_blob.len() < 34 {
+            return Err(VaultError::CryptoError);
+        }
+
+        let mut meta_key_bytes = Zeroizing::new([0u8; 32]);
+        meta_key_bytes.copy_from_slice(&meta_blob[..32]);
+        let meta_key = SessionKey(*meta_key_bytes);
+
+        let wrap_len = u16::from_be_bytes([meta_blob[32], meta_blob[33]]) as usize;
+        let wrap_end = 34usize
+            .checked_add(wrap_len)
+            .ok_or(VaultError::CryptoError)?;
+
+        if meta_blob.len() <= wrap_end {
+            return Err(VaultError::CryptoError);
+        }
+
+        let wrapped_master_key = Zeroizing::new(meta_blob[34..wrap_end].to_vec());
+        let encrypted_meta = Zeroizing::new(meta_blob[wrap_end..].to_vec());
+
+        let plain_hashes = Zeroizing::new(
+            decrypt_aead(&meta_key, b"vault-meta", &encrypted_meta)
+                .map_err(|_| VaultError::CryptoError)?,
+        );
+
+        let hashes_text = Zeroizing::new(
+            String::from_utf8(plain_hashes.to_vec()).map_err(|_| VaultError::CryptoError)?,
+        );
+
+        let mut lines = hashes_text.lines();
+        let real_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
+        let fake_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
+
+        if real_hash.is_empty() || fake_hash.is_empty() || lines.next().is_some() {
+            return Err(VaultError::CryptoError);
+        }
+
+        Ok(LegacyMetadata {
+            real_hash,
+            fake_hash,
+            wrapped_master_key,
+        })
+    }
+
+    pub fn crypto_shred(&self) -> Result<(), VaultError> {
+        shred_file(&self.v2_file)?;
+        shred_file(&self.vault_file)?;
+        shred_file(&self.meta_file)?;
+
         if let Some(base_dir) = self.vault_file.parent() {
             let contacts = base_dir.join("real_mode").join("contacts.json");
             shred_file(&contacts)?;
+
             let encrypted_contacts = base_dir.join("real_mode").join("contacts.enc");
             shred_file(&encrypted_contacts)?;
         }
 
+        Ok(())
+    }
+
+    pub fn enforce_inactivity_kill(
+        &self,
+        elapsed_secs: u64,
+        max_inactive_secs: u64,
+    ) -> Result<bool, VaultError> {
+        if elapsed_secs >= max_inactive_secs {
+            self.crypto_shred()?;
+            return Ok(true);
+        }
+
+        Ok(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn init_legacy_for_test(
+        &self,
+        real_pin: &str,
+        fake_pin: &str,
+        initial_payload: &[u8],
+    ) -> Result<(), VaultError> {
+        validate_pins(real_pin, fake_pin)?;
+
         let real_hash = hash_pin(real_pin)?;
         let fake_hash = hash_pin(fake_pin)?;
 
-        let mut master_key = [0u8; 32];
-        OsRng.fill_bytes(&mut master_key);
+        let mut master_key = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(&mut *master_key);
 
-        let mut secrets = VaultSecrets {
+        let secrets = VaultSecrets {
             real_pin_hash: real_hash,
             fake_pin_hash: fake_hash,
-            master_key,
+            master_key: *master_key,
         };
 
-        let mut meta_key_bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut meta_key_bytes);
-        let meta_key = SessionKey(meta_key_bytes);
-        meta_key_bytes.zeroize();
+        let mut meta_key_bytes = Zeroizing::new([0u8; 32]);
+        OsRng.fill_bytes(&mut *meta_key_bytes);
+        let meta_key = SessionKey(*meta_key_bytes);
 
         let serialized_hashes = format!("{}\n{}", secrets.real_pin_hash, secrets.fake_pin_hash);
+
         let encrypted_meta = encrypt_aead(&meta_key, b"vault-meta", serialized_hashes.as_bytes())
             .map_err(|_| VaultError::CryptoError)?;
 
         let wrap_key = derive_pin_wrapping_key(real_pin, &secrets.real_pin_hash)?;
+
         let wrapped_master_key =
             encrypt_aead(&wrap_key, b"wrapped-master-key", &secrets.master_key)
                 .map_err(|_| VaultError::CryptoError)?;
 
-        if wrapped_master_key.len() > u16::MAX as usize {
-            return Err(VaultError::CryptoError);
-        }
-        let wrap_len = (wrapped_master_key.len() as u16).to_be_bytes();
+        let wrap_len = u16::try_from(wrapped_master_key.len())
+            .map_err(|_| VaultError::CryptoError)?
+            .to_be_bytes();
 
-        let mut meta_blob =
-            Vec::with_capacity(32 + 2 + wrapped_master_key.len() + encrypted_meta.len());
+        let mut meta_blob = Vec::new();
         meta_blob.extend_from_slice(&meta_key.0);
         meta_blob.extend_from_slice(&wrap_len);
         meta_blob.extend_from_slice(&wrapped_master_key);
@@ -119,120 +369,175 @@ impl SecureVault {
         write_all_and_sync(&self.vault_file, &encrypted_data)?;
 
         meta_blob.zeroize();
-        secrets.zeroize();
         Ok(())
     }
+}
 
-    pub fn unlock(&self, pin_attempt: &str) -> Result<UnlockOutcome, VaultError> {
-        if !self.exists() {
-            return Err(VaultError::InvalidPin);
+fn validate_pins(real_pin: &str, fake_pin: &str) -> Result<(), VaultError> {
+    if real_pin.is_empty() || fake_pin.is_empty() || real_pin == fake_pin {
+        return Err(VaultError::InvalidPin);
+    }
+
+    Ok(())
+}
+
+fn build_v2_blob(real_pin: &str, fake_pin: &str, payload: &[u8]) -> Result<Vec<u8>, VaultError> {
+    validate_pins(real_pin, fake_pin)?;
+
+    let mut master_key = Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(&mut *master_key);
+
+    let real_slot = build_v2_slot(real_pin, 1, &master_key)?;
+    let fake_slot = build_v2_slot(fake_pin, 2, &master_key)?;
+
+    let vault_key = SessionKey(*master_key);
+    let encrypted_payload =
+        encrypt_aead(&vault_key, V2_DATA_AAD, payload).map_err(|_| VaultError::CryptoError)?;
+
+    let mut blob = Vec::with_capacity(V2_HEADER_LEN + encrypted_payload.len());
+
+    blob.extend_from_slice(V2_MAGIC);
+    blob.extend_from_slice(&real_slot);
+    blob.extend_from_slice(&fake_slot);
+    blob.extend_from_slice(&encrypted_payload);
+
+    Ok(blob)
+}
+
+fn build_v2_slot(pin: &str, role: u8, master_key: &[u8; 32]) -> Result<Vec<u8>, VaultError> {
+    let mut salt = Zeroizing::new([0u8; V2_SALT_LEN]);
+    OsRng.fill_bytes(&mut *salt);
+
+    let wrapping_key = derive_v2_wrapping_key(pin, &salt[..])?;
+
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(V2_SLOT_PLAIN_LEN));
+    plaintext.push(role);
+    plaintext.extend_from_slice(master_key);
+
+    let wrapped = encrypt_aead(&wrapping_key, V2_SLOT_AAD, &plaintext)
+        .map_err(|_| VaultError::CryptoError)?;
+
+    if wrapped.len() != V2_SLOT_WIRE_LEN {
+        return Err(VaultError::CryptoError);
+    }
+
+    let mut slot = Vec::with_capacity(V2_SLOT_LEN);
+    slot.extend_from_slice(&salt[..]);
+    slot.extend_from_slice(&wrapped);
+
+    Ok(slot)
+}
+
+fn derive_v2_wrapping_key(pin: &str, salt: &[u8]) -> Result<SessionKey, VaultError> {
+    let mut key = Zeroizing::new([0u8; 32]);
+
+    Argon2::default()
+        .hash_password_into(pin.as_bytes(), salt, &mut *key)
+        .map_err(|_| VaultError::HashError)?;
+
+    Ok(SessionKey(*key))
+}
+
+fn unlock_v2_blob(blob: &[u8], pin: &str) -> Result<UnlockOutcome, VaultError> {
+    if blob.len() < V2_HEADER_LEN + 12 + 16 || !blob.starts_with(V2_MAGIC) {
+        return Err(VaultError::CryptoError);
+    }
+
+    let payload_wire = &blob[V2_HEADER_LEN..];
+
+    for slot_index in 0..2 {
+        let slot_start = 8 + slot_index * V2_SLOT_LEN;
+        let salt_end = slot_start + V2_SALT_LEN;
+        let slot_end = salt_end + V2_SLOT_WIRE_LEN;
+
+        let salt = &blob[slot_start..salt_end];
+        let wrapped = &blob[salt_end..slot_end];
+
+        let wrapping_key = derive_v2_wrapping_key(pin, salt)?;
+
+        let Ok(plain_slot) = decrypt_aead(&wrapping_key, V2_SLOT_AAD, wrapped) else {
+            continue;
+        };
+
+        let plain_slot = Zeroizing::new(plain_slot);
+
+        if plain_slot.len() != V2_SLOT_PLAIN_LEN {
+            continue;
         }
 
-        let meta_blob = Zeroizing::new(fs::read(&self.meta_file)?);
-        if meta_blob.len() < 34 {
-            return Err(VaultError::CryptoError);
-        }
+        let role = plain_slot[0];
 
-        let mut mk_arr = Zeroizing::new([0u8; 32]);
-        mk_arr.copy_from_slice(&meta_blob[..32]);
-        let meta_key = SessionKey(*mk_arr);
+        let mut master_key_bytes = Zeroizing::new([0u8; 32]);
+        master_key_bytes.copy_from_slice(&plain_slot[1..]);
 
-        let wrap_len = u16::from_be_bytes([meta_blob[32], meta_blob[33]]) as usize;
-        let wrap_end = 34 + wrap_len;
-        if meta_blob.len() < wrap_end {
-            return Err(VaultError::CryptoError);
-        }
+        let vault_key = SessionKey(*master_key_bytes);
 
-        let wrapped_master_key = Zeroizing::new(meta_blob[34..wrap_end].to_vec());
-        let encrypted_meta = Zeroizing::new(meta_blob[wrap_end..].to_vec());
+        match role {
+            1 => {
+                let payload = decrypt_aead(&vault_key, V2_DATA_AAD, payload_wire)
+                    .map_err(|_| VaultError::CryptoError)?;
 
-        let plain_hashes_bytes = Zeroizing::new(
-            decrypt_aead(&meta_key, b"vault-meta", &encrypted_meta)
-                .map_err(|_| VaultError::CryptoError)?,
-        );
-        let plain_hashes =
-            Zeroizing::new(String::from_utf8_lossy(&plain_hashes_bytes).into_owned());
-        let mut lines = plain_hashes.lines();
-        let real_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
-        let fake_hash = Zeroizing::new(lines.next().ok_or(VaultError::CryptoError)?.to_owned());
-
-        if verify_pin(pin_attempt, &fake_hash) {
-            self.crypto_shred()?;
-            return Ok(UnlockOutcome::DecoyTriggered);
-        }
-
-        if verify_pin(pin_attempt, &real_hash) {
-            let wrap_key = derive_pin_wrapping_key(pin_attempt, &real_hash)?;
-            let raw_master = Zeroizing::new(
-                decrypt_aead(&wrap_key, b"wrapped-master-key", &wrapped_master_key)
-                    .map_err(|_| VaultError::CryptoError)?,
-            );
-            if raw_master.len() != 32 {
-                return Err(VaultError::CryptoError);
+                return Ok(UnlockOutcome::UnlockedReal(Zeroizing::new(payload)));
             }
-            let mut master_arr = Zeroizing::new([0u8; 32]);
-            master_arr.copy_from_slice(&raw_master);
-            let vault_key = SessionKey(*master_arr);
-
-            let encrypted_data = Zeroizing::new(fs::read(&self.vault_file)?);
-            let decrypted_payload = decrypt_aead(&vault_key, b"vault-data", &encrypted_data)
-                .map_err(|_| VaultError::CryptoError)?;
-            return Ok(UnlockOutcome::UnlockedReal(decrypted_payload));
+            2 => return Ok(UnlockOutcome::DecoyTriggered),
+            _ => continue,
         }
-
-        Err(VaultError::InvalidPin)
     }
 
-    pub fn crypto_shred(&self) -> Result<(), VaultError> {
-        shred_file(&self.vault_file)?;
-        shred_file(&self.meta_file)?;
-        if let Some(base_dir) = self.vault_file.parent() {
-            let contacts = base_dir.join("real_mode").join("contacts.json");
-            shred_file(&contacts)?;
-            let encrypted_contacts = base_dir.join("real_mode").join("contacts.enc");
-            shred_file(&encrypted_contacts)?;
-        }
-        Ok(())
+    Err(VaultError::InvalidPin)
+}
+
+fn unwrap_legacy_master(
+    pin: &str,
+    real_hash: &str,
+    wrapped_master_key: &[u8],
+) -> Result<SessionKey, VaultError> {
+    let wrap_key = derive_pin_wrapping_key(pin, real_hash)?;
+
+    let raw_master = Zeroizing::new(
+        decrypt_aead(&wrap_key, b"wrapped-master-key", wrapped_master_key)
+            .map_err(|_| VaultError::CryptoError)?,
+    );
+
+    if raw_master.len() != 32 {
+        return Err(VaultError::CryptoError);
     }
 
-    pub fn enforce_inactivity_kill(
-        &self,
-        elapsed_secs: u64,
-        max_inactive_secs: u64,
-    ) -> Result<bool, VaultError> {
-        if elapsed_secs >= max_inactive_secs {
-            self.crypto_shred()?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
+    let mut master_key = Zeroizing::new([0u8; 32]);
+    master_key.copy_from_slice(&raw_master);
+
+    Ok(SessionKey(*master_key))
 }
 
 fn derive_pin_wrapping_key(pin: &str, pin_hash_context: &str) -> Result<SessionKey, VaultError> {
     let hk = Hkdf::<Sha3_256>::new(Some(pin_hash_context.as_bytes()), pin.as_bytes());
-    let mut okm = [0u8; 32];
-    hk.expand(b"shadowspeak-v0.1-vault-wrap", &mut okm)
+
+    let mut okm = Zeroizing::new([0u8; 32]);
+
+    hk.expand(b"shadowspeak-v0.1-vault-wrap", &mut *okm)
         .map_err(|_| VaultError::CryptoError)?;
-    let key = SessionKey(okm);
-    okm.zeroize();
-    Ok(key)
+
+    Ok(SessionKey(*okm))
 }
 
 fn shred_file(path: &Path) -> Result<(), VaultError> {
     if !path.exists() {
         return Ok(());
     }
+
     let len = fs::metadata(path)?.len() as usize;
-    let mut random_bytes = vec![0u8; len.max(64)];
+    let mut random_bytes = Zeroizing::new(vec![0u8; len.max(64)]);
     OsRng.fill_bytes(&mut random_bytes);
+
     write_all_and_sync(path, &random_bytes)?;
-    random_bytes.zeroize();
     fs::remove_file(path)?;
+
     if let Some(parent) = path.parent() {
         if let Ok(dir) = fs::File::open(parent) {
             let _ = dir.sync_all();
         }
     }
+
     Ok(())
 }
 
@@ -240,45 +545,57 @@ fn write_all_and_sync(path: &Path, data: &[u8]) -> Result<(), VaultError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temp_path = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|v| v.to_str()).unwrap_or("bin")
-    ));
-    let mut temp_bytes = vec![0u8; 16];
-    OsRng.fill_bytes(&mut temp_bytes);
-    let nonce_suffix = temp_bytes
+
+    let mut random_suffix = Zeroizing::new([0u8; 16]);
+    OsRng.fill_bytes(&mut *random_suffix);
+
+    let suffix = random_suffix
         .iter()
-        .map(|b| format!("{b:02x}"))
+        .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    temp_bytes.zeroize();
-    let temp_path = temp_path.with_file_name(format!(
-        ".{}.{}",
-        path.file_name().and_then(|v| v.to_str()).unwrap_or("vault"),
-        nonce_suffix
-    ));
-    let mut file = fs::File::create(&temp_path)?;
-    use std::io::Write;
-    file.write_all(data)?;
-    file.sync_all()?;
-    drop(file);
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::rename(&temp_path, path)?;
-    if let Some(parent) = path.parent() {
-        if let Ok(dir) = fs::File::open(parent) {
-            let _ = dir.sync_all();
+
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("vault");
+
+    let temp_path = path.with_file_name(format!(".{file_name}.{suffix}.tmp"));
+
+    let result = (|| -> Result<(), VaultError> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+
+        fs::rename(&temp_path, path)?;
+
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
         }
+
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
     }
-    Ok(())
+
+    result
 }
 
 fn hash_pin(pin: &str) -> Result<String, VaultError> {
     let salt = SaltString::generate(&mut OsRng);
-    let argon2 = Argon2::default();
-    let hash = argon2
+
+    let hash = Argon2::default()
         .hash_password(pin.as_bytes(), &salt)
         .map_err(|_| VaultError::HashError)?;
+
     Ok(hash.to_string())
 }
 
@@ -286,6 +603,7 @@ fn verify_pin(pin: &str, encoded_hash: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(encoded_hash) else {
         return false;
     };
+
     Argon2::default()
         .verify_password(pin.as_bytes(), &parsed)
         .is_ok()
@@ -295,6 +613,7 @@ pub fn hash_screensaver_password(password: &str) -> Result<String, VaultError> {
     if !is_valid_screensaver_password(password) {
         return Err(VaultError::InvalidPin);
     }
+
     hash_pin(password)
 }
 
@@ -310,9 +629,40 @@ fn is_valid_screensaver_password(password: &str) -> bool {
 
 fn is_valid_legacy_screensaver_password(password: &str) -> bool {
     let bytes = password.as_bytes();
+
     bytes.len() >= 12
         && bytes.len() <= 256
         && bytes.iter().all(u8::is_ascii_alphanumeric)
         && bytes.iter().any(u8::is_ascii_alphabetic)
         && bytes.iter().any(u8::is_ascii_digit)
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+
+    #[test]
+    fn vault_init_rejects_duplicate_initialization_with_already_initialized() {
+        let dir = std::env::temp_dir().join(format!(
+            "shadowspeak_vault_dup_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let vault = SecureVault::new(&dir);
+
+        vault
+            .init("1234", "999999", b"shadowspeak-v0.1-init")
+            .expect("erste Initialisierung soll gelingen");
+
+        let err = vault
+            .init("1234", "999999", b"shadowspeak-v0.1-init")
+            .expect_err("zweite Initialisierung muss fehlschlagen");
+
+        assert!(matches!(err, VaultError::AlreadyInitialized));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

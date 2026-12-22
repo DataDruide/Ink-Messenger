@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../../../theme/mystic_theme.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../chat_helpers.dart';
@@ -54,6 +56,9 @@ class ChatPanel extends StatelessWidget {
     );
   }
 
+  // -----------------------------------------------------------------
+  // HEADER
+  // -----------------------------------------------------------------
   Widget _buildSessionHeader(
     BuildContext context,
     bool hasSession,
@@ -61,11 +66,18 @@ class ChatPanel extends StatelessWidget {
   ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: MysticPalette.obsidian,
-        border: Border(
+        border: const Border(
           bottom: BorderSide(color: MysticPalette.slateNight, width: 1),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Row(
         children: [
@@ -76,29 +88,29 @@ class ChatPanel extends StatelessWidget {
                 Text(
                   hasSession ? 'Sicherer Chat' : 'Chat',
                   style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
                     fontSize: 18,
+                    letterSpacing: 0.2,
                   ),
                   textAlign: TextAlign.center,
                 ),
                 if (hasSession) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        isReady ? Icons.lock_rounded : Icons.sync_rounded,
-                        size: 13,
+                      _StatusDot(
+                        active: isReady,
                         color:
                             isReady ? _brightOrange : MysticPalette.emberGold,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 6),
                       Text(
                         isReady
                             ? (rotateOnSend
                                 ? 'Verschlüsselt · Rotation aktiv'
                                 : 'Verschlüsselt')
-                            : 'Verbinde...',
+                            : 'Verbinde…',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -106,6 +118,31 @@ class ChatPanel extends StatelessWidget {
                               isReady ? _brightOrange : MysticPalette.emberGold,
                         ),
                       ),
+                      if (hasSession && isReady && rotateOnSend) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _primaryOrange.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: _primaryOrange.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Text(
+                            'AUTO',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: _brightOrange,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ],
@@ -116,7 +153,12 @@ class ChatPanel extends StatelessWidget {
             IconButton(
               tooltip: 'Kanal schließen',
               icon: const Icon(Icons.close_rounded, color: MysticPalette.mist),
-              onPressed: busy ? null : onCloseChannel,
+              onPressed: busy
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      onCloseChannel();
+                    },
             )
           else
             const SizedBox(width: 40),
@@ -125,78 +167,153 @@ class ChatPanel extends StatelessWidget {
     );
   }
 
+  // -----------------------------------------------------------------
+  // EMPTY STATE
+  // -----------------------------------------------------------------
   Widget _buildEmptyState(BuildContext context) {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  color: _primaryOrange.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(24),
-                  border:
-                      Border.all(color: _primaryOrange.withValues(alpha: 0.35)),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, child) {
+              return Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(0, (1 - t) * 12),
+                  child: child,
                 ),
-                child: const Icon(
-                  Icons.forum_outlined,
-                  size: 38,
-                  color: _brightOrange,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Dein sicherer Raum',
-                style: Theme.of(context).textTheme.headlineSmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Erstelle einen kurzlebigen Chat oder tritt mit einer Einladung bei. Nachrichten werden erst nach bestätigtem Handshake freigeschaltet.',
-                style: Theme.of(context).textTheme.bodyMedium,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _primaryOrange,
-                    foregroundColor: _onOrangeDark,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+              );
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    color: _primaryOrange.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(
+                      color: _primaryOrange.withValues(alpha: 0.35),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _primaryOrange.withValues(alpha: 0.18),
+                        blurRadius: 24,
+                        spreadRadius: 1,
+                      ),
+                    ],
                   ),
-                  onPressed: busy ? null : onOpenChannel,
-                  icon: const Icon(Icons.add_comment_outlined),
-                  label: const Text('Chat starten'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _brightOrange,
-                    side: BorderSide(
-                        color: _primaryOrange.withValues(alpha: 0.65)),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: const Icon(
+                    Icons.forum_outlined,
+                    size: 40,
+                    color: _brightOrange,
                   ),
-                  onPressed: busy ? null : onJoinChannel,
-                  icon: const Icon(Icons.login),
-                  label: const Text('Einladung einfügen'),
                 ),
-              ),
-            ],
+                const SizedBox(height: 18),
+                Text(
+                  'Dein sicherer Raum',
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Erstelle einen kurzlebigen Chat oder tritt mit einer Einladung bei. Nachrichten werden erst nach bestätigtem Handshake freigeschaltet.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        height: 1.4,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                const Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FeatureChip(
+                      icon: Icons.lock_outline_rounded,
+                      label: 'Ende-zu-Ende',
+                    ),
+                    _FeatureChip(
+                      icon: Icons.hourglass_bottom_rounded,
+                      label: 'Kurzlebig',
+                    ),
+                    _FeatureChip(
+                      icon: Icons.visibility_off_outlined,
+                      label: 'Kein Tracking',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _primaryOrange,
+                      foregroundColor: _onOrangeDark,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () {
+                            HapticFeedback.lightImpact();
+                            onOpenChannel();
+                          },
+                    icon: const Icon(Icons.add_comment_outlined),
+                    label: const Text(
+                      'Chat starten',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _brightOrange,
+                      side: BorderSide(
+                        color: _primaryOrange.withValues(alpha: 0.65),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () {
+                            HapticFeedback.lightImpact();
+                            onJoinChannel();
+                          },
+                    icon: const Icon(Icons.login),
+                    label: const Text(
+                      'Einladung einfügen',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  // -----------------------------------------------------------------
+  // TIMELINE
+  // -----------------------------------------------------------------
   Widget _buildTimeline(
     BuildContext context,
     bool isReady,
@@ -209,17 +326,32 @@ class ChatPanel extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                isReady ? Icons.mark_chat_unread_outlined : Icons.lock_clock,
-                size: 36,
-                color: isReady ? _brightOrange : MysticPalette.mist,
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: (isReady ? _brightOrange : MysticPalette.mist)
+                      .withValues(alpha: 0.10),
+                  border: Border.all(
+                    color: (isReady ? _brightOrange : MysticPalette.mist)
+                        .withValues(alpha: 0.30),
+                  ),
+                ),
+                child: Icon(
+                  isReady ? Icons.mark_chat_unread_outlined : Icons.lock_clock,
+                  size: 30,
+                  color: isReady ? _brightOrange : MysticPalette.mist,
+                ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Text(
                 isReady
                     ? 'Noch keine Nachrichten'
                     : 'Warte auf bestätigten Handshake',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 4),
@@ -238,13 +370,26 @@ class ChatPanel extends StatelessWidget {
 
     return ListView.builder(
       reverse: true,
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
       itemCount: items.length,
-      itemBuilder: (_, index) => _buildMessage(context, items[index]),
+      itemBuilder: (_, index) {
+        final message = items[index];
+        final prev = index + 1 < items.length ? items[index + 1] : null;
+        final isFirstInGroup =
+            prev == null || prev.isOutgoing != message.isOutgoing;
+        return _AnimatedMessageEntry(
+          key: ValueKey('${message.hashCode}-$index'),
+          child: _buildMessage(context, message, isFirstInGroup),
+        );
+      },
     );
   }
 
-  Widget _buildMessage(BuildContext context, ChatMessage message) {
+  Widget _buildMessage(
+    BuildContext context,
+    ChatMessage message,
+    bool isFirstInGroup,
+  ) {
     final alignment =
         message.isOutgoing ? Alignment.centerRight : Alignment.centerLeft;
     final bubbleColor = message.isOutgoing
@@ -254,62 +399,120 @@ class ChatPanel extends StatelessWidget {
         message.isOutgoing ? _brightOrange : MysticPalette.astralCyan;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+      padding: EdgeInsets.only(
+        top: isFirstInGroup ? 10 : 3,
+        bottom: 3,
+        left: 2,
+        right: 2,
+      ),
       child: Align(
         alignment: alignment,
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: MediaQuery.sizeOf(context).width * 0.78,
           ),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: bubbleColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: accentColor.withValues(alpha: 0.42)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      message.isOutgoing
-                          ? Icons.north_east_rounded
-                          : Icons.south_west_rounded,
-                      size: 14,
-                      color: accentColor,
+          child: GestureDetector(
+            onLongPress: () {
+              HapticFeedback.mediumImpact();
+              Clipboard.setData(ClipboardData(text: message.text));
+              AppDialogs.showSnackBar(
+                context,
+                message: 'Nachricht kopiert.',
+                tone: AppDialogTone.info,
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: bubbleColor,
+                borderRadius: BorderRadius.only(
+                  topLeft: const Radius.circular(16),
+                  topRight: const Radius.circular(16),
+                  bottomLeft: Radius.circular(message.isOutgoing ? 16 : 4),
+                  bottomRight: Radius.circular(message.isOutgoing ? 4 : 16),
+                ),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: 0.42),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (isFirstInGroup)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          message.isOutgoing
+                              ? Icons.north_east_rounded
+                              : Icons.south_west_rounded,
+                          size: 14,
+                          color: accentColor,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          message.isOutgoing ? 'Du' : 'Gegenstelle',
+                          style: TextStyle(
+                            color: accentColor,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      message.isOutgoing ? 'Du' : 'Gegenstelle',
-                      style: TextStyle(
-                        color: accentColor,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
+                  if (isFirstInGroup) const SizedBox(height: 6),
+                  SelectableText(
+                    message.text,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Colors.white,
+                          height: 1.35,
+                        ),
+                  ),
+                  if (controller.showTechnicalDetails) ...[
+                    const SizedBox(height: 8),
+                    Theme(
+                      data: Theme.of(context).copyWith(
+                        dividerColor: Colors.transparent,
+                      ),
+                      child: ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(
+                          'Technische Details',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: MysticPalette.mist.withValues(alpha: 0.85),
+                          ),
+                        ),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: SelectableText(
+                              message.aad,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: MysticPalette.mist,
+                                    fontSize: 10,
+                                  ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 6),
-                SelectableText(
-                  message.text,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Colors.white,
-                      ),
-                ),
-                if (controller.showTechnicalDetails) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    message.aad,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: MysticPalette.mist,
-                          fontSize: 10,
-                        ),
-                  ),
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -317,50 +520,84 @@ class ChatPanel extends StatelessWidget {
     );
   }
 
+  // -----------------------------------------------------------------
+  // EMOJI PICKER
+  // -----------------------------------------------------------------
   void _openEmojiPicker(BuildContext context) {
     controller.touchActivity();
+    HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: MysticPalette.obsidian,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => SafeArea(
         top: false,
         child: SizedBox(
-          height: 300,
-          child: EmojiPicker(
-            onEmojiSelected: (_, emoji) {
-              controller.touchActivity();
-              final current = messageController.value;
-              final text = current.text;
-              final start = current.selection.start >= 0
-                  ? current.selection.start
-                  : text.length;
-              final end = current.selection.end >= 0
-                  ? current.selection.end
-                  : text.length;
-              final updatedText = text.replaceRange(start, end, emoji.emoji);
-              final nextOffset = start + emoji.emoji.length;
-              messageController.value = TextEditingValue(
-                text: updatedText,
-                selection: TextSelection.collapsed(offset: nextOffset),
-              );
-            },
+          height: 340,
+          child: Column(
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                decoration: BoxDecoration(
+                  color: MysticPalette.mist.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Expanded(
+                child: EmojiPicker(
+                  onEmojiSelected: (_, emoji) {
+                    HapticFeedback.lightImpact();
+                    controller.touchActivity();
+                    final current = messageController.value;
+                    final text = current.text;
+                    final start = current.selection.start >= 0
+                        ? current.selection.start
+                        : text.length;
+                    final end = current.selection.end >= 0
+                        ? current.selection.end
+                        : text.length;
+                    final updatedText =
+                        text.replaceRange(start, end, emoji.emoji);
+                    final nextOffset = start + emoji.emoji.length;
+                    messageController.value = TextEditingValue(
+                      text: updatedText,
+                      selection: TextSelection.collapsed(offset: nextOffset),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
+  // -----------------------------------------------------------------
+  // COMPOSER
+  // -----------------------------------------------------------------
   Widget _buildMessageComposer(BuildContext context, bool isReady) {
     final canSend = isReady && !busy;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: MysticPalette.obsidian,
-        border: Border(
+        border: const Border(
           top: BorderSide(color: MysticPalette.slateNight, width: 1),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, -3),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
@@ -376,69 +613,70 @@ class ChatPanel extends StatelessWidget {
               onPressed: isReady ? () => _openEmojiPicker(context) : null,
             ),
             Expanded(
-              child: TextField(
+              child: _ComposerField(
                 controller: messageController,
                 enabled: canSend,
-                style: const TextStyle(color: Colors.white),
-                minLines: 1,
-                maxLines: 4,
-                textInputAction: TextInputAction.send,
-                onChanged: (_) => controller.touchActivity(),
-                onSubmitted: (_) {
+                onChanged: () => controller.touchActivity(),
+                onSubmitted: () {
                   if (canSend) {
                     controller.touchActivity();
                     onSend();
                   }
                 },
-                decoration: InputDecoration(
-                  hintText: 'Nachricht schreiben…',
-                  filled: true,
-                  fillColor: MysticPalette.slateNight,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide(
-                        color: _primaryOrange.withValues(alpha: 0.25)),
+              ),
+            ),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                IconButton(
+                  tooltip: 'Datei anhängen (bald)',
+                  icon: const Icon(
+                    Icons.attach_file,
+                    color: MysticPalette.mist,
                   ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide:
-                        const BorderSide(color: _primaryOrange, width: 1.5),
+                  onPressed: isReady
+                      ? () {
+                          HapticFeedback.selectionClick();
+                          controller.touchActivity();
+                          AppDialogs.showSnackBar(
+                            context,
+                            message: 'Datei-Anhang folgt bald.',
+                            tone: AppDialogTone.info,
+                          );
+                        }
+                      : null,
+                ),
+                Positioned(
+                  right: 4,
+                  top: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _primaryOrange,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'bald',
+                      style: TextStyle(
+                        fontSize: 8,
+                        fontWeight: FontWeight.w800,
+                        color: _onOrangeDark,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            IconButton(
-              tooltip: 'Datei anhängen',
-              icon: const Icon(Icons.attach_file, color: MysticPalette.mist),
-              onPressed: isReady
-                  ? () {
-                      controller.touchActivity();
-                      AppDialogs.showSnackBar(
-                        context,
-                        message: 'Datei-Anhang folgt bald.',
-                        tone: AppDialogTone.info,
-                      );
-                    }
-                  : null,
+              ],
             ),
             const SizedBox(width: 4),
-            IconButton.filled(
-              tooltip: 'Senden',
-              onPressed: canSend
-                  ? () {
-                      controller.touchActivity();
-                      onSend();
-                    }
-                  : null,
-              icon: const Icon(Icons.send_rounded),
-              style: IconButton.styleFrom(
-                backgroundColor: _primaryOrange,
-                foregroundColor: _onOrangeDark,
-                disabledBackgroundColor: MysticPalette.slateNight,
-                disabledForegroundColor: MysticPalette.mist,
-              ),
+            _SendButton(
+              enabled: canSend,
+              onPressed: () {
+                controller.touchActivity();
+                onSend();
+              },
             ),
           ],
         ),
@@ -446,6 +684,371 @@ class ChatPanel extends StatelessWidget {
     );
   }
 }
+
+// =====================================================================
+// HILFS-WIDGETS
+// =====================================================================
+
+class _StatusDot extends StatefulWidget {
+  final bool active;
+  final Color color;
+
+  const _StatusDot({required this.active, required this.color});
+
+  @override
+  State<_StatusDot> createState() => _StatusDotState();
+}
+
+class _StatusDotState extends State<_StatusDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    if (widget.active) {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _StatusDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      _c.repeat(reverse: true);
+    } else if (!widget.active && oldWidget.active) {
+      _c.stop();
+      _c.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final pulse = widget.active ? 0.6 + 0.4 * _c.value : 1.0;
+        return Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.color,
+            boxShadow: [
+              BoxShadow(
+                color: widget.color.withValues(alpha: 0.55 * pulse),
+                blurRadius: 6 + 4 * pulse,
+                spreadRadius: 0.5,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FeatureChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _FeatureChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: MysticPalette.slateNight,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: MysticPalette.astralCyan.withValues(alpha: 0.22),
+        ),
+        boxShadow: [
+          // Weicher Tiefenschatten
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.30),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+          // Dezenter Cyan-Glow
+          BoxShadow(
+            color: MysticPalette.astralCyan.withValues(alpha: 0.10),
+            blurRadius: 10,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: MysticPalette.astralCyan.withValues(alpha: 0.12),
+              border: Border.all(
+                color: MysticPalette.astralCyan.withValues(alpha: 0.30),
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 11,
+              color: MysticPalette.astralCyan,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+              color: MysticPalette.parchment.withValues(alpha: 0.90),
+              shadows: [
+                Shadow(
+                  color: MysticPalette.astralCyan.withValues(alpha: 0.30),
+                  blurRadius: 4,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnimatedMessageEntry extends StatefulWidget {
+  final Widget child;
+
+  const _AnimatedMessageEntry({super.key, required this.child});
+
+  @override
+  State<_AnimatedMessageEntry> createState() => _AnimatedMessageEntryState();
+}
+
+class _AnimatedMessageEntryState extends State<_AnimatedMessageEntry>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    );
+    _fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
+    _slide = Tween(
+      begin: const Offset(0, 0.12),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutCubic));
+    _c.forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(position: _slide, child: widget.child),
+    );
+  }
+}
+
+class _ComposerField extends StatefulWidget {
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback onChanged;
+  final VoidCallback onSubmitted;
+
+  const _ComposerField({
+    required this.controller,
+    required this.enabled,
+    required this.onChanged,
+    required this.onSubmitted,
+  });
+
+  @override
+  State<_ComposerField> createState() => _ComposerFieldState();
+}
+
+class _ComposerFieldState extends State<_ComposerField> {
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+    widget.controller.addListener(_onTextChange);
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    widget.controller.removeListener(_onTextChange);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() => setState(() {});
+  void _onTextChange() => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasText = widget.controller.text.isNotEmpty;
+    final len = widget.controller.text.length;
+    final focused = _focus.hasFocus;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        TextField(
+          controller: widget.controller,
+          focusNode: _focus,
+          enabled: widget.enabled,
+          style: const TextStyle(color: Colors.white),
+          minLines: 1,
+          maxLines: 4,
+          textInputAction: TextInputAction.send,
+          onChanged: (_) => widget.onChanged(),
+          onSubmitted: (_) => widget.onSubmitted(),
+          decoration: InputDecoration(
+            hintText: 'Nachricht schreiben…',
+            filled: true,
+            fillColor: MysticPalette.slateNight,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(
+                color: _primaryOrangeAlpha(0.25),
+              ),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(
+                color: _primaryOrangeAlpha(0.25),
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(24),
+              borderSide: BorderSide(
+                color: focused ? _kOrange : _primaryOrangeAlpha(0.45),
+                width: focused ? 1.6 : 1,
+              ),
+            ),
+            suffixIcon: hasText
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 16,
+                      color: _kOrangeBright.withValues(alpha: 0.7),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+        if (len > 200)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, right: 12),
+            child: Text(
+              '$len Zeichen',
+              style: TextStyle(
+                fontSize: 10,
+                color: MysticPalette.mist.withValues(alpha: 0.7),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+const Color _kOrange = Color(0xFFFF7A00);
+const Color _kOrangeBright = Color(0xFFFF9500);
+
+Color _primaryOrangeAlpha(double a) => _kOrange.withValues(alpha: a);
+
+class _SendButton extends StatefulWidget {
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  const _SendButton({required this.enabled, required this.onPressed});
+
+  @override
+  State<_SendButton> createState() => _SendButtonState();
+}
+
+class _SendButtonState extends State<_SendButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.enabled
+          ? () {
+              HapticFeedback.lightImpact();
+              widget.onPressed();
+            }
+          : null,
+      child: AnimatedScale(
+        scale: _pressed ? 0.92 : 1.0,
+        duration: const Duration(milliseconds: 100),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.enabled ? _kOrange : MysticPalette.slateNight,
+            boxShadow: widget.enabled
+                ? [
+                    BoxShadow(
+                      color: _kOrange.withValues(alpha: 0.45),
+                      blurRadius: 12,
+                      spreadRadius: 0.5,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Icon(
+            Icons.send_rounded,
+            color:
+                widget.enabled ? const Color(0xFF1A0D00) : MysticPalette.mist,
+            size: 20,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// INVITE WAITING BANNER
+// =====================================================================
 
 class InviteWaitingBanner extends StatelessWidget {
   const InviteWaitingBanner({
@@ -464,43 +1067,99 @@ class InviteWaitingBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
+    final color = isExpired ? MysticPalette.crimsonRune : _kOrangeBright;
+
+    return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Icon(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: MysticPalette.obsidian,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+          BoxShadow(
+            color: color.withValues(alpha: 0.08),
+            blurRadius: 14,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color.withValues(alpha: 0.12),
+              border: Border.all(color: color.withValues(alpha: 0.35)),
+            ),
+            child: Icon(
               isExpired ? Icons.schedule : Icons.lock_clock,
-              size: 20,
+              size: 18,
+              color: color,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                isExpired
-                    ? 'Einladung abgelaufen – erstelle eine neue für den Chat.'
-                    : 'Warte auf dein Gegenüber – Einladung ist kopiert.',
-                style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              isExpired
+                  ? 'Einladung abgelaufen – erstelle eine neue für den Chat.'
+                  : 'Warte auf dein Gegenüber – Einladung ist kopiert.',
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.3),
+            ),
+          ),
+          if (isExpired)
+            FilledButton.tonal(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                onRecreate();
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: color.withValues(alpha: 0.18),
+                foregroundColor: color,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text(
+                'Neu erstellen',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            )
+          else ...[
+            IconButton(
+              tooltip: 'Kopieren',
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                onCopy();
+              },
+              icon: Icon(Icons.copy_rounded, color: color),
+            ),
+            FilledButton.tonal(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                onShare();
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: color.withValues(alpha: 0.18),
+                foregroundColor: color,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text(
+                'Teilen',
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            if (isExpired)
-              FilledButton.tonal(
-                onPressed: onRecreate,
-                child: const Text('Neu erstellen'),
-              )
-            else ...[
-              IconButton(
-                tooltip: 'Kopieren',
-                onPressed: onCopy,
-                icon: const Icon(Icons.copy),
-              ),
-              FilledButton.tonal(
-                onPressed: onShare,
-                child: const Text('Teilen'),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }

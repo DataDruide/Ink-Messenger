@@ -19,6 +19,9 @@ dependencies:
   share_plus: ^13.3.1
   emoji_picker_flutter: ^4.4.0
 
+dependency_overrides:
+  path_provider_foundation: 2.5.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -40,6 +43,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/shadowspeak_logo.png
+    - assets/images/logo_neu.png
     - assets/images/onboarding_step_1_room.png
     - assets/images/onboarding_step_2_pins.png
     - assets/images/onboarding_step_3_launch.png

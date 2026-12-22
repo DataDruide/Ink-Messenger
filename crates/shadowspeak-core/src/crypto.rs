@@ -2,6 +2,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     ChaCha20Poly1305, Nonce,
 };
+use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
 use ml_kem::{
     kem::{Decapsulate, Encapsulate},
@@ -11,7 +12,7 @@ use rand_core::{OsRng, RngCore};
 use sha3::Sha3_256;
 use thiserror::Error;
 use x25519_dalek::{PublicKey as X25519Public, StaticSecret as X25519Secret};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 type EncapsKey1024 = <MlKem1024 as KemCore>::EncapsulationKey;
 type DecapsKey1024 = <MlKem1024 as KemCore>::DecapsulationKey;
@@ -76,7 +77,11 @@ impl HybridKeypair {
         let eph_secret = X25519Secret::random_from_rng(OsRng);
         let eph_public = X25519Public::from(&eph_secret);
         let peer_x = X25519Public::from(peer.x25519_public);
-        let mut x_shared = *eph_secret.diffie_hellman(&peer_x).as_bytes();
+        let x_shared_raw = eph_secret.diffie_hellman(&peer_x);
+        if !x_shared_raw.was_contributory() {
+            return Err(CryptoError::InvalidInput);
+        }
+        let x_shared = Zeroizing::new(*x_shared_raw.as_bytes());
 
         let ek_arr: &[u8; 1568] = peer
             .pq_encaps_bytes
@@ -84,15 +89,14 @@ impl HybridKeypair {
             .try_into()
             .map_err(|_| CryptoError::InvalidInput)?;
         let pq_ek = EncapsKey1024::from_bytes(ek_arr.into());
-        let (pq_ct, pq_ss) = pq_ek
+        let (pq_ct, mut pq_ss) = pq_ek
             .encapsulate(&mut OsRng)
             .map_err(|_| CryptoError::KdfFailed)?;
 
-        let mut pq_shared: [u8; 32] = *pq_ss.as_ref();
+        let mut pq_shared = Zeroizing::new([0u8; 32]);
+        pq_shared.copy_from_slice(pq_ss.as_slice());
+        pq_ss.as_mut_slice().zeroize();
         let session_key = derive_hybrid_session_key(&x_shared, &pq_shared)?;
-
-        x_shared.zeroize();
-        pq_shared.zeroize();
 
         Ok((
             HybridHandshakeMessage {
@@ -108,7 +112,11 @@ impl HybridKeypair {
         msg: &HybridHandshakeMessage,
     ) -> Result<SessionKey, CryptoError> {
         let peer_eph_x = X25519Public::from(msg.x25519_ephemeral_public);
-        let mut x_shared = *self.x25519_secret.diffie_hellman(&peer_eph_x).as_bytes();
+        let x_shared_raw = self.x25519_secret.diffie_hellman(&peer_eph_x);
+        if !x_shared_raw.was_contributory() {
+            return Err(CryptoError::InvalidInput);
+        }
+        let x_shared = Zeroizing::new(*x_shared_raw.as_bytes());
 
         let ct_arr: &[u8; 1568] = msg
             .pq_ciphertext
@@ -116,18 +124,15 @@ impl HybridKeypair {
             .try_into()
             .map_err(|_| CryptoError::InvalidInput)?;
         let pq_ct = Ct1024::try_from(ct_arr.as_slice()).map_err(|_| CryptoError::InvalidInput)?;
-        let pq_ss = self
+        let mut pq_ss = self
             .pq_decaps_key
             .decapsulate(&pq_ct)
             .map_err(|_| CryptoError::KdfFailed)?;
 
-        let mut pq_shared: [u8; 32] = *pq_ss.as_ref();
-        let session_key = derive_hybrid_session_key(&x_shared, &pq_shared)?;
-
-        x_shared.zeroize();
-        pq_shared.zeroize();
-
-        Ok(session_key)
+        let mut pq_shared = Zeroizing::new([0u8; 32]);
+        pq_shared.copy_from_slice(pq_ss.as_slice());
+        pq_ss.as_mut_slice().zeroize();
+        derive_hybrid_session_key(&x_shared, &pq_shared)
     }
 }
 
@@ -135,20 +140,17 @@ fn derive_hybrid_session_key(
     x25519_secret: &[u8; 32],
     pq_secret: &[u8; 32],
 ) -> Result<SessionKey, CryptoError> {
-    let mut ikm = Vec::with_capacity(64);
+    let mut ikm = Zeroizing::new(Vec::with_capacity(64));
     ikm.extend_from_slice(x25519_secret);
     ikm.extend_from_slice(pq_secret);
 
     let hk = Hkdf::<Sha3_256>::new(Some(b"shadowspeak-v0.1-hybrid-salt"), &ikm);
-    ikm.zeroize();
 
-    let mut okm = [0u8; 32];
-    hk.expand(b"shadowspeak-v0.1-session-key", &mut okm)
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(b"shadowspeak-v0.1-session-key", &mut *okm)
         .map_err(|_| CryptoError::KdfFailed)?;
 
-    let key = SessionKey(okm);
-    okm.zeroize();
-    Ok(key)
+    Ok(SessionKey(*okm))
 }
 
 pub fn derive_invite_bound_session_key(
@@ -161,39 +163,32 @@ pub fn derive_invite_bound_session_key(
         return Err(CryptoError::InvalidInput);
     }
 
-    let mut ikm = [0u8; 64];
+    let mut ikm = Zeroizing::new([0u8; 64]);
     ikm[..32].copy_from_slice(&hybrid_key.0);
     ikm[32..].copy_from_slice(invite_secret);
 
-    let hk = Hkdf::<Sha3_256>::new(Some(channel_id.as_bytes()), &ikm);
-    ikm.zeroize();
+    let hk = Hkdf::<Sha3_256>::new(Some(channel_id.as_bytes()), &ikm[..]);
+    drop(ikm);
 
     const CONTEXT: &[u8] = b"shadowspeak-v0.1-invite-bound-session";
-    let mut info = [0u8; CONTEXT.len() + 16];
+    let mut info = Zeroizing::new([0u8; CONTEXT.len() + 16]);
     info[..CONTEXT.len()].copy_from_slice(CONTEXT);
     info[CONTEXT.len()..].copy_from_slice(handshake_id);
 
-    let mut okm = [0u8; 32];
-    let expand_result = hk.expand(&info, &mut okm);
-    info.zeroize();
-    if expand_result.is_err() {
-        okm.zeroize();
-        return Err(CryptoError::KdfFailed);
-    }
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(&info[..], &mut *okm)
+        .map_err(|_| CryptoError::KdfFailed)?;
 
-    let key = SessionKey(okm);
-    okm.zeroize();
-    Ok(key)
+    Ok(SessionKey(*okm))
 }
 
 pub fn rotate_key(current: &mut SessionKey) -> Result<(), CryptoError> {
     let hk = Hkdf::<Sha3_256>::new(Some(b"shadowspeak-v0.1-ratchet"), &current.0);
-    let mut next = [0u8; 32];
-    hk.expand(b"next-chain-key", &mut next)
+    let mut next = Zeroizing::new([0u8; 32]);
+    hk.expand(b"next-chain-key", &mut *next)
         .map_err(|_| CryptoError::KdfFailed)?;
     current.0.zeroize();
-    current.0 = next;
-    next.zeroize();
+    current.0 = *next;
     Ok(())
 }
 
@@ -202,12 +197,30 @@ pub fn derive_relay_session_key(
     channel_id: &str,
 ) -> Result<SessionKey, CryptoError> {
     let hk = Hkdf::<Sha3_256>::new(Some(channel_id.as_bytes()), join_secret.as_bytes());
-    let mut okm = [0u8; 32];
-    hk.expand(b"shadowspeak-v0.1-relay-session", &mut okm)
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(b"shadowspeak-v0.1-relay-session", &mut *okm)
         .map_err(|_| CryptoError::KdfFailed)?;
-    let key = SessionKey(okm);
-    okm.zeroize();
-    Ok(key)
+    Ok(SessionKey(*okm))
+}
+
+/// Leitet einen eigenen Ed25519-Geräteschlüssel aus dem lokalen
+/// 32-Byte-Identity-Seed ab.
+///
+/// Diese Ableitung ist absichtlich unabhängig von der bisherigen
+/// Kontaktidentität, Signal-Identität und Relay-Session-Ableitung.
+pub fn derive_device_signing_key(identity_seed: &[u8]) -> Result<SigningKey, CryptoError> {
+    if identity_seed.len() != 32 {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let hk = Hkdf::<Sha3_256>::new(Some(b"shadowspeak-device-signing-v1"), identity_seed);
+
+    let mut secret = Zeroizing::new([0u8; 32]);
+
+    hk.expand(b"ed25519-private-key-v1", &mut *secret)
+        .map_err(|_| CryptoError::KdfFailed)?;
+
+    Ok(SigningKey::from_bytes(&secret))
 }
 
 pub fn encrypt_aead(
@@ -217,9 +230,9 @@ pub fn encrypt_aead(
 ) -> Result<Vec<u8>, CryptoError> {
     let cipher =
         ChaCha20Poly1305::new_from_slice(&key.0).map_err(|_| CryptoError::EncryptFailed)?;
-    let mut nonce_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let mut nonce_bytes = Zeroizing::new([0u8; 12]);
+    OsRng.fill_bytes(&mut *nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes[..]);
 
     let ct = cipher
         .encrypt(
@@ -232,9 +245,8 @@ pub fn encrypt_aead(
         .map_err(|_| CryptoError::EncryptFailed)?;
 
     let mut out = Vec::with_capacity(12 + ct.len());
-    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&nonce_bytes[..]);
     out.extend_from_slice(&ct);
-    nonce_bytes.zeroize();
     Ok(out)
 }
 

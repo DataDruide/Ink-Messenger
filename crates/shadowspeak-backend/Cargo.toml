@@ -1,0 +1,26 @@
+[package]
+name = "shadowspeak-backend"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.7", features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.8.6", default-features = false, features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "migrate",
+    "macros",
+    "uuid"
+] }
+tokio = { version = "1.0", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+base64 = "0.22"
+ed25519-dalek = "2.1"
+jsonwebtoken = "9"
+sha2 = "0.10"
+rand = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }

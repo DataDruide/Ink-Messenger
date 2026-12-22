@@ -515,25 +515,39 @@ class SignalProtocol {
       throw ArgumentError('Identity-Seed darf nicht leer sein.');
     }
     _open();
-    final seedPtr = identitySeed.toNativeUtf8();
-    final outputPtr = calloc<Uint8>(_kSignalIdentityLen);
+
+    final seedUtf8Length = utf8.encode(identitySeed).length + 1;
+    Pointer<Utf8>? seedPtr;
+    Pointer<Uint8>? outputPtr;
+
     try {
+      seedPtr = identitySeed.toNativeUtf8(allocator: calloc);
+      outputPtr = calloc<Uint8>(_kSignalIdentityLen);
+
       if (_identityPublic!(seedPtr, outputPtr, _kSignalIdentityLen) != 1) {
         throw StateError('Signal-Identität konnte nicht abgeleitet werden.');
       }
+
       return Uint8List.fromList(
         outputPtr.asTypedList(_kSignalIdentityLen),
       );
     } finally {
-      seedPtr
-          .cast<Uint8>()
-          .asTypedList(identitySeed.length + 1)
-          .fillRange(0, identitySeed.length + 1, 0);
-      outputPtr
-          .asTypedList(_kSignalIdentityLen)
-          .fillRange(0, _kSignalIdentityLen, 0);
-      calloc.free(seedPtr);
-      calloc.free(outputPtr);
+      final seed = seedPtr;
+      if (seed != null) {
+        seed
+            .cast<Uint8>()
+            .asTypedList(seedUtf8Length)
+            .fillRange(0, seedUtf8Length, 0);
+        calloc.free(seed);
+      }
+
+      final output = outputPtr;
+      if (output != null) {
+        output
+            .asTypedList(_kSignalIdentityLen)
+            .fillRange(0, _kSignalIdentityLen, 0);
+        calloc.free(output);
+      }
     }
   }
 
@@ -542,35 +556,68 @@ class SignalProtocol {
       throw ArgumentError('Identity-Seed darf nicht leer sein.');
     }
     _open();
-    final seedPtr = identitySeed.toNativeUtf8();
-    final bundlePtr = calloc<Uint8>(_kSignalBundleMax);
-    final bundleLenPtr = calloc<Uint32>();
+
+    final seedUtf8Length = utf8.encode(identitySeed).length + 1;
+    Pointer<Utf8>? seedPtr;
+    Pointer<Uint8>? bundlePtr;
+    Pointer<Uint32>? bundleLenPtr;
+    var handle = 0;
+    var ownershipTransferred = false;
+
     try {
-      final handle =
-          _create!(seedPtr, bundlePtr, _kSignalBundleMax, bundleLenPtr);
+      seedPtr = identitySeed.toNativeUtf8(allocator: calloc);
+      bundlePtr = calloc<Uint8>(_kSignalBundleMax);
+      bundleLenPtr = calloc<Uint32>();
+
+      handle = _create!(
+        seedPtr,
+        bundlePtr,
+        _kSignalBundleMax,
+        bundleLenPtr,
+      );
+
       if (handle == 0 ||
           bundleLenPtr.value == 0 ||
           bundleLenPtr.value > _kSignalBundleMax) {
         throw StateError('Signal-Sitzung konnte nicht initialisiert werden.');
       }
+
       final bundleBytes =
           Uint8List.fromList(bundlePtr.asTypedList(bundleLenPtr.value));
-      return SignalEndpoint._(
-        handle,
-        bundleBytes,
-        identityPublic(identitySeed),
-      );
+      final identity = identityPublic(identitySeed);
+      final endpoint = SignalEndpoint._(handle, bundleBytes, identity);
+
+      ownershipTransferred = true;
+      return endpoint;
     } finally {
-      seedPtr
-          .cast<Uint8>()
-          .asTypedList(identitySeed.length + 1)
-          .fillRange(0, identitySeed.length + 1, 0);
-      bundlePtr
-          .asTypedList(_kSignalBundleMax)
-          .fillRange(0, _kSignalBundleMax, 0);
-      calloc.free(seedPtr);
-      calloc.free(bundlePtr);
-      calloc.free(bundleLenPtr);
+      try {
+        if (handle != 0 && !ownershipTransferred) {
+          _free!(handle);
+        }
+      } finally {
+        final seed = seedPtr;
+        if (seed != null) {
+          seed
+              .cast<Uint8>()
+              .asTypedList(seedUtf8Length)
+              .fillRange(0, seedUtf8Length, 0);
+          calloc.free(seed);
+        }
+
+        final bundle = bundlePtr;
+        if (bundle != null) {
+          bundle
+              .asTypedList(_kSignalBundleMax)
+              .fillRange(0, _kSignalBundleMax, 0);
+          calloc.free(bundle);
+        }
+
+        final bundleLength = bundleLenPtr;
+        if (bundleLength != null) {
+          bundleLength.value = 0;
+          calloc.free(bundleLength);
+        }
+      }
     }
   }
 }
@@ -591,21 +638,37 @@ class SignalEndpoint {
     _ensureOpen();
     if (peerIdentity.length != _kSignalIdentityLen) {
       throw ArgumentError(
-          'Signal-Identität muss $_kSignalIdentityLen Bytes lang sein.');
+        'Signal-Identität muss $_kSignalIdentityLen Bytes lang sein.',
+      );
     }
-    final identityPtr = calloc<Uint8>(_kSignalIdentityLen);
+
+    Pointer<Uint8>? identityPtr;
     try {
-      identityPtr.asTypedList(_kSignalIdentityLen).setAll(0, peerIdentity);
-      if (SignalProtocol._pin!(_handle, identityPtr, _kSignalIdentityLen) !=
+      identityPtr = calloc<Uint8>(_kSignalIdentityLen);
+      final identity = identityPtr;
+      identity.asTypedList(_kSignalIdentityLen).setAll(0, peerIdentity);
+
+      if (SignalProtocol._pin!(
+            _handle,
+            identity,
+            _kSignalIdentityLen,
+          ) !=
           1) {
         throw StateError(
-            'Signal-Identität konnte nicht festgeschrieben werden.');
+          'Signal-Identität konnte nicht festgeschrieben werden.',
+        );
       }
     } finally {
-      identityPtr
-          .asTypedList(_kSignalIdentityLen)
-          .fillRange(0, _kSignalIdentityLen, 0);
-      calloc.free(identityPtr);
+      final identity = identityPtr;
+      if (identity != null) {
+        try {
+          identity
+              .asTypedList(_kSignalIdentityLen)
+              .fillRange(0, _kSignalIdentityLen, 0);
+        } finally {
+          calloc.free(identity);
+        }
+      }
     }
   }
 
@@ -617,11 +680,17 @@ class SignalEndpoint {
     if (expectedIdentity.length != _kSignalIdentityLen) {
       throw ArgumentError('Signal-Identität hat eine ungültige Länge.');
     }
-    final bundlePtr = calloc<Uint8>(peerBundle.length);
-    final identityPtr = calloc<Uint8>(_kSignalIdentityLen);
+
+    Pointer<Uint8>? bundlePtr;
+    Pointer<Uint8>? identityPtr;
+
     try {
+      bundlePtr = calloc<Uint8>(peerBundle.length);
+      identityPtr = calloc<Uint8>(_kSignalIdentityLen);
+
       bundlePtr.asTypedList(peerBundle.length).setAll(0, peerBundle);
       identityPtr.asTypedList(_kSignalIdentityLen).setAll(0, expectedIdentity);
+
       if (SignalProtocol._initiate!(
             _handle,
             bundlePtr,
@@ -633,14 +702,27 @@ class SignalEndpoint {
         throw StateError('Signal-Prekey-Bundle oder Identität ist ungültig.');
       }
     } finally {
-      bundlePtr
-          .asTypedList(peerBundle.length)
-          .fillRange(0, peerBundle.length, 0);
-      identityPtr
-          .asTypedList(_kSignalIdentityLen)
-          .fillRange(0, _kSignalIdentityLen, 0);
-      calloc.free(bundlePtr);
-      calloc.free(identityPtr);
+      final identity = identityPtr;
+      if (identity != null) {
+        try {
+          identity
+              .asTypedList(_kSignalIdentityLen)
+              .fillRange(0, _kSignalIdentityLen, 0);
+        } finally {
+          calloc.free(identity);
+        }
+      }
+
+      final bundle = bundlePtr;
+      if (bundle != null) {
+        try {
+          bundle
+              .asTypedList(peerBundle.length)
+              .fillRange(0, peerBundle.length, 0);
+        } finally {
+          calloc.free(bundle);
+        }
+      }
     }
   }
 
@@ -652,12 +734,19 @@ class SignalEndpoint {
     if (plaintext.length > _kSignalMessageMax) {
       throw ArgumentError('Signal-Klartext überschreitet das Maximum.');
     }
-    final plaintextPtr = calloc<Uint8>(plaintext.length);
+
     const capacity = _kSignalMessageMax + 2048;
-    final outputPtr = calloc<Uint8>(capacity);
-    final outputLenPtr = calloc<Uint32>();
+    Pointer<Uint8>? plaintextPtr;
+    Pointer<Uint8>? outputPtr;
+    Pointer<Uint32>? outputLenPtr;
+
     try {
+      plaintextPtr = calloc<Uint8>(plaintext.length);
+      outputPtr = calloc<Uint8>(capacity);
+      outputLenPtr = calloc<Uint32>();
+
       plaintextPtr.asTypedList(plaintext.length).setAll(0, plaintext);
+
       if (SignalProtocol._encrypt!(
             _handle,
             plaintextPtr,
@@ -669,19 +758,37 @@ class SignalEndpoint {
           1) {
         throw StateError('Signal-Nachricht konnte nicht verschlüsselt werden.');
       }
+
       final produced = outputLenPtr.value;
       if (produced == 0 || produced > capacity) {
         throw StateError('Signal-Encrypt lieferte ungültige Länge.');
       }
+
       return Uint8List.fromList(outputPtr.asTypedList(produced));
     } finally {
-      plaintextPtr
-          .asTypedList(plaintext.length)
-          .fillRange(0, plaintext.length, 0);
-      outputPtr.asTypedList(capacity).fillRange(0, capacity, 0);
-      calloc.free(plaintextPtr);
-      calloc.free(outputPtr);
-      calloc.free(outputLenPtr);
+      final outputLength = outputLenPtr;
+      if (outputLength != null) {
+        outputLength.value = 0;
+        calloc.free(outputLength);
+      }
+
+      final output = outputPtr;
+      if (output != null) {
+        try {
+          output.asTypedList(capacity).fillRange(0, capacity, 0);
+        } finally {
+          calloc.free(output);
+        }
+      }
+
+      final input = plaintextPtr;
+      if (input != null) {
+        try {
+          input.asTypedList(plaintext.length).fillRange(0, plaintext.length, 0);
+        } finally {
+          calloc.free(input);
+        }
+      }
     }
   }
 
@@ -692,13 +799,22 @@ class SignalEndpoint {
     if (ciphertext.isEmpty || ciphertext.length > _kSignalMessageMax + 2048) {
       throw ArgumentError('Signal-Chiffrat hat eine ungültige Länge.');
     }
-    final ciphertextPtr = calloc<Uint8>(ciphertext.length);
-    final plaintextPtr = calloc<Uint8>(_kSignalMessageMax);
-    final plaintextLenPtr = calloc<Uint32>();
-    final identityPtr = calloc<Uint8>(_kSignalIdentityLen);
-    final identityLenPtr = calloc<Uint32>();
+
+    Pointer<Uint8>? ciphertextPtr;
+    Pointer<Uint8>? plaintextPtr;
+    Pointer<Uint32>? plaintextLenPtr;
+    Pointer<Uint8>? identityPtr;
+    Pointer<Uint32>? identityLenPtr;
+
     try {
+      ciphertextPtr = calloc<Uint8>(ciphertext.length);
+      plaintextPtr = calloc<Uint8>(_kSignalMessageMax);
+      plaintextLenPtr = calloc<Uint32>();
+      identityPtr = calloc<Uint8>(_kSignalIdentityLen);
+      identityLenPtr = calloc<Uint32>();
+
       ciphertextPtr.asTypedList(ciphertext.length).setAll(0, ciphertext);
+
       if (SignalProtocol._decrypt!(
                 _handle,
                 ciphertextPtr,
@@ -715,39 +831,75 @@ class SignalEndpoint {
         throw StateError(
             'Signal-Nachricht konnte nicht authentifiziert werden.');
       }
+
       final produced = plaintextLenPtr.value;
-      if (produced > _kSignalMessageMax) {
+      if (produced == 0 || produced > _kSignalMessageMax) {
         throw StateError('Signal-Decrypt lieferte ungültige Länge.');
       }
+
       return (
         plaintext: Uint8List.fromList(plaintextPtr.asTypedList(produced)),
         peerIdentity:
             Uint8List.fromList(identityPtr.asTypedList(_kSignalIdentityLen)),
       );
     } finally {
-      ciphertextPtr
-          .asTypedList(ciphertext.length)
-          .fillRange(0, ciphertext.length, 0);
-      plaintextPtr
-          .asTypedList(_kSignalMessageMax)
-          .fillRange(0, _kSignalMessageMax, 0);
-      identityPtr
-          .asTypedList(_kSignalIdentityLen)
-          .fillRange(0, _kSignalIdentityLen, 0);
-      calloc.free(ciphertextPtr);
-      calloc.free(plaintextPtr);
-      calloc.free(plaintextLenPtr);
-      calloc.free(identityPtr);
-      calloc.free(identityLenPtr);
+      final identityLength = identityLenPtr;
+      if (identityLength != null) {
+        identityLength.value = 0;
+        calloc.free(identityLength);
+      }
+
+      final identity = identityPtr;
+      if (identity != null) {
+        try {
+          identity
+              .asTypedList(_kSignalIdentityLen)
+              .fillRange(0, _kSignalIdentityLen, 0);
+        } finally {
+          calloc.free(identity);
+        }
+      }
+
+      final plaintextLength = plaintextLenPtr;
+      if (plaintextLength != null) {
+        plaintextLength.value = 0;
+        calloc.free(plaintextLength);
+      }
+
+      final plaintext = plaintextPtr;
+      if (plaintext != null) {
+        try {
+          plaintext
+              .asTypedList(_kSignalMessageMax)
+              .fillRange(0, _kSignalMessageMax, 0);
+        } finally {
+          calloc.free(plaintext);
+        }
+      }
+
+      final inputCiphertext = ciphertextPtr;
+      if (inputCiphertext != null) {
+        try {
+          inputCiphertext
+              .asTypedList(ciphertext.length)
+              .fillRange(0, ciphertext.length, 0);
+        } finally {
+          calloc.free(inputCiphertext);
+        }
+      }
     }
   }
 
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    SignalProtocol._free!(_handle);
-    bundle.fillRange(0, bundle.length, 0);
-    identity.fillRange(0, identity.length, 0);
+
+    try {
+      SignalProtocol._free!(_handle);
+    } finally {
+      bundle.fillRange(0, bundle.length, 0);
+      identity.fillRange(0, identity.length, 0);
+    }
   }
 }
 
@@ -874,13 +1026,26 @@ class EphemeralChannelSession {
     if (_disposed) return;
     _disposed = true;
     _inviteConsumed = true;
+
     clearInviteSecret();
-    disposeHybridKeypair();
-    signalEndpoint?.dispose();
-    final bundle = signalBundle;
-    if (bundle != null) bundle.fillRange(0, bundle.length, 0);
-    final peerIdentity = expectedPeerIdentity;
-    if (peerIdentity != null) peerIdentity.fillRange(0, peerIdentity.length, 0);
+
+    try {
+      disposeHybridKeypair();
+    } finally {
+      try {
+        signalEndpoint?.dispose();
+      } finally {
+        final bundle = signalBundle;
+        if (bundle != null) {
+          bundle.fillRange(0, bundle.length, 0);
+        }
+
+        final peerIdentity = expectedPeerIdentity;
+        if (peerIdentity != null) {
+          peerIdentity.fillRange(0, peerIdentity.length, 0);
+        }
+      }
+    }
   }
 
   String encodeInvitePayload() {
@@ -1002,15 +1167,33 @@ class DecodedRelayFrame {
   final int? epoch;
   final Uint8List nonce;
   final Uint8List payload;
+  final void Function(DecodedRelayFrame)? _onDispose;
+  bool _disposed = false;
 
   DecodedRelayFrame({
     required this.aad,
     required this.epoch,
     required this.nonce,
     required this.payload,
-  });
+    void Function(DecodedRelayFrame)? onDispose,
+  }) : _onDispose = onDispose;
 
   String get payloadAsText => utf8.decode(payload, allowMalformed: true);
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+
+    try {
+      payload.fillRange(0, payload.length, 0);
+    } finally {
+      try {
+        nonce.fillRange(0, nonce.length, 0);
+      } finally {
+        _onDispose?.call(this);
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,10 +1212,12 @@ class EncryptedRelaySession {
 
   final EphemeralChannelSession session;
   final WebSocket? ws;
+  final void Function()? _onClosed;
   final StreamController<DecodedRelayFrame> _incomingController =
-      StreamController<DecodedRelayFrame>.broadcast();
+      StreamController<DecodedRelayFrame>();
   final Set<String> _seenFrameDigests = {};
   final Set<String> _seenControlDigests = {};
+  final Set<DecodedRelayFrame> _pendingFrames = {};
   StreamSubscription<dynamic>? _channelSubscription;
   Completer<void>? _handshakeCompleter;
   Uint8List? _handshakeId;
@@ -1043,14 +1228,20 @@ class EncryptedRelaySession {
   bool _cleanupComplete = false;
   bool _remoteClosed = false;
 
-  EncryptedRelaySession({required this.session, this.ws}) {
+  EncryptedRelaySession({
+    required this.session,
+    this.ws,
+    void Function()? onClosed,
+  }) : _onClosed = onClosed {
     final websocket = ws;
     if (websocket != null) {
       debugPrint('[EncryptedRelaySession] Abonniere WebSocket-Stream...');
       debugPrint(
           '[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
-      _channelSubscription = websocket.listen(
-        (event) => unawaited(_handleIncomingEvent(event)),
+      _channelSubscription = websocket
+          .asyncMap<void>((event) => _handleIncomingEvent(event))
+          .listen(
+        (_) {},
         onError: (Object error, StackTrace stackTrace) {
           debugPrint('[EncryptedRelaySession] onError: $error');
           _incomingController.addError(error, stackTrace);
@@ -1058,17 +1249,30 @@ class EncryptedRelaySession {
         },
         onDone: () {
           debugPrint(
-              '[EncryptedRelaySession] onDone: Verbindung geschlossen (ready=$_ready, closed=$_closed, readyState=${websocket.readyState}, closeCode=${websocket.closeCode}, closeReason=${websocket.closeReason})');
-          _remoteClosed = true;
-          _closed = true;
-          _ready = false;
-          final error = StateError(
-            'Relay-WebSocket wurde unerwartet geschlossen (readyState=${websocket.readyState}, closeCode=${websocket.closeCode}).',
+            '[EncryptedRelaySession] onDone: Verbindung geschlossen '
+            '(ready=$_ready, closed=$_closed, '
+            'readyState=${websocket.readyState}, '
+            'closeCode=${websocket.closeCode}, '
+            'closeReason=${websocket.closeReason})',
           );
-          _failHandshake(error, StackTrace.current);
+
+          _remoteClosed = true;
+
+          if (_closed) return;
+
+          final error = StateError(
+            'Relay-WebSocket wurde unerwartet geschlossen '
+            '(readyState=${websocket.readyState}, '
+            'closeCode=${websocket.closeCode}).',
+          );
+
+          _ready = false;
+
           if (!_incomingController.isClosed) {
-            _incomingController.addError(error);
+            _incomingController.addError(error, StackTrace.current);
           }
+
+          _failHandshake(error, StackTrace.current);
         },
       );
     }
@@ -1204,33 +1408,39 @@ class EncryptedRelaySession {
 
     final handshakeId = Uint8List.fromList(raw.sublist(6, 22));
     final payload = Uint8List.fromList(raw.sublist(_controlHeaderLength));
-    switch (type) {
-      case _initControl:
-        await _handleInit(handshakeId, payload);
-        break;
-      case _hostProofControl:
-        await _handlePeerProof(
-          handshakeId,
-          payload,
-          expectedType: 'host-proof',
-          responseType: _guestProofControl,
-          responseName: 'guest-proof',
-        );
-        break;
-      case _guestProofControl:
-        await _handlePeerProof(
-          handshakeId,
-          payload,
-          expectedType: 'guest-proof',
-          responseType: _finalProofControl,
-          responseName: 'final-proof',
-        );
-        break;
-      case _finalProofControl:
-        await _handleFinalProof(handshakeId, payload);
-        break;
-      default:
-        throw const FormatException('Unbekannter Handshake-Nachrichtentyp.');
+
+    try {
+      switch (type) {
+        case _initControl:
+          await _handleInit(handshakeId, payload);
+          break;
+        case _hostProofControl:
+          await _handlePeerProof(
+            handshakeId,
+            payload,
+            expectedType: 'host-proof',
+            responseType: _guestProofControl,
+            responseName: 'guest-proof',
+          );
+          break;
+        case _guestProofControl:
+          await _handlePeerProof(
+            handshakeId,
+            payload,
+            expectedType: 'guest-proof',
+            responseType: _finalProofControl,
+            responseName: 'final-proof',
+          );
+          break;
+        case _finalProofControl:
+          await _handleFinalProof(handshakeId, payload);
+          break;
+        default:
+          throw const FormatException('Unbekannter Handshake-Nachrichtentyp.');
+      }
+    } finally {
+      handshakeId.fillRange(0, handshakeId.length, 0);
+      payload.fillRange(0, payload.length, 0);
     }
   }
 
@@ -1244,7 +1454,7 @@ class EncryptedRelaySession {
     }
     final endpoint = session.signalEndpoint;
     if (endpoint == null) throw StateError('Signal-Sitzung fehlt.');
-    _handshakeId = handshakeId;
+    _handshakeId = Uint8List.fromList(handshakeId);
     _expectProof(endpoint, ciphertext, handshakeId, 'init');
     await _sendSignalProof(
       _hostProofControl,
@@ -1276,6 +1486,7 @@ class EncryptedRelaySession {
     if (endpoint == null) throw StateError('Signal-Sitzung fehlt.');
     _expectProof(endpoint, ciphertext, handshakeId, expectedType);
     await _sendSignalProof(responseType, handshakeId, endpoint, responseName);
+    if (_closed) return;
     if (responseType == _finalProofControl) _markReady();
   }
 
@@ -1390,13 +1601,17 @@ class EncryptedRelaySession {
   }
 
   void _failHandshake(Object error, [StackTrace? stackTrace]) {
-    if (_ready || _closed) return;
+    if (_closed) return;
+
+    final wasReady = _ready;
+    _ready = false;
+
     final completer = _handshakeCompleter;
-    if (completer != null && !completer.isCompleted) {
+    if (!wasReady && completer != null && !completer.isCompleted) {
       completer.completeError(error, stackTrace);
     }
-    _closed = true;
-    session.dispose();
+
+    unawaited(close());
   }
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
@@ -1430,6 +1645,39 @@ class EncryptedRelaySession {
     return frame;
   }
 
+  void _disposePendingFrames() {
+    final pending = _pendingFrames.toList(growable: false);
+    for (final frame in pending) {
+      frame.dispose();
+    }
+  }
+
+  void _emitApplicationFrame(Uint8List plaintext) {
+    late final DecodedRelayFrame frame;
+    frame = DecodedRelayFrame(
+      aad: session.channelId,
+      epoch: _frameCounter,
+      nonce: Uint8List(0),
+      payload: plaintext,
+      onDispose: (disposedFrame) {
+        _pendingFrames.remove(disposedFrame);
+      },
+    );
+
+    _pendingFrames.add(frame);
+
+    try {
+      if (_closed || _incomingController.isClosed) {
+        frame.dispose();
+        return;
+      }
+      _incomingController.add(frame);
+    } catch (_) {
+      frame.dispose();
+      rethrow;
+    }
+  }
+
   void _handleApplicationFrame(Uint8List raw) {
     if (!_ready || raw.length < 8) return;
     final length = ByteData.sublistView(raw).getUint32(4, Endian.big);
@@ -1450,6 +1698,7 @@ class EncryptedRelaySession {
       return;
     }
     try {
+      var plaintextTransferred = false;
       final result = endpoint.decrypt(ciphertext);
       try {
         final expectedIdentity = session.expectedPeerIdentity;
@@ -1461,15 +1710,12 @@ class EncryptedRelaySession {
         if (_seenFrameDigests.length > _kMaxSeenDigests) {
           _seenFrameDigests.remove(_seenFrameDigests.first);
         }
-        _incomingController.add(
-          DecodedRelayFrame(
-            aad: session.channelId,
-            epoch: _frameCounter,
-            nonce: Uint8List(0),
-            payload: result.plaintext,
-          ),
-        );
+        _emitApplicationFrame(result.plaintext);
+        plaintextTransferred = true;
       } finally {
+        if (!plaintextTransferred) {
+          result.plaintext.fillRange(0, result.plaintext.length, 0);
+        }
         result.peerIdentity.fillRange(0, result.peerIdentity.length, 0);
       }
     } catch (error, stackTrace) {
@@ -1523,6 +1769,7 @@ class EncryptedRelaySession {
     if (_cleanupComplete) return;
     _closed = true;
     _ready = false;
+    _disposePendingFrames();
     final completer = _handshakeCompleter;
     if (completer != null && !completer.isCompleted) {
       completer.completeError(
@@ -1537,10 +1784,18 @@ class EncryptedRelaySession {
         await ws?.close();
       } catch (_) {
       } finally {
-        session.dispose();
-        _cleanupComplete = true;
-        if (!_incomingController.isClosed) {
-          await _incomingController.close();
+        try {
+          session.dispose();
+        } finally {
+          _cleanupComplete = true;
+          try {
+            _onClosed?.call();
+          } catch (error) {
+            debugPrint('[EncryptedRelaySession] onClosed-Fehler: $error');
+          }
+          if (!_incomingController.isClosed) {
+            unawaited(_incomingController.close());
+          }
         }
       }
     }
@@ -1782,6 +2037,11 @@ class RelayClient {
     return EncryptedRelaySession(
       session: session,
       ws: ws,
+      onClosed: () {
+        if (identical(_activeSessions[session.channelId], session)) {
+          _activeSessions.remove(session.channelId);
+        }
+      },
     );
   }
 }

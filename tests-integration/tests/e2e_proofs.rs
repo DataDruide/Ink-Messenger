@@ -56,7 +56,10 @@ fn e2e_hybrid_session_and_decoy_wipe() {
     rotate_key(&mut b_key).unwrap();
     assert_eq!(a_key.0, b_key.0);
 
-    assert_eq!(vault.unlock("0000").unwrap(), UnlockOutcome::DecoyTriggered);
+    assert!(matches!(
+        vault.unlock("0000").unwrap(),
+        UnlockOutcome::DecoyTriggered
+    ));
     assert!(!vault.exists());
 
     let _ = fs::remove_dir_all(&dir);

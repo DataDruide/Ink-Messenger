@@ -1,12 +1,18 @@
 {
-	email {$ACME_EMAIL}
+    email {$ACME_EMAIL}
 }
 
 {$RELAY_DOMAIN} {
-	encode zstd gzip
-	reverse_proxy relay:8080 {
-		health_uri /healthz
-		health_interval 10s
-		health_timeout 2s
-	}
+    handle /metrics {
+        respond 404
+    }
+
+    handle {
+        encode zstd gzip
+        reverse_proxy relay:8080 {
+            health_uri /healthz
+            health_interval 10s
+            health_timeout 2s
+        }
+    }
 }

@@ -12,12 +12,17 @@ use tokio_tungstenite::{
 
 use shadowspeak_relay::{app_router, RelayState};
 
+const METRICS_TOKEN: &str = "integration-test-metrics-token-with-more-than-32-bytes";
+
 #[tokio::test]
 async fn expired_channel_closes_connections_and_rejects_reconnects() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
 
-    let app: Router = app_router(RelayState::new());
+    let state = RelayState::new()
+        .with_metrics_token(METRICS_TOKEN.to_owned())
+        .unwrap();
+    let app: Router = app_router(state);
 
     let server = tokio::spawn(async move {
         axum::serve(
@@ -47,6 +52,20 @@ async fn expired_channel_closes_connections_and_rejects_reconnects() {
 
     assert_eq!(channel["ttl_seconds"].as_u64(), Some(5));
 
+    let metrics_url = format!("{}/metrics", base_url);
+    let metrics_response = http
+        .get(&metrics_url)
+        .bearer_auth(METRICS_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(metrics_response.status(), StatusCode::OK);
+
+    let metrics: Value = metrics_response.json().await.unwrap();
+    assert_eq!(metrics["active_channels"].as_u64(), Some(1));
+    assert_eq!(metrics["channels_created"].as_u64(), Some(1));
+    assert_eq!(metrics["channels_expired"].as_u64(), Some(0));
+
     let ws_url = format!("{}/ws/{}", ws_base, channel_id);
     let mut request = ws_url.clone().into_client_request().unwrap();
 
@@ -72,6 +91,28 @@ async fn expired_channel_closes_connections_and_rejects_reconnects() {
         "Die bestehende Verbindung wurde nach TTL-Ablauf nicht geschlossen"
     );
 
+    let metrics_response = http
+        .get(&metrics_url)
+        .bearer_auth(METRICS_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(metrics_response.status(), StatusCode::OK);
+
+    let metrics: Value = metrics_response.json().await.unwrap();
+    assert_eq!(
+        metrics["active_channels"].as_u64(),
+        Some(0),
+        "Ein abgelaufener Channel darf ohne Sweeper nicht mehr aktiv erscheinen"
+    );
+    assert_eq!(
+        metrics["channels_expired"].as_u64(),
+        Some(0),
+        "Die reine Statistikabfrage darf den Channel nicht entfernen"
+    );
+
+    println!("OK: TTL-abgelaufener Channel wird auch ohne Sweeper nicht mehr als aktiv gezählt.");
+
     let mut reconnect_request = ws_url.into_client_request().unwrap();
 
     reconnect_request
@@ -89,6 +130,24 @@ async fn expired_channel_closes_connections_and_rejects_reconnects() {
         Ok(_) => panic!("Verbindung zu abgelaufenem Channel wurde akzeptiert"),
         Err(error) => panic!("Unerwarteter Verbindungsfehler: {error}"),
     }
+
+    let metrics_response = http
+        .get(&metrics_url)
+        .bearer_auth(METRICS_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(metrics_response.status(), StatusCode::OK);
+
+    let metrics: Value = metrics_response.json().await.unwrap();
+    assert_eq!(metrics["active_channels"].as_u64(), Some(0));
+    assert_eq!(
+        metrics["channels_expired"].as_u64(),
+        Some(1),
+        "Der abgelaufene Channel muss bei der Reconnect-Prüfung genau einmal entfernt werden"
+    );
+
+    println!("OK: Reconnect auf abgelaufenen Channel abgelehnt und Bereinigung einmalig gezählt.");
 
     server.abort();
 }

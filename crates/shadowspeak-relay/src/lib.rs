@@ -15,7 +15,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -54,6 +54,22 @@ struct RelayMetrics {
     channels_closed_manual: AtomicU64,
     frames_forwarded: AtomicU64,
     rejected_requests: AtomicU64,
+    active_connections: AtomicUsize,
+}
+
+struct ConnectionLease {
+    channel_active_connections: Arc<AtomicUsize>,
+    metrics: Arc<RelayMetrics>,
+}
+
+impl Drop for ConnectionLease {
+    fn drop(&mut self) {
+        self.channel_active_connections
+            .fetch_sub(1, Ordering::SeqCst);
+        self.metrics
+            .active_connections
+            .fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 struct CreateRateWindow {
@@ -70,10 +86,13 @@ struct RateSaltState {
 pub struct RelayState {
     channels: Arc<RwLock<HashMap<String, EphemeralChannel>>>,
     metrics: Arc<RelayMetrics>,
+    shutting_down: Arc<AtomicBool>,
     create_rate_limits: Arc<Mutex<HashMap<u64, CreateRateWindow>>>,
     auth_fail_limits: Arc<Mutex<HashMap<u64, CreateRateWindow>>>,
     rate_salt: Arc<Mutex<RateSaltState>>,
     trust_proxy_headers: bool,
+    metrics_token: Option<Arc<Zeroizing<String>>>,
+    started_at: Instant,
 }
 
 const AUTH_FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -97,6 +116,7 @@ impl RelayState {
         Self {
             channels: Arc::new(RwLock::new(HashMap::new())),
             metrics: Arc::new(RelayMetrics::default()),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             create_rate_limits: Arc::new(Mutex::new(HashMap::new())),
             auth_fail_limits: Arc::new(Mutex::new(HashMap::new())),
             rate_salt: Arc::new(Mutex::new(RateSaltState {
@@ -104,7 +124,18 @@ impl RelayState {
                 rotated_at: Instant::now(),
             })),
             trust_proxy_headers,
+            metrics_token: None,
+            started_at: Instant::now(),
         }
+    }
+
+    pub fn with_metrics_token(mut self, token: String) -> Result<Self, &'static str> {
+        if token.len() < 32 {
+            return Err("SHADOWSPEAK_RELAY_METRICS_TOKEN must contain at least 32 bytes");
+        }
+
+        self.metrics_token = Some(Arc::new(Zeroizing::new(token)));
+        Ok(self)
     }
 
     async fn bucket_key(&self, ip: IpAddr, now: Instant) -> u64 {
@@ -177,18 +208,47 @@ impl RelayState {
     }
 
     pub async fn active_channel_count(&self) -> usize {
-        self.channels.read().await.len()
+        let now = Instant::now();
+        self.channels
+            .read()
+            .await
+            .values()
+            .filter(|channel| channel.expires_at > now)
+            .count()
     }
 
-    pub fn spawn_sweeper(&self, interval_duration: Duration) {
+    pub async fn begin_shutdown(&self) -> usize {
+        let mut map = self.channels.write().await;
+
+        self.shutting_down.store(true, Ordering::Release);
+
+        let channels: Vec<EphemeralChannel> = map.drain().map(|(_, channel)| channel).collect();
+
+        for channel in &channels {
+            let _ = channel.close_tx.send(true);
+        }
+
+        channels.len()
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
+    pub fn spawn_sweeper(&self, interval_duration: Duration) -> tokio::task::JoinHandle<()> {
         let state = self.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(interval_duration);
             loop {
                 interval.tick().await;
+
+                if state.is_shutting_down() {
+                    break;
+                }
+
                 state.purge_expired().await;
             }
-        });
+        })
     }
 
     pub async fn purge_expired(&self) -> u64 {
@@ -242,11 +302,13 @@ where
 #[derive(Serialize, Deserialize, Debug)]
 pub struct StatsResponse {
     pub active_channels: usize,
+    pub active_connections: usize,
     pub channels_created: u64,
     pub channels_expired: u64,
     pub channels_closed_manual: u64,
     pub frames_forwarded: u64,
     pub rejected_requests: u64,
+    pub uptime_seconds: u64,
 }
 
 pub fn app_router(state: RelayState) -> Router {
@@ -255,12 +317,52 @@ pub fn app_router(state: RelayState) -> Router {
         .route("/channels/:id/close", post(close_channel))
         .route("/ws/:id", get(ws_handler))
         .route("/healthz", get(health_check))
+        .route("/metrics", get(metrics_handler))
         .layer(DefaultBodyLimit::max(1024))
         .with_state(state)
 }
 
 async fn health_check() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+async fn metrics_handler(
+    State(state): State<RelayState>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let Some(expected_token) = state.metrics_token.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let Some(provided_token) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if expected_token
+        .as_bytes()
+        .ct_eq(provided_token.as_bytes())
+        .unwrap_u8()
+        != 1
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let stats = StatsResponse {
+        active_channels: state.active_channel_count().await,
+        active_connections: state.metrics.active_connections.load(Ordering::Relaxed),
+        channels_created: state.metrics.channels_created.load(Ordering::Relaxed),
+        channels_expired: state.metrics.channels_expired.load(Ordering::Relaxed),
+        channels_closed_manual: state.metrics.channels_closed_manual.load(Ordering::Relaxed),
+        frames_forwarded: state.metrics.frames_forwarded.load(Ordering::Relaxed),
+        rejected_requests: state.metrics.rejected_requests.load(Ordering::Relaxed),
+        uptime_seconds: state.started_at.elapsed().as_secs(),
+    };
+
+    Json(stats).into_response()
 }
 
 fn request_client_ip(
@@ -272,12 +374,12 @@ fn request_client_ip(
         if let Some(ip) = headers
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
             .and_then(|value| value.trim().parse::<IpAddr>().ok())
         {
             return ip;
         }
     }
+
     connect_info
         .map(|ConnectInfo(address)| address.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
@@ -367,7 +469,7 @@ async fn insert_channel_if_capacity(
 ) -> bool {
     let mut map = state.channels.write().await;
 
-    if map.len() >= MAX_CHANNELS {
+    if state.shutting_down.load(Ordering::Acquire) || map.len() >= MAX_CHANNELS {
         return false;
     }
 
@@ -470,6 +572,7 @@ async fn ws_handler(
         let now = Instant::now();
 
         match map.get(&channel_id) {
+            _ if state.shutting_down.load(Ordering::Acquire) => (None, false),
             Some(ch) if now >= ch.expires_at => {
                 map.remove(&channel_id);
                 state
@@ -483,6 +586,10 @@ async fn ws_handler(
                 if ch.active_connections.load(Ordering::SeqCst) < MAX_CONNECTIONS_PER_CHANNEL =>
             {
                 ch.active_connections.fetch_add(1, Ordering::SeqCst);
+                state
+                    .metrics
+                    .active_connections
+                    .fetch_add(1, Ordering::SeqCst);
                 (Some(ch.clone()), false)
             }
             Some(_) => (None, false),
@@ -507,22 +614,31 @@ async fn ws_handler(
         };
     };
 
-    let failed_upgrade_counter = channel.active_connections.clone();
+    let connection_lease = Arc::new(ConnectionLease {
+        channel_active_connections: channel.active_connections.clone(),
+        metrics: state.metrics.clone(),
+    });
+    let failed_upgrade_lease = Arc::clone(&connection_lease);
 
     ws.protocols(["shadow-v1"])
         .max_message_size(MAX_PAYLOAD_BYTES + 1)
         .on_failed_upgrade(move |_error| {
-            failed_upgrade_counter.fetch_sub(1, Ordering::SeqCst);
+            drop(failed_upgrade_lease);
         })
-        .on_upgrade(move |socket| handle_socket(socket, channel, state))
+        .on_upgrade(move |socket| handle_socket(socket, channel, state, connection_lease))
 }
 
-async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: RelayState) {
+async fn handle_socket(
+    socket: WebSocket,
+    channel: EphemeralChannel,
+    state: RelayState,
+    _connection_lease: Arc<ConnectionLease>,
+) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
     let mut rx = channel.tx.subscribe();
     let tx = channel.tx.clone();
     let expires_at = channel.expires_at;
-    let active_connections = channel.active_connections.clone();
+    let shutdown_flag = state.shutting_down.clone();
     let mut channel_close_rx = channel.close_tx.subscribe();
     let frame_window_start = channel.frame_window_start.clone();
     let frame_window_count = channel.frame_window_count.clone();
@@ -531,10 +647,15 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     let mut send_task = tokio::spawn(async move {
         loop {
             if *channel_close_rx.borrow() {
+                let (code, reason) = if shutdown_flag.load(Ordering::Acquire) {
+                    (1001, "server_shutdown")
+                } else {
+                    (1000, "channel_closed")
+                };
                 let _ = ws_sender
                     .send(Message::Close(Some(CloseFrame {
-                        code: 1000,
-                        reason: "channel_closed".into(),
+                        code,
+                        reason: reason.into(),
                     })))
                     .await;
                 let _ = ws_sender.close().await;
@@ -581,9 +702,14 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
                 }
                 _ = channel_close_rx.changed() => {
                     if *channel_close_rx.borrow() {
+                        let (code, reason) = if shutdown_flag.load(Ordering::Acquire) {
+                            (1001, "server_shutdown")
+                        } else {
+                            (1000, "channel_closed")
+                        };
                         let _ = ws_sender.send(Message::Close(Some(CloseFrame {
-                            code: 1000,
-                            reason: "channel_closed".into(),
+                            code,
+                            reason: reason.into(),
                         }))).await;
                     }
                     let _ = ws_sender.close().await;
@@ -681,12 +807,63 @@ async fn handle_socket(socket: WebSocket, channel: EphemeralChannel, state: Rela
     };
 
     eprintln!("[relay] WebSocket beendet: {}", reason);
-    active_connections.fetch_sub(1, Ordering::SeqCst);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_rejects_new_channels_and_closes_existing_channels() {
+        let state = RelayState::new();
+        let channel = test_channel();
+        let close_rx = channel.close_tx.subscribe();
+
+        {
+            let mut map = state.channels.write().await;
+            map.insert("existing".to_string(), channel);
+        }
+
+        assert_eq!(state.begin_shutdown().await, 1);
+        assert!(state.is_shutting_down());
+        assert!(*close_rx.borrow());
+
+        assert!(
+            !insert_channel_if_capacity(&state, "after-shutdown".to_string(), test_channel()).await
+        );
+
+        assert!(state.channels.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn repeated_shutdown_is_safe() {
+        let state = RelayState::new();
+
+        assert_eq!(state.begin_shutdown().await, 0);
+        assert_eq!(state.begin_shutdown().await, 0);
+        assert!(state.is_shutting_down());
+    }
+
+    #[test]
+    fn connection_lease_releases_both_connection_counters() {
+        let channel_connections = Arc::new(AtomicUsize::new(1));
+        let metrics = Arc::new(RelayMetrics::default());
+        metrics.active_connections.store(1, Ordering::SeqCst);
+
+        let lease = Arc::new(ConnectionLease {
+            channel_active_connections: Arc::clone(&channel_connections),
+            metrics: Arc::clone(&metrics),
+        });
+
+        let failed_upgrade_lease = Arc::clone(&lease);
+        drop(failed_upgrade_lease);
+        assert_eq!(channel_connections.load(Ordering::SeqCst), 1);
+        assert_eq!(metrics.active_connections.load(Ordering::SeqCst), 1);
+
+        drop(lease);
+        assert_eq!(channel_connections.load(Ordering::SeqCst), 0);
+        assert_eq!(metrics.active_connections.load(Ordering::SeqCst), 0);
+    }
 
     #[tokio::test]
     async fn channel_creation_limit_is_enforced_per_ip() {
@@ -718,22 +895,48 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_client_ip_is_used_only_when_proxy_is_trusted() {
+    fn forwarded_client_ip_requires_one_valid_ip_and_a_trusted_proxy() {
+        let peer = ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)));
+        let expected = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5));
+        let fallback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "203.0.113.5".parse().unwrap());
-        let peer = ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)));
 
-        assert_eq!(
-            request_client_ip(&headers, Some(peer), true),
-            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5))
-        );
+        assert_eq!(request_client_ip(&headers, Some(peer), true), expected);
+
         assert_eq!(
             request_client_ip(
                 &headers,
                 Some(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)))),
                 false,
             ),
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
+            fallback
+        );
+
+        headers.insert(
+            "x-forwarded-for",
+            "203.0.113.5, 198.51.100.10".parse().unwrap(),
+        );
+
+        assert_eq!(
+            request_client_ip(
+                &headers,
+                Some(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)))),
+                true,
+            ),
+            fallback
+        );
+
+        headers.insert("x-forwarded-for", "not-an-ip".parse().unwrap());
+
+        assert_eq!(
+            request_client_ip(
+                &headers,
+                Some(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8080)))),
+                true,
+            ),
+            fallback
         );
     }
 
@@ -857,6 +1060,58 @@ mod tests {
             frame_window_start: Arc::new(tokio::sync::Mutex::new(now)),
             frame_window_count: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    #[tokio::test]
+    async fn expired_channels_are_not_counted_before_sweeper_purges_them() {
+        let state = RelayState::new();
+
+        let mut expired_channel = test_channel();
+        expired_channel.expires_at = Instant::now() - Duration::from_secs(1);
+
+        {
+            let mut map = state.channels.write().await;
+            map.insert("expired".to_string(), expired_channel);
+            map.insert("active".to_string(), test_channel());
+        }
+
+        assert_eq!(
+            state.active_channel_count().await,
+            1,
+            "Ein abgelaufener Channel darf nicht als aktiv gezählt werden"
+        );
+
+        assert_eq!(
+            state.metrics.channels_expired.load(Ordering::Relaxed),
+            0,
+            "Monitoring allein darf den Bereinigungszähler nicht verändern"
+        );
+    }
+
+    #[tokio::test]
+    async fn purge_expired_removes_channels_and_counts_them_exactly_once() {
+        let state = RelayState::new();
+
+        let mut expired_channel = test_channel();
+        expired_channel.expires_at = Instant::now() - Duration::from_secs(1);
+
+        {
+            let mut map = state.channels.write().await;
+            map.insert("expired".to_string(), expired_channel);
+            map.insert("active".to_string(), test_channel());
+        }
+
+        assert_eq!(state.purge_expired().await, 1);
+        assert_eq!(state.active_channel_count().await, 1);
+        assert_eq!(state.metrics.channels_expired.load(Ordering::Relaxed), 1);
+
+        assert_eq!(
+            state.purge_expired().await,
+            0,
+            "Ein bereits entfernter Channel darf nicht erneut gezählt werden"
+        );
+
+        assert_eq!(state.metrics.channels_expired.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]

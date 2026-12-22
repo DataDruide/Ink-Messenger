@@ -7,18 +7,18 @@ edition = "2021"
 argon2 = "0.5"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core", "zeroize"] }
 futures-executor = "0.3"
 hkdf = "0.12"
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "ed4fb2a9f2d5b531db2bc16ecf047533aad185f1" }
-ml-kem = "0.2"
+ml-kem = { version = "0.2", features = ["zeroize"] }
 rand = "0.9.4"
 rand_core = { version = "0.6", features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha3 = "0.10"
 thiserror = "1.0"
-x25519-dalek = { version = "2.0", features = ["static_secrets", "getrandom"] }
+x25519-dalek = { version = "2.0", features = ["static_secrets", "getrandom", "zeroize"] }
 zeroize = { version = "1.8", features = ["derive", "alloc"] }
 
 [lib]

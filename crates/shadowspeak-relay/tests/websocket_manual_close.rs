@@ -12,6 +12,75 @@ use tokio_tungstenite::{
 use shadowspeak_relay::{app_router, RelayState};
 
 #[tokio::test]
+async fn server_shutdown_sends_websocket_close_code_1001() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let state = RelayState::new();
+    let app: Router = app_router(state.clone());
+
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    let http = reqwest::Client::new();
+
+    let response = http
+        .post(format!("http://{}/channels", addr))
+        .json(&serde_json::json!({ "ttl_seconds": 60 }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let channel: Value = response.json().await.unwrap();
+    let channel_id = channel["channel_id"].as_str().unwrap();
+    let secret = channel["join_secret"].as_str().unwrap();
+
+    let ws_url = format!("ws://{}/ws/{}", addr, channel_id);
+    let mut request = ws_url.into_client_request().unwrap();
+
+    request
+        .headers_mut()
+        .insert("x-shadow-secret", HeaderValue::from_str(secret).unwrap());
+
+    let (mut client, _) = connect_async(request).await.unwrap();
+
+    let closed_channels = state.begin_shutdown().await;
+    assert_eq!(closed_channels, 1);
+
+    let message = timeout(Duration::from_secs(2), client.next())
+        .await
+        .expect("WebSocket wurde beim Shutdown nicht geschlossen")
+        .expect("WebSocket-Verbindung wurde unerwartet beendet")
+        .expect("WebSocket-Fehler beim Shutdown");
+
+    match message {
+        Message::Close(Some(frame)) => {
+            assert_eq!(u16::from(frame.code), 1001);
+            assert_eq!(frame.reason, "server_shutdown");
+        }
+        other => panic!("Erwarteter Close-Frame 1001, erhalten: {:?}", other),
+    }
+
+    let rejected = http
+        .post(format!("http://{}/channels", addr))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    server.abort();
+}
+
+#[tokio::test]
 async fn manual_channel_close_terminates_all_clients() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

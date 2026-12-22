@@ -384,36 +384,77 @@ class _ScoreCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final clamped = score.clamp(0, 100);
+
     return Semantics(
-      label: 'Sicherheits-Score: $score von 100, $label',
-      child: Card(
+      label: 'Sicherheits-Score: $clamped von 100, $label',
+      liveRegion: true,
+      child: Container(
+        decoration: BoxDecoration(
+          color: MysticPalette.obsidian,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: color.withValues(alpha: 0.28),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: color.withValues(alpha: 0.10),
+              blurRadius: 18,
+              spreadRadius: 0.5,
+            ),
+          ],
+        ),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Kopfzeile
               Row(
                 children: [
-                  const Icon(
-                    Icons.security_rounded,
-                    color: MysticPalette.emberGold,
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: MysticPalette.emberGold.withValues(alpha: 0.12),
+                      border: Border.all(
+                        color: MysticPalette.emberGold.withValues(alpha: 0.30),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.security_rounded,
+                      color: MysticPalette.emberGold,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Sicherheits-Score',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'Sicherheits-Score',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const Spacer(),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 4,
+                      vertical: 5,
                     ),
                     decoration: BoxDecoration(
                       color: color.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: color.withValues(alpha: 0.4),
+                        color: color.withValues(alpha: 0.45),
                       ),
                     ),
                     child: Text(
@@ -422,46 +463,96 @@ class _ScoreCard extends StatelessWidget {
                         color: color,
                         fontWeight: FontWeight.w700,
                         fontSize: 12,
+                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '$score',
-                    style: TextStyle(
-                      fontSize: 36,
-                      fontWeight: FontWeight.w800,
-                      color: color,
-                      height: 1,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '/ 100',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: MysticPalette.parchment.withValues(alpha: 0.6),
+
+              const SizedBox(height: 16),
+
+              // Score + Fortschritt animiert
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: clamped.toDouble()),
+                duration: const Duration(milliseconds: 700),
+                curve: Curves.easeOutCubic,
+                builder: (context, animated, _) {
+                  final value = animated.round();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '$value',
+                            style: TextStyle(
+                              fontSize: 40,
+                              fontWeight: FontWeight.w800,
+                              color: color,
+                              height: 1,
+                              shadows: [
+                                Shadow(
+                                  color: color.withValues(alpha: 0.35),
+                                  blurRadius: 10,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 5),
+                            child: Text(
+                              '/ 100',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: MysticPalette.parchment
+                                    .withValues(alpha: 0.6),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: score / 100,
-                  minHeight: 6,
-                  backgroundColor: MysticPalette.obsidian,
-                  valueColor: AlwaysStoppedAnimation<Color>(color),
-                ),
+                      const SizedBox(height: 12),
+                      // Fortschrittsbalken
+                      Stack(
+                        children: [
+                          Container(
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: MysticPalette.abyss,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          FractionallySizedBox(
+                            widthFactor: (animated / 100).clamp(0.0, 1.0),
+                            child: Container(
+                              height: 8,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    color.withValues(alpha: 0.7),
+                                    color,
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: color.withValues(alpha: 0.45),
+                                    blurRadius: 8,
+                                    spreadRadius: 0.5,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),

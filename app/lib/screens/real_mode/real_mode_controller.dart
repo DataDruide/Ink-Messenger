@@ -154,14 +154,18 @@ class RealModeController extends ChangeNotifier {
   Future<void> _initRealContacts() async {
     try {
       await _contactStore.unlockForRealMode();
+      if (_disposed) return;
       var seed = await PrivacyBridge.loadIdentitySeed();
+      if (_disposed) return;
       seed ??= await PrivacyBridge.createIdentitySeed();
+      if (_disposed) return;
       _contactStore.setIdentitySeed(seed);
       contactsReady = true;
     } catch (_) {
+      if (_disposed) return;
       contactsReady = false;
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   @override
@@ -215,11 +219,13 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<void> loadScreenSaverVerifier() async {
+    if (_disposed) return;
     isLoadingVerifier = true;
     screenSaverLoadError = null;
     notifyListeners();
     try {
       final verifier = await _controller.loadScreenSaverVerifier();
+      if (_disposed) return;
       if (verifier != null && verifier.isEmpty) {
         throw StateError('Verifier leer');
       }
@@ -229,10 +235,11 @@ class RealModeController extends ChangeNotifier {
       screenSaverLoadError = null;
       _scheduleScreenSaver();
     } catch (e) {
+      if (_disposed) return;
       isLoadingVerifier = false;
       screenSaverLoadError = 'Fehler: $e';
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> saveScreenSaverPassword() async {
@@ -261,10 +268,12 @@ class RealModeController extends ChangeNotifier {
     } catch (e) {
       screenSaverError = 'Fehler: $e';
     } finally {
-      screenSaverPasswordController.clear();
-      screenSaverConfirmationController.clear();
-      isSavingScreenSaver = false;
-      notifyListeners();
+      if (!_disposed) {
+        screenSaverPasswordController.clear();
+        screenSaverConfirmationController.clear();
+        isSavingScreenSaver = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -288,9 +297,11 @@ class RealModeController extends ChangeNotifier {
     } catch (e) {
       screenSaverError = 'Fehler: $e';
     } finally {
-      screenSaverUnlockController.clear();
-      isVerifyingScreenSaver = false;
-      notifyListeners();
+      if (!_disposed) {
+        screenSaverUnlockController.clear();
+        isVerifyingScreenSaver = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -313,32 +324,6 @@ class RealModeController extends ChangeNotifier {
         : _findContact(forContactId);
     debugPrint(
         '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
-
-    if (contact == null) {
-      final manualContacts = _contactStore.contacts
-          .where((c) => c.signalIdentityKey.isEmpty)
-          .toList();
-      debugPrint(
-          '[openChannel] Kein verifizierter Kontakt. Manuelle Kontakte: ${manualContacts.length}');
-      if (manualContacts.isNotEmpty) {
-        final manual = manualContacts.first;
-        // Gültigen Signal-Identity-Key aus einem Seed ableiten
-        final seedForContact = _contactStore.identitySeed ?? 'test-seed';
-        final validKeyBytes = SignalProtocol.identityPublic(seedForContact);
-        final validKeyHex = validKeyBytes
-            .map((b) => b.toRadixString(16).padLeft(2, '0'))
-            .join()
-            .toUpperCase();
-        final updated = manual.copyWith(
-          signalIdentityKey: validKeyHex,
-          verified: true,
-        );
-        await _contactStore.addManualContact(updated);
-        contact = updated;
-        debugPrint(
-            '[openChannel] TEST-MODUS: Zufälliger Signal-Key generiert für ${manual.alias}');
-      }
-    }
 
     if (contact == null) {
       debugPrint('[openChannel] ABBRUCH: contact ist null');
@@ -384,6 +369,13 @@ class RealModeController extends ChangeNotifier {
         identitySeed: seed,
         expectedPeerIdentity: _signalBytes(contact),
       );
+
+      if (_disposed) {
+        session.dispose();
+        _relay.forgetSession(session.channelId);
+        return;
+      }
+
       debugPrint(
           '[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
       final chatInvite = session.encodeInvitePayload();
@@ -417,33 +409,81 @@ class RealModeController extends ChangeNotifier {
         );
       }
     } finally {
-      busy = false;
-      notifyListeners();
+      if (!_disposed) {
+        busy = false;
+        notifyListeners();
+      }
     }
   }
 
   Future<void> _attachSession(EphemeralChannelSession session) async {
     await _shutdownSession();
-    if (_disposed) return;
+
+    if (_disposed) {
+      session.dispose();
+      return;
+    }
+
     debugPrint(
         '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
-    final enc = await _relay.openEncryptedSession(session);
+
+    final EncryptedRelaySession enc;
+    try {
+      enc = await _relay.openEncryptedSession(session);
+    } catch (_) {
+      session.dispose();
+      _relay.forgetSession(session.channelId);
+      rethrow;
+    }
+
+    if (_disposed) {
+      await enc.close();
+      _relay.forgetSession(session.channelId);
+      return;
+    }
+
     debugPrint(
         '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
+
     _frameSub = enc.incomingFrames.listen((frame) {
-      debugPrint('[attachSession] Eingehender Frame: ${frame.payloadAsText}');
-      final digest = '${frame.aad}|${base64Encode(frame.payload)}';
-      if (!_seenDigests.add(digest)) return;
-      if (_seenDigests.length > 2048) _seenDigests.remove(_seenDigests.first);
-      _feedItems.addFirst(ChatMessage(
-          text: frame.payloadAsText, aad: frame.aad, isOutgoing: false));
-      while (_feedItems.length > 500) {
-        _feedItems.removeLast();
+      try {
+        final digest = '${frame.aad}|${base64Encode(frame.payload)}';
+
+        if (!_seenDigests.add(digest)) return;
+
+        if (_seenDigests.length > 2048) {
+          _seenDigests.remove(_seenDigests.first);
+        }
+
+        final messageText = frame.payloadAsText;
+
+        _feedItems.addFirst(
+          ChatMessage(
+            text: messageText,
+            aad: frame.aad,
+            isOutgoing: false,
+          ),
+        );
+
+        while (_feedItems.length > 500) {
+          _feedItems.removeLast();
+        }
+
+        if (!_disposed) {
+          notifyListeners();
+        }
+      } finally {
+        frame.dispose();
       }
-      notifyListeners();
     }, onError: (Object error, StackTrace stackTrace) {
       debugPrint('[frameSub] Stream-Fehler abgefangen: $error');
+      unawaited(_handleSessionDisconnect(enc, reason: 'error: $error'));
+    }, onDone: () {
+      debugPrint(
+          '[frameSub] Stream beendet (onDone) für channel=${enc.session.channelId}.');
+      unawaited(_handleSessionDisconnect(enc, reason: 'done'));
     });
+
     _encryptedSession = enc;
     notifyListeners();
     unawaited(_completeHandshake(enc));
@@ -456,15 +496,24 @@ class RealModeController extends ChangeNotifier {
           timeout: Duration(seconds: session.session.ttlSeconds));
       debugPrint(
           '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
-      notifyListeners();
+      if (!_disposed && identical(_encryptedSession, session)) {
+        notifyListeners();
+      }
     } catch (e) {
       debugPrint('[completeHandshake] Handshake fehlgeschlagen: $e');
       await session.close();
       _relay.forgetSession(session.session.channelId);
+
+      if (!identical(_encryptedSession, session)) return;
+
       _encryptedSession = null;
-      await _frameSub?.cancel();
+      final failedFrameSub = _frameSub;
       _frameSub = null;
-      notifyListeners();
+      await failedFrameSub?.cancel();
+
+      if (!_disposed) {
+        notifyListeners();
+      }
     }
   }
 
@@ -512,6 +561,26 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<void> _handleSessionDisconnect(
+    EncryptedRelaySession enc, {
+    required String reason,
+  }) async {
+    if (!identical(_encryptedSession, enc)) return;
+    _encryptedSession = null;
+    final sub = _frameSub;
+    _frameSub = null;
+    await sub?.cancel();
+    try {
+      await enc.close();
+      _relay.forgetSession(enc.session.channelId);
+    } catch (_) {}
+    debugPrint(
+        '[session] Session getrennt ($reason), Verlauf bleibt erhalten.');
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   Future<void> _shutdownSession() async {
     _screenSaverTimer?.cancel();
     await _frameSub?.cancel();
@@ -526,7 +595,9 @@ class RealModeController extends ChangeNotifier {
     }
     _seenDigests.clear();
     _feedItems.clear();
-    notifyListeners();
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   Future<VaultContact?> _chooseVerifiedContact() async {
@@ -655,8 +726,10 @@ class RealModeController extends ChangeNotifier {
         );
       }
     } finally {
-      busy = false;
-      notifyListeners();
+      if (!_disposed) {
+        busy = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1082,8 +1155,10 @@ class RealModeController extends ChangeNotifier {
     } catch (e) {
       _showInviteFeedback('Kontakt konnte nicht gespeichert werden: $e');
     } finally {
-      busy = false;
-      notifyListeners();
+      if (!_disposed) {
+        busy = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1201,7 +1276,7 @@ class RealModeController extends ChangeNotifier {
         id: 'manual-${DateTime.now().millisecondsSinceEpoch}',
         alias: name,
         fingerprint: code,
-        verified: true,
+        verified: false,
         updatedAtUnixSecs: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
 

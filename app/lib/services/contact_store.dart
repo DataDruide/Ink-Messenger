@@ -242,8 +242,9 @@ class _ContactCrypto {
     _validatePin(pin);
     _open();
     final identityPublic = _identityPublic!;
-    final pinPtr = pin.toNativeUtf8();
-    final contextPtr = context.toNativeUtf8();
+    final pinUtf8Length = utf8.encode(pin).length + 1;
+    final pinPtr = pin.toNativeUtf8(allocator: calloc);
+    final contextPtr = context.toNativeUtf8(allocator: calloc);
     final outputPtr = calloc<Uint8>(_publicKeyLen);
     try {
       final ok = identityPublic(
@@ -257,6 +258,10 @@ class _ContactCrypto {
       }
       return Uint8List.fromList(outputPtr.asTypedList(_publicKeyLen));
     } finally {
+      pinPtr
+          .cast<Uint8>()
+          .asTypedList(pinUtf8Length)
+          .fillRange(0, pinUtf8Length, 0);
       calloc.free(pinPtr);
       calloc.free(contextPtr);
       calloc.free(outputPtr);
@@ -274,8 +279,9 @@ class _ContactCrypto {
     }
     _open();
     final identitySign = _identitySign!;
-    final pinPtr = pin.toNativeUtf8();
-    final contextPtr = context.toNativeUtf8();
+    final pinUtf8Length = utf8.encode(pin).length + 1;
+    final pinPtr = pin.toNativeUtf8(allocator: calloc);
+    final contextPtr = context.toNativeUtf8(allocator: calloc);
     final messagePtr = calloc<Uint8>(message.length);
     final outputPtr = calloc<Uint8>(_signatureLen);
     try {
@@ -293,6 +299,10 @@ class _ContactCrypto {
       }
       return Uint8List.fromList(outputPtr.asTypedList(_signatureLen));
     } finally {
+      pinPtr
+          .cast<Uint8>()
+          .asTypedList(pinUtf8Length)
+          .fillRange(0, pinUtf8Length, 0);
       calloc.free(pinPtr);
       calloc.free(contextPtr);
       calloc.free(messagePtr);
@@ -343,10 +353,12 @@ class _ContactCrypto {
   }) {
     final transform = encrypt ? _encrypt! : _decrypt!;
 
-    final secretPtr = pin.toNativeUtf8();
-    final contextPtr = context.toNativeUtf8();
-    final aadPtr = _aad.toNativeUtf8();
-    final inputPtr = input.isEmpty ? calloc<Uint8>(1) : calloc<Uint8>(input.length);
+    final pinUtf8Length = utf8.encode(pin).length + 1;
+    final secretPtr = pin.toNativeUtf8(allocator: calloc);
+    final contextPtr = context.toNativeUtf8(allocator: calloc);
+    final aadPtr = _aad.toNativeUtf8(allocator: calloc);
+    final inputPtr =
+        input.isEmpty ? calloc<Uint8>(1) : calloc<Uint8>(input.length);
     final outputCapacity =
         encrypt ? input.length + _encryptOverhead : input.length;
     final outputPtr = calloc<Uint8>(outputCapacity == 0 ? 1 : outputCapacity);
@@ -378,6 +390,21 @@ class _ContactCrypto {
       }
       return Uint8List.fromList(outputPtr.asTypedList(produced));
     } finally {
+      secretPtr
+          .cast<Uint8>()
+          .asTypedList(pinUtf8Length)
+          .fillRange(0, pinUtf8Length, 0);
+      inputPtr.asTypedList(input.isEmpty ? 1 : input.length).fillRange(
+            0,
+            input.isEmpty ? 1 : input.length,
+            0,
+          );
+      outputPtr.asTypedList(outputCapacity == 0 ? 1 : outputCapacity).fillRange(
+            0,
+            outputCapacity == 0 ? 1 : outputCapacity,
+            0,
+          );
+      outputLenPtr.value = 0;
       calloc.free(secretPtr);
       calloc.free(contextPtr);
       calloc.free(aadPtr);
@@ -504,6 +531,12 @@ class ContactInvite {
       );
     }
 
+    if (fingerprint.length != 64 || fingerprint != identityPublicKey) {
+      throw const FormatException(
+        'Fingerprint stimmt nicht mit dem signierenden öffentlichen Schlüssel überein.',
+      );
+    }
+
     final message = Uint8List.fromList(
       utf8.encode(
         jsonEncode({
@@ -534,10 +567,9 @@ class ContactInvite {
       contactId: contactId,
       alias: alias,
       fingerprint: fingerprint,
-      channelInvitePayload:
-          (channelInvite != null && channelInvite.isNotEmpty)
-              ? channelInvite
-              : null,
+      channelInvitePayload: (channelInvite != null && channelInvite.isNotEmpty)
+          ? channelInvite
+          : null,
       identityPublicKey: identityPublicKey,
       identitySignature: identitySignature,
       signalIdentityKey: signalIdentityKey,
@@ -717,8 +749,7 @@ class ContactStore {
   void setIdentitySeed(String? seed) {
     if (!_realModeUnlocked) return;
     final trimmed = seed?.trim();
-    identitySeed =
-        (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    identitySeed = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
   }
 
   Future<void> unlockForRealMode() async {
@@ -907,12 +938,17 @@ class ContactStore {
     late VaultContact saved;
     if (existingIdx >= 0) {
       final current = _contacts[existingIdx];
+      final sameIdentity = current.fingerprint.toUpperCase() ==
+              invite.fingerprint.toUpperCase() &&
+          current.signalIdentityKey.toUpperCase() ==
+              (invite.signalIdentityKey ?? '').toUpperCase();
+
       saved = current.copyWith(
         alias: effectiveAlias,
         fingerprint: invite.fingerprint,
         signalIdentityKey:
             invite.signalIdentityKey ?? current.signalIdentityKey,
-        verified: current.verified || markVerified,
+        verified: markVerified || (sameIdentity && current.verified),
         lastChannelInvite:
             invite.channelInvitePayload ?? current.lastChannelInvite,
         updatedAtUnixSecs: now,
@@ -965,13 +1001,17 @@ class ContactStore {
     if (!_realModeUnlocked) {
       throw StateError('Kontakte sind im gesperrten Zustand nicht verfügbar.');
     }
+    final safeContact = contact.copyWith(
+      signalIdentityKey: '',
+      verified: false,
+    );
     final existingIdx = _contacts.indexWhere(
-      (c) => c.id == contact.id || c.fingerprint == contact.fingerprint,
+      (c) => c.id == safeContact.id || c.fingerprint == safeContact.fingerprint,
     );
     if (existingIdx >= 0) {
-      _contacts[existingIdx] = contact;
+      _contacts[existingIdx] = safeContact;
     } else {
-      _contacts.insert(0, contact);
+      _contacts.insert(0, safeContact);
     }
     await _persistIfUnlocked();
   }

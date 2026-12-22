@@ -1,4 +1,6 @@
+import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../services/vault_bridge.dart';
@@ -13,12 +15,6 @@ class SetupVaultScreen extends StatefulWidget {
 }
 
 class _SetupVaultScreenState extends State<SetupVaultScreen> {
-  static const Color _kActionYellow = Color(0xFFFFEE00);
-  static const Color _kActionYellowInk = Color(0xFF1A1400);
-  static const Color _kMatrixSurface = Color(0xFF0B1412);
-  static const Color _kMatrixTerminalBg = Color(0xFF060B0A);
-  static const Color _kMatrixCyan = Color(0xFF00F0FF);
-  static const Color _kMatrixText = Color(0xFFE6F4F1);
 
   final TextEditingController _realPinController = TextEditingController();
   final TextEditingController _fakePinController = TextEditingController();
@@ -28,6 +24,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
   String? _errorText;
   bool _saving = false;
   bool _obscurePins = true;
+  String _setupStatusText = 'Tresor wird eingerichtet…';
 
   void _clearErrorOnInput() {
     if (_errorText != null) {
@@ -43,106 +40,94 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
   }
 
   Future<void> _showSetupCompletedDialog() async {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: _kMatrixSurface,
-          surfaceTintColor: Colors.transparent,
+        return Dialog(
+          backgroundColor: const Color(0xFF12070A),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(20),
             side: BorderSide(
-              color: _kMatrixCyan.withValues(alpha: 0.55),
+              color: scheme.primary.withValues(alpha: 0.45),
               width: 1.2,
             ),
           ),
-          title: const Row(
-            children: [
-              Icon(Icons.verified_user_outlined, color: _kActionYellow, size: 22),
-              SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'Schutz ist eingerichtet',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: _kActionYellow,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Dein lokaler Tresor ist aktiv. Merke dir beide PINs gut:',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: _kMatrixText,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _kMatrixTerminalBg,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: _kMatrixCyan.withValues(alpha: 0.3),
-                  ),
-                ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Text(
-                      '• Echte PIN: öffnet deinen geschützten Chat',
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        color: _kMatrixCyan,
-                      ),
+                    Icon(
+                      Icons.verified_user_outlined,
+                      color: scheme.primary,
+                      size: 22,
                     ),
-                    SizedBox(height: 6),
-                    Text(
-                      '• Notfall-PIN: löscht Tresordaten & zeigt Notizen',
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        color: _kActionYellow,
-                      ),
-                    ),
-                    SizedBox(height: 6),
-                    Text(
-                      '• Alles bleibt lokal auf diesem Gerät',
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.45,
-                        color: _kMatrixText,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Schutz ist eingerichtet',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              style: FilledButton.styleFrom(
-                backgroundColor: _kActionYellow,
-                foregroundColor: _kActionYellowInk,
-              ),
-              child: const Text(
-                'Weiter',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 12),
+                Text(
+                  'Dein lokaler Tresor ist aktiv. Merke dir beide PINs gut:',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurface.withValues(alpha: 0.9),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: scheme.primary.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _DialogBullet(
+                        color: scheme.primary,
+                        text: 'Echte PIN: öffnet deinen geschützten Chat',
+                      ),
+                      const SizedBox(height: 8),
+                      _DialogBullet(
+                        color: scheme.primary,
+                        text: 'Notfall-PIN: löscht Tresordaten & zeigt Notizen',
+                      ),
+                      const SizedBox(height: 8),
+                      _DialogBullet(
+                        color: scheme.primary,
+                        text: 'Alles bleibt lokal auf diesem Gerät',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Weiter'),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );
@@ -155,8 +140,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     final fakePin = _fakePinController.text.trim();
 
     if (realPin.length < 4 || fakePin.length < 4) {
-      setState(() => _errorText =
-          'Bitte beide PINs mit mindestens 4 Ziffern festlegen.');
+      setState(() =>
+          _errorText = 'Bitte beide PINs mit mindestens 4 Ziffern festlegen.');
       return;
     }
     if (realPin == fakePin) {
@@ -165,6 +150,21 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
       return;
     }
 
+    final startedAt = DateTime.now();
+    const minDwell = Duration(seconds: 4);
+    setState(() => _setupStatusText = 'KDF-Parameter & Schlüssel werden abgeleitet…');
+
+    final t1 = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted && _saving) {
+        setState(() => _setupStatusText = 'Echter Tresor & Notfall-Slot werden versiegelt…');
+      }
+    });
+    final t2 = Timer(const Duration(milliseconds: 2800), () {
+      if (mounted && _saving) {
+        setState(() => _setupStatusText = 'Metadaten werden persistiert…');
+      }
+    });
+
     FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
@@ -172,26 +172,67 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     });
 
     try {
-      final ok =
-          await widget.controller.initVault(realPin: realPin, fakePin: fakePin);
+      developer.log(
+          '[VAULT-UI-01] Beide PINs validiert; Initialisierung wird gestartet.',
+          name: 'ShadowSpeak.Vault');
+      final controller = widget.controller;
+      final VaultInitOutcome outcome;
+      if (controller is VaultBridge) {
+        outcome = await controller.initVaultOutcome(
+          realPin: realPin,
+          fakePin: fakePin,
+        );
+      } else {
+        final ok = await controller.initVault(
+          realPin: realPin,
+          fakePin: fakePin,
+        );
+        outcome = ok ? VaultInitOutcome.ok : VaultInitOutcome.failed;
+      }
+      developer.log('[VAULT-UI-06] Controller-Ergebnis: $outcome',
+          name: 'ShadowSpeak.Vault');
       if (!mounted) return;
 
-      if (ok) {
+      final elapsed = DateTime.now().difference(startedAt);
+      if (elapsed < minDwell) {
+        await Future.delayed(minDwell - elapsed);
+      }
+      t1.cancel();
+      t2.cancel();
+      if (!mounted) return;
+
+      if (outcome == VaultInitOutcome.ok) {
+        setState(() => _saving = false);
         await _showSetupCompletedDialog();
         if (!mounted) return;
         Navigator.of(context).pop(true);
       } else {
         setState(() {
           _saving = false;
-          _errorText = 'Tresor konnte nicht eingerichtet werden.';
+          _errorText = outcome == VaultInitOutcome.alreadyExists
+              ? 'Es existiert bereits ein lokaler Tresor auf diesem Gerät.'
+              : 'Tresor konnte nicht eingerichtet werden.';
         });
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      final elapsed = DateTime.now().difference(startedAt);
+      if (elapsed < minDwell) {
+        await Future.delayed(minDwell - elapsed);
+      }
+      developer.log(
+        '[VAULT-UI-ERROR] Tresor-Setup fehlgeschlagen.',
+        name: 'ShadowSpeak.Vault',
+        error: error,
+        stackTrace: stackTrace,
+      );
       if (!mounted) return;
       setState(() {
         _saving = false;
         _errorText = 'Beim Einrichten ist ein Fehler aufgetreten.';
       });
+    } finally {
+      t1.cancel();
+      t2.cancel();
     }
   }
 
@@ -344,12 +385,26 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                     FilledButton(
                       onPressed: _saving ? null : _savePins,
                       child: _saving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2.2),
-                            )
-                          : const Text('Tresor einrichten'),
+    ? Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              _setupStatusText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      )
+    : const Text('Tresor einrichten'),
                     ),
                   ],
                 ),
@@ -391,7 +446,7 @@ class _ShadowSpeakLogo extends StatelessWidget {
           ),
           clipBehavior: Clip.antiAlias,
           child: Image.asset(
-            'assets/images/shadowspeak_logo.png',
+            'assets/images/logo_neu.png',
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => Icon(
               Icons.shield_moon_outlined,
@@ -408,6 +463,36 @@ class _ShadowSpeakLogo extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
         ),
+      ],
+    );
+  }
+}
+
+
+class _DialogBullet extends StatelessWidget {
+  final Color color;
+  final String text;
+
+  const _DialogBullet({
+    required this.color,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.9),
+          height: 1.35,
+        );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 5, right: 8),
+          child: Icon(Icons.circle, size: 6, color: color),
+        ),
+        Expanded(child: Text(text, style: textStyle)),
       ],
     );
   }

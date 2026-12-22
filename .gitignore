@@ -4,3 +4,10 @@ app/.dart_tool
 app/ios/Flutter/ephemeral
 app/macos/Flutter/ephemeral
 .DS_Store
+
+# Local relay secrets
+deploy/relay/.env
+.idea/
+*.bak*
+*.before-*
+*.integration-backup

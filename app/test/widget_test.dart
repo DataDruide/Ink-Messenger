@@ -24,6 +24,17 @@ class FakeVaultController implements VaultController {
   Future<bool> vaultExists() async => _exists;
 
   @override
+  Future<VaultFormat> vaultStatus() async =>
+      _exists ? VaultFormat.v2 : VaultFormat.none;
+
+  @override
+  Future<bool> migrateVault({
+    required String realPin,
+    required String fakePin,
+  }) async =>
+      false;
+
+  @override
   Future<bool> initVault({
     required String realPin,
     required String fakePin,
@@ -111,6 +122,22 @@ void main() {
         return Directory.systemTemp.path;
       }
       return null;
+    });
+
+    // Native PrivacyBridge-Aufrufe im Widget-Test simulieren.
+    const privacyChannel = MethodChannel('shadowspeak/privacy');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(privacyChannel, (call) async {
+      switch (call.method) {
+        case 'setSecureMode':
+        case 'deleteIdentitySeed':
+        case 'storeIdentitySeed':
+          return true;
+        case 'loadIdentitySeed':
+          return null;
+        default:
+          return null;
+      }
     });
   });
 
@@ -300,6 +327,11 @@ void main() {
           .setMockMethodCallHandler(privacyChannel, null);
     });
 
+    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(ShadowSpeakApp(controller: controller));
     await tester.pump(const Duration(milliseconds: 900));
     await tester.pumpAndSettle();
@@ -334,10 +366,18 @@ void main() {
     await tester.tap(find.text('Weiter'));
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('Status: Vault aktiv').evaluate().isNotEmpty) break;
+      if (find.text('Vault aktiv').evaluate().isNotEmpty) {
+        break;
+      }
     }
 
-    expect(find.text('Status: Vault aktiv'), findsOneWidget);
+    expect(find.text('Vault aktiv'), findsOneWidget);
+
+    // Der Willkommensdialog ist verpflichtend und blockiert
+    // Eingaben im darunterliegenden PIN-Gate.
+    expect(find.text('Verstanden'), findsOneWidget);
+    await tester.tap(find.text('Verstanden'));
+    await tester.pump(const Duration(milliseconds: 100));
 
     // First real-mode entry requires screensaver setup.
     await tester.enterText(
@@ -345,94 +385,75 @@ void main() {
       '1234',
     );
     await tester.tap(find.text('Anmelden'));
-    await tester.pumpAndSettle();
 
-    // Der RealModeScreen lädt beim Init asynchron Kontakte und den
-    // Screensaver-Verifier. Warte bis zu 2.5s, bis der Setup-Screen
-    // (oder ein Fehlerzustand) sichtbar ist.
+    // Das PIN-Gate besitzt eine dauerhaft wiederholende Logo-Animation.
+    // Deshalb kein pumpAndSettle(), sondern begrenztes asynchrones Warten.
     for (var i = 0; i < 50; i++) {
-      final hasSetup =
-          find.text('Bildschirmschoner einrichten').evaluate().isNotEmpty;
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final hasSetup = find.text('Code festlegen').evaluate().isNotEmpty;
       final hasLoadError =
           find.text('Sicherer Zugriff nicht verfügbar').evaluate().isNotEmpty;
+
       if (hasSetup || hasLoadError) break;
-      await tester.pump(const Duration(milliseconds: 50));
     }
 
     expect(
-      find.text('Bildschirmschoner einrichten'),
+      find.text('Code festlegen'),
       findsOneWidget,
       reason: 'Screensaver-Setup wird nach PIN-Entsperren erwartet, '
           'Das Screensaver-Setup sollte nach dem Entsperren sichtbar sein.',
     );
 
-    // Reject short password.
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-password')),
-      '12345',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-confirmation')),
-      '12345',
-    );
-    final shortCodeSubmit = tester.widget<FilledButton>(
-      find.byKey(const ValueKey('screen-saver-setup-submit')),
-    );
+    // Das aktuelle Screensaver-Setup verwendet ein Taschenrechner-Tastenfeld.
+    Future<void> enterCalculatorCode(String code) async {
+      for (final digit in code.split('')) {
+        await tester.tap(find.text(digit).last);
+        await tester.pump();
+      }
+    }
+
+    // Fünf Ziffern reichen nicht aus: Weiter muss deaktiviert bleiben.
+    await enterCalculatorCode('12345');
+
     expect(
-      shortCodeSubmit.onPressed,
-      isNull,
-      reason:
-          'Ein zu kurzer Bildschirmschoner-Code darf nicht abgesendet werden.',
-    );
-    expect(
-      find.text('Verwende 6 bis 12 Ziffern (0-9).'),
+      find.widgetWithText(FilledButton, 'Weiter'),
       findsNothing,
       reason:
-          'Die UI blockiert den ungültigen Code bereits vor dem Controller.',
+          'Bei einem fünfstelligen Code darf der Weiter-Button nicht erscheinen.',
     );
 
-    // Digits-only formatter strips letters.
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-password')),
-      '12ab3456',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-confirmation')),
-      '12ab3456',
-    );
-    await tester.pump();
-
-    expect(
-      tester
-          .widget<TextField>(
-            find.byKey(const ValueKey('screen-saver-password')),
-          )
-          .controller!
-          .text,
-      '123456',
-    );
-    expect(
-      tester
-          .widget<TextField>(
-            find.byKey(const ValueKey('screen-saver-confirmation')),
-          )
-          .controller!
-          .text,
-      '123456',
-      reason: 'Das Bestätigungsfeld muss ebenfalls sechs Ziffern enthalten.',
-    );
+    // Zurücksetzen und einen gültigen sechsstelligen Code eingeben.
+    await tester.tap(find.text('AC').last);
+    await enterCalculatorCode('123456');
 
     final validCodeSubmit = tester.widget<FilledButton>(
-      find.byKey(const ValueKey('screen-saver-setup-submit')),
+      find.widgetWithText(FilledButton, 'Weiter'),
     );
     expect(
       validCodeSubmit.onPressed,
       isNotNull,
-      reason:
-          'Bei zwei übereinstimmenden sechsstelligen Codes muss Speichern aktiv sein.',
+      reason: 'Ein sechsstelliger Code muss akzeptiert werden.',
     );
 
-    await tester.tap(find.byKey(const ValueKey('screen-saver-setup-submit')));
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Code bestätigen'), findsOneWidget);
+
+    // Den Code im zweiten Schritt erneut eingeben.
+    await enterCalculatorCode('123456');
+
+    final saveButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Speichern'),
+    );
+    expect(
+      saveButton.onPressed,
+      isNotNull,
+      reason: 'Übereinstimmende Codes müssen gespeichert werden können.',
+    );
+
+    await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
 
     // Navigate to chat.
@@ -462,7 +483,7 @@ void main() {
 
     // Settings: Setup-Overlay muss nach erfolgreichem Speichern verschwunden sein.
     expect(
-      find.byKey(const ValueKey('screen-saver-setup-submit')),
+      find.text('Speichern'),
       findsNothing,
       reason:
           'Das Bildschirmschoner-Setup darf nach dem Speichern nicht mehr blockieren.',
@@ -513,50 +534,45 @@ void main() {
 
     // Inactivity triggers screensaver.
     await tester.pump(const Duration(seconds: 119));
-    expect(find.text('Sitzung geschützt'), findsNothing);
+    expect(find.text('Rechnen leicht gemacht'), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('Sitzung geschützt'), findsOneWidget);
+    expect(find.text('Rechnen leicht gemacht'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pump();
-    expect(find.text('Sitzung geschützt'), findsOneWidget);
+    expect(find.text('Rechnen leicht gemacht'), findsOneWidget);
 
     // Wrong password is rejected.
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-unlock')),
-      '654321',
-    );
-    await tester.tap(find.byKey(const ValueKey('screen-saver-unlock-submit')));
+    await enterCalculatorCode('654321');
     await tester.pumpAndSettle();
     expect(find.text('Das Passwort ist falsch.'), findsOneWidget);
 
     // Correct password dismisses the screensaver.
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-unlock')),
-      '123456',
-    );
-    await tester.tap(find.byKey(const ValueKey('screen-saver-unlock-submit')));
+    await tester.tap(find.text('AC').last);
+    await tester.pump();
+    await enterCalculatorCode('123456');
     await tester.pumpAndSettle();
-    expect(find.text('Sitzung geschützt'), findsNothing);
+    expect(find.text('Rechnen leicht gemacht'), findsNothing);
 
     // Manual screensaver simulation.
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bildschirmschoner testen'));
     await tester.pumpAndSettle();
-    expect(find.text('Sitzung geschützt'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('screen-saver-unlock')),
-      '123456',
-    );
-    await tester.tap(find.byKey(const ValueKey('screen-saver-unlock-submit')));
+    expect(find.text('Rechnen leicht gemacht'), findsOneWidget);
+
+    await enterCalculatorCode('123456');
     await tester.pumpAndSettle();
+    expect(find.text('Rechnen leicht gemacht'), findsNothing);
 
     // Lock from menu.
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tresor jetzt sperren'));
-    await tester.pumpAndSettle();
+    // Der Sperrvorgang kann eine dauerhaft laufende Animation hinterlassen.
+    // Deshalb gezielt pumpen, statt auf vollständige Ruhe zu warten.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byKey(const ValueKey('pin-gate-input')), findsOneWidget);
 
     // Re-init and test fake pin.

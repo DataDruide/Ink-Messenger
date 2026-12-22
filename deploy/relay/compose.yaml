@@ -6,9 +6,10 @@ services:
     environment:
       SHADOWSPEAK_RELAY_BIND: 0.0.0.0:8080
       SHADOWSPEAK_RELAY_TRUST_PROXY: "true"
-    expose:
-      - "8080"
-    restart: unless-stopped
+      SHADOWSPEAK_RELAY_METRICS_TOKEN: ${SHADOWSPEAK_RELAY_METRICS_TOKEN:-}
+    ports:
+      - "8080:8080"
+    restart: "no"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
@@ -33,7 +34,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    restart: unless-stopped
+    restart: "no"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

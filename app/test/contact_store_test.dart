@@ -100,6 +100,82 @@ void main() {
       );
     });
 
+    test('Manipulierter Fingerprint im Invite wird abgelehnt', () async {
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
+      await store.unlockForRealMode();
+
+      final invite = store.buildLocalInvite(alias: 'Alice');
+      final payload = jsonDecode(invite.encodeJson()) as Map<String, dynamic>;
+      payload['fingerprint'] = List.filled(64, 'A').join();
+
+      expect(
+        () => ContactInvite.decodeJson(jsonEncode(payload)),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('Schlüsselwechsel setzt eine bestehende Verifizierung zurück',
+        () async {
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
+      await store.unlockForRealMode();
+
+      final original = ContactInvite.decodeJson(
+        store.buildLocalInvite(alias: 'Alice').encodeJson(),
+      );
+
+      final first = await store.addOrUpdateFromInvite(
+        original,
+        markVerified: true,
+      );
+      expect(first.verified, isTrue);
+
+      final changedIdentity = ContactInvite(
+        contactId: original.contactId,
+        alias: original.alias,
+        fingerprint: List.filled(64, 'A').join(),
+        signalIdentityKey: List.filled(66, 'B').join(),
+        identityPublicKey: original.identityPublicKey,
+        identitySignature: original.identitySignature,
+      );
+
+      final updated = await store.addOrUpdateFromInvite(changedIdentity);
+
+      expect(updated.verified, isFalse);
+      expect(updated.fingerprint, changedIdentity.fingerprint);
+      expect(updated.signalIdentityKey, changedIdentity.signalIdentityKey);
+      expect(store.contacts, hasLength(1));
+    });
+
+    test('Manuelle Kontakte werden niemals als verifiziert gespeichert',
+        () async {
+      final store = ContactStore(
+        customDir: tempDir.path,
+        identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
+      );
+      await store.unlockForRealMode();
+
+      final manual = VaultContact(
+        id: 'manual-test-1',
+        alias: 'Manueller Kontakt',
+        fingerprint: '123456789ABC',
+        signalIdentityKey: List.filled(66, 'A').join(),
+        verified: true,
+        updatedAtUnixSecs: 1,
+      );
+
+      await store.addManualContact(manual);
+
+      final saved = store.contacts.single;
+      expect(saved.verified, isFalse);
+      expect(saved.signalIdentityKey, isEmpty);
+    });
+
     test('Vault-PIN verschlüsselt Kontaktdatei und unterbindet Klartext',
         () async {
       final store = ContactStore(

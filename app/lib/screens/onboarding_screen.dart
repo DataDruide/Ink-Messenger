@@ -454,7 +454,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Image.asset(
-                        'assets/images/shadowspeak_logo.png',
+                        'assets/images/logo_neu.png',
                         key: const Key('onboarding-logo'),
                         width: 52,
                         height: 52,

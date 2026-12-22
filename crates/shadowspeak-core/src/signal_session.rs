@@ -13,7 +13,7 @@ use rand::{rngs::OsRng, Rng, TryRngCore as _};
 use serde::{Deserialize, Serialize};
 use sha3::Sha3_256;
 use std::{ffi::CStr, os::raw::c_char, time::SystemTime};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const MAX_SIGNAL_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_SIGNAL_CIPHERTEXT_BYTES: usize = MAX_SIGNAL_MESSAGE_BYTES + 2048;
@@ -230,18 +230,20 @@ impl SignalEndpoint {
             _ => return Err("Unknown Signal ciphertext type".into()),
         };
         let mut rng = OsRng.unwrap_err();
-        let mut plaintext = block_on(message_decrypt(
-            &message,
-            &self.remote_address,
-            &self.local_address,
-            &mut self.store.session_store,
-            &mut self.store.identity_store,
-            &mut self.store.pre_key_store,
-            &self.store.signed_pre_key_store,
-            &mut self.store.kyber_pre_key_store,
-            &mut rng,
-        ))
-        .map_err(|error| error.to_string())?;
+        let mut plaintext = Zeroizing::new(
+            block_on(message_decrypt(
+                &message,
+                &self.remote_address,
+                &self.local_address,
+                &mut self.store.session_store,
+                &mut self.store.identity_store,
+                &mut self.store.pre_key_store,
+                &self.store.signed_pre_key_store,
+                &mut self.store.kyber_pre_key_store,
+                &mut rng,
+            ))
+            .map_err(|error| error.to_string())?,
+        );
         let peer_identity = block_on(self.store.identity_store.get_identity(&self.remote_address))
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "Signal peer identity was not recorded".to_string())?
@@ -254,28 +256,30 @@ impl SignalEndpoint {
             plaintext.zeroize();
             return Err("Signal peer identity does not match verified contact".into());
         }
-        Ok((plaintext, peer_identity))
+        Ok((std::mem::take(&mut *plaintext), peer_identity))
     }
 }
 
 fn signal_identity_key_pair(identity_seed: &str) -> Result<IdentityKeyPair, String> {
-    let mut seed = STANDARD
-        .decode(identity_seed)
-        .map_err(|_| "Secure identity seed is not valid base64".to_string())?;
+    let seed = Zeroizing::new(
+        STANDARD
+            .decode(identity_seed)
+            .map_err(|_| "Secure identity seed is not valid base64".to_string())?,
+    );
+
     if seed.len() != 32 {
-        seed.zeroize();
         return Err("Secure identity seed must be 32 bytes".into());
     }
 
-    let mut private_bytes = [0u8; 32];
-    Hkdf::<Sha3_256>::new(Some(b"shadowspeak-libsignal-identity-v1"), &seed)
-        .expand(b"curve25519-private-key", &mut private_bytes)
-        .map_err(|_| "Could not derive Signal identity key".to_string())?;
-    seed.zeroize();
+    let mut private_bytes = Zeroizing::new([0u8; 32]);
 
-    let private_key = libsignal_protocol::PrivateKey::deserialize(&private_bytes)
+    Hkdf::<Sha3_256>::new(Some(b"shadowspeak-libsignal-identity-v1"), &seed)
+        .expand(b"curve25519-private-key", &mut *private_bytes)
+        .map_err(|_| "Could not derive Signal identity key".to_string())?;
+
+    let private_key = libsignal_protocol::PrivateKey::deserialize(&*private_bytes)
         .map_err(|error| error.to_string())?;
-    private_bytes.zeroize();
+
     IdentityKeyPair::try_from(private_key).map_err(|error| error.to_string())
 }
 
@@ -323,7 +327,7 @@ fn encode_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
-    if value.len() % 2 != 0 || value.len() > MAX_SIGNAL_BUNDLE_BYTES * 2 {
+    if !value.len().is_multiple_of(2) || value.len() > MAX_SIGNAL_BUNDLE_BYTES * 2 {
         return Err("Invalid hex field in Signal bundle".into());
     }
     (0..value.len())
@@ -334,7 +338,7 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn copy_output(bytes: &[u8], output: *mut u8, capacity: u32, length: *mut u32) -> bool {
+unsafe fn copy_output(bytes: &[u8], output: *mut u8, capacity: u32, length: *mut u32) -> bool {
     if !length.is_null() {
         unsafe {
             *length = 0;
@@ -352,8 +356,13 @@ fn copy_output(bytes: &[u8], output: *mut u8, capacity: u32, length: *mut u32) -
     true
 }
 
+/// Leitet den öffentlichen Signal-Identitätsschlüssel ab.
+///
+/// # Safety
+/// `identity_seed` muss auf einen gültigen, nullterminierten C-String zeigen.
+/// `output` muss für mindestens `output_capacity` Bytes beschreibbar sein.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_identity_public(
+pub unsafe extern "C" fn shadowspeak_signal_identity_public(
     identity_seed: *const c_char,
     output: *mut u8,
     output_capacity: u32,
@@ -374,8 +383,15 @@ pub extern "C" fn shadowspeak_signal_identity_public(
     1
 }
 
+/// Erstellt einen Signal-Endpunkt und gibt dessen Bundle sowie Handle zurück.
+///
+/// # Safety
+/// `identity_seed` muss auf einen gültigen, nullterminierten C-String zeigen.
+/// `bundle_output` muss für `bundle_capacity` Bytes und
+/// `bundle_len_output` für einen `u32` beschreibbar sein.
+/// Ein erfolgreich zurückgegebenes Handle muss genau einmal freigegeben werden.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_create(
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_create(
     identity_seed: *const c_char,
     bundle_output: *mut u8,
     bundle_capacity: u32,
@@ -396,14 +412,20 @@ pub extern "C" fn shadowspeak_signal_endpoint_create(
     let Ok((endpoint, bundle)) = SignalEndpoint::new(identity_seed) else {
         return 0;
     };
-    if !copy_output(&bundle, bundle_output, bundle_capacity, bundle_len_output) {
+    if !unsafe { copy_output(&bundle, bundle_output, bundle_capacity, bundle_len_output) } {
         return 0;
     }
     Box::into_raw(Box::new(endpoint)) as usize
 }
 
+/// Gibt einen zuvor erstellten Signal-Endpunkt frei.
+///
+/// # Safety
+/// `handle` muss 0 oder ein gültiges, noch nicht freigegebenes Handle aus
+/// `shadowspeak_signal_endpoint_create` sein. Es darf währenddessen kein
+/// anderer Zugriff auf denselben Endpunkt stattfinden.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_free(handle: usize) {
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_free(handle: usize) {
     if handle != 0 {
         unsafe {
             drop(Box::from_raw(handle as *mut SignalEndpoint));
@@ -411,8 +433,14 @@ pub extern "C" fn shadowspeak_signal_endpoint_free(handle: usize) {
     }
 }
 
+/// Initialisiert einen Signal-Endpunkt anhand des Peer-Bundles.
+///
+/// # Safety
+/// `handle` muss ein gültiger, exklusiv verwendeter Signal-Endpunkt sein.
+/// `bundle` muss für `bundle_len` Bytes und `expected_identity` für
+/// `expected_identity_len` Bytes lesbar sein.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_initiate(
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_initiate(
     handle: usize,
     bundle: *const u8,
     bundle_len: u32,
@@ -439,8 +467,13 @@ pub extern "C" fn shadowspeak_signal_endpoint_initiate(
     }
 }
 
+/// Fixiert den öffentlichen Identitätsschlüssel des Peers.
+///
+/// # Safety
+/// `handle` muss ein gültiger, exklusiv verwendeter Signal-Endpunkt sein.
+/// `identity` muss für `identity_len` Bytes lesbar sein.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_pin_peer(
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_pin_peer(
     handle: usize,
     identity: *const u8,
     identity_len: u32,
@@ -457,8 +490,14 @@ pub extern "C" fn shadowspeak_signal_endpoint_pin_peer(
     }
 }
 
+/// Verschlüsselt eine Nachricht mit dem Signal-Endpunkt.
+///
+/// # Safety
+/// `handle` muss ein gültiger, exklusiv verwendeter Signal-Endpunkt sein.
+/// `plaintext` muss für `plaintext_len` Bytes lesbar sein, `output` für
+/// `output_capacity` Bytes und `output_len` für einen `u32` beschreibbar sein.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_encrypt(
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_encrypt(
     handle: usize,
     plaintext: *const u8,
     plaintext_len: u32,
@@ -486,13 +525,24 @@ pub extern "C" fn shadowspeak_signal_endpoint_encrypt(
     let endpoint = unsafe { &mut *(handle as *mut SignalEndpoint) };
     let plaintext = unsafe { std::slice::from_raw_parts(plaintext, plaintext_len as usize) };
     match endpoint.encrypt(plaintext) {
-        Ok(ciphertext) if copy_output(&ciphertext, output, output_capacity, output_len) => 1,
+        Ok(ciphertext)
+            if unsafe { copy_output(&ciphertext, output, output_capacity, output_len) } =>
+        {
+            1
+        }
         _ => 0,
     }
 }
 
+/// Entschlüsselt eine Signal-Nachricht und gibt die Peer-Identität zurück.
+///
+/// # Safety
+/// `handle` muss ein gültiger, exklusiv verwendeter Signal-Endpunkt sein.
+/// `ciphertext` muss für `ciphertext_len` Bytes lesbar sein. Die beiden
+/// Ausgabepuffer müssen für ihre angegebenen Kapazitäten und beide
+/// Längenpointer jeweils für einen `u32` beschreibbar sein.
 #[no_mangle]
-pub extern "C" fn shadowspeak_signal_endpoint_decrypt(
+pub unsafe extern "C" fn shadowspeak_signal_endpoint_decrypt(
     handle: usize,
     ciphertext: *const u8,
     ciphertext_len: u32,
@@ -532,17 +582,19 @@ pub extern "C" fn shadowspeak_signal_endpoint_decrypt(
     let ciphertext = unsafe { std::slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
     match endpoint.decrypt(ciphertext) {
         Ok((mut plaintext, identity)) => {
-            let copied = copy_output(
-                &plaintext,
-                plaintext_output,
-                plaintext_capacity,
-                plaintext_len_output,
-            ) && copy_output(
-                &identity,
-                identity_output,
-                identity_capacity,
-                identity_len_output,
-            );
+            let copied = unsafe {
+                copy_output(
+                    &plaintext,
+                    plaintext_output,
+                    plaintext_capacity,
+                    plaintext_len_output,
+                ) && copy_output(
+                    &identity,
+                    identity_output,
+                    identity_capacity,
+                    identity_len_output,
+                )
+            };
             plaintext.zeroize();
             i32::from(copied)
         }
@@ -608,26 +660,30 @@ mod tests {
         let mut ciphertext = vec![0u8; MAX_SIGNAL_CIPHERTEXT_BYTES];
         let mut ciphertext_len = 123u32;
 
-        let failed_encrypt = shadowspeak_signal_endpoint_encrypt(
-            alice_handle,
-            plaintext.as_ptr(),
-            plaintext.len() as u32,
-            ciphertext.as_mut_ptr(),
-            (MAX_SIGNAL_CIPHERTEXT_BYTES - 1) as u32,
-            &mut ciphertext_len,
-        );
+        let failed_encrypt = unsafe {
+            shadowspeak_signal_endpoint_encrypt(
+                alice_handle,
+                plaintext.as_ptr(),
+                plaintext.len() as u32,
+                ciphertext.as_mut_ptr(),
+                (MAX_SIGNAL_CIPHERTEXT_BYTES - 1) as u32,
+                &mut ciphertext_len,
+            )
+        };
 
         assert_eq!(failed_encrypt, 0);
         assert_eq!(ciphertext_len, 0);
 
-        let successful_encrypt = shadowspeak_signal_endpoint_encrypt(
-            alice_handle,
-            plaintext.as_ptr(),
-            plaintext.len() as u32,
-            ciphertext.as_mut_ptr(),
-            MAX_SIGNAL_CIPHERTEXT_BYTES as u32,
-            &mut ciphertext_len,
-        );
+        let successful_encrypt = unsafe {
+            shadowspeak_signal_endpoint_encrypt(
+                alice_handle,
+                plaintext.as_ptr(),
+                plaintext.len() as u32,
+                ciphertext.as_mut_ptr(),
+                MAX_SIGNAL_CIPHERTEXT_BYTES as u32,
+                &mut ciphertext_len,
+            )
+        };
 
         assert_eq!(successful_encrypt, 1);
         assert!(ciphertext_len >= 2);
@@ -638,40 +694,44 @@ mod tests {
         let mut peer_identity = vec![0u8; SIGNAL_IDENTITY_BYTES];
         let mut peer_identity_len = 123u32;
 
-        let failed_decrypt = shadowspeak_signal_endpoint_decrypt(
-            bob_handle,
-            ciphertext.as_ptr(),
-            ciphertext_len,
-            decrypted.as_mut_ptr(),
-            MAX_SIGNAL_MESSAGE_BYTES as u32,
-            &mut decrypted_len,
-            peer_identity.as_mut_ptr(),
-            (SIGNAL_IDENTITY_BYTES - 1) as u32,
-            &mut peer_identity_len,
-        );
+        let failed_decrypt = unsafe {
+            shadowspeak_signal_endpoint_decrypt(
+                bob_handle,
+                ciphertext.as_ptr(),
+                ciphertext_len,
+                decrypted.as_mut_ptr(),
+                MAX_SIGNAL_MESSAGE_BYTES as u32,
+                &mut decrypted_len,
+                peer_identity.as_mut_ptr(),
+                (SIGNAL_IDENTITY_BYTES - 1) as u32,
+                &mut peer_identity_len,
+            )
+        };
 
         assert_eq!(failed_decrypt, 0);
         assert_eq!(decrypted_len, 0);
         assert_eq!(peer_identity_len, 0);
 
-        let successful_decrypt = shadowspeak_signal_endpoint_decrypt(
-            bob_handle,
-            ciphertext.as_ptr(),
-            ciphertext_len,
-            decrypted.as_mut_ptr(),
-            MAX_SIGNAL_MESSAGE_BYTES as u32,
-            &mut decrypted_len,
-            peer_identity.as_mut_ptr(),
-            SIGNAL_IDENTITY_BYTES as u32,
-            &mut peer_identity_len,
-        );
+        let successful_decrypt = unsafe {
+            shadowspeak_signal_endpoint_decrypt(
+                bob_handle,
+                ciphertext.as_ptr(),
+                ciphertext_len,
+                decrypted.as_mut_ptr(),
+                MAX_SIGNAL_MESSAGE_BYTES as u32,
+                &mut decrypted_len,
+                peer_identity.as_mut_ptr(),
+                SIGNAL_IDENTITY_BYTES as u32,
+                &mut peer_identity_len,
+            )
+        };
 
         assert_eq!(successful_decrypt, 1);
         assert_eq!(&decrypted[..decrypted_len as usize], plaintext);
         assert_eq!(peer_identity_len as usize, SIGNAL_IDENTITY_BYTES);
         assert_eq!(&peer_identity, &alice_identity);
 
-        shadowspeak_signal_endpoint_free(alice_handle);
-        shadowspeak_signal_endpoint_free(bob_handle);
+        unsafe { shadowspeak_signal_endpoint_free(alice_handle) };
+        unsafe { shadowspeak_signal_endpoint_free(bob_handle) };
     }
 }

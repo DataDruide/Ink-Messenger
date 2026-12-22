@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:ffi';
 import 'dart:io';
 
@@ -8,6 +9,15 @@ import 'package:path_provider/path_provider.dart';
 
 import 'privacy_bridge.dart';
 
+void _vaultLog(String message, {Object? error, StackTrace? stackTrace}) {
+  developer.log(
+    message,
+    name: 'ShadowSpeak.Vault',
+    error: error,
+    stackTrace: stackTrace,
+  );
+}
+
 const screenSaverNumericVerifierPrefix = 'numeric-v1:';
 
 enum PinMode {
@@ -16,8 +26,28 @@ enum PinMode {
   invalid,
 }
 
+enum VaultFormat {
+  none,
+  legacy,
+  v2,
+  corrupt,
+}
+
+enum VaultInitOutcome { ok, alreadyExists, failed }
+
 abstract class VaultController {
   Future<bool> vaultExists();
+
+  // Kompatibler Standard für bestehende Controller und Test-Doubles.
+  Future<VaultFormat> vaultStatus() async =>
+      await vaultExists() ? VaultFormat.v2 : VaultFormat.none;
+
+  Future<bool> migrateVault({
+    required String realPin,
+    required String fakePin,
+  }) async =>
+      false;
+
   Future<bool> initVault({
     required String realPin,
     required String fakePin,
@@ -68,6 +98,20 @@ typedef _VaultUnlockDart = int Function(
 typedef _VaultExistsNative = Int32 Function(Pointer<Utf8> baseDir);
 typedef _VaultExistsDart = int Function(Pointer<Utf8> baseDir);
 
+typedef _VaultStatusNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _VaultStatusDart = int Function(Pointer<Utf8> baseDir);
+
+typedef _VaultMigrateNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> realPin,
+  Pointer<Utf8> fakePin,
+);
+typedef _VaultMigrateDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> realPin,
+  Pointer<Utf8> fakePin,
+);
+
 typedef _VaultEnforceInactivityNative = Int32 Function(
   Pointer<Utf8> baseDir,
   Uint64 lastActivityUnixSecs,
@@ -107,6 +151,8 @@ class VaultBridge implements VaultController {
   late final _VaultInitDart _initVault;
   late final _VaultUnlockDart _unlockVault;
   late final _VaultExistsDart _vaultExists;
+  late final _VaultStatusDart _vaultStatus;
+  late final _VaultMigrateDart _migrateVault;
   late final _VaultEnforceInactivityDart _enforceInactivity;
   late final _ScreenSaverPasswordHashDart _hashScreenSaverPassword;
   late final _ScreenSaverPasswordVerifyDart _verifyScreenSaverPassword;
@@ -176,6 +222,11 @@ class VaultBridge implements VaultController {
         'shadowspeak_vault_unlock');
     _vaultExists = loaded.lookupFunction<_VaultExistsNative, _VaultExistsDart>(
         'shadowspeak_vault_exists');
+    _vaultStatus = loaded.lookupFunction<_VaultStatusNative, _VaultStatusDart>(
+        'shadowspeak_vault_status');
+    _migrateVault =
+        loaded.lookupFunction<_VaultMigrateNative, _VaultMigrateDart>(
+            'shadowspeak_vault_migrate');
     _enforceInactivity = loaded.lookupFunction<_VaultEnforceInactivityNative,
         _VaultEnforceInactivityDart>('shadowspeak_vault_enforce_inactivity');
     _hashScreenSaverPassword = loaded.lookupFunction<
@@ -195,8 +246,9 @@ class VaultBridge implements VaultController {
       if (!dir.existsSync()) {
         dir.createSync(recursive: true);
       }
+      _vaultLog('[VAULT-02] Backup-Ausschluss gestartet.');
       await PrivacyBridge.excludeFromBackup(dir.path);
-      await PrivacyBridge.excludeFromBackup(dir.path);
+      _vaultLog('[VAULT-02] Backup-Ausschluss erfolgreich.');
       return dir.path;
     }
     final supportDir = await getApplicationSupportDirectory();
@@ -204,17 +256,102 @@ class VaultBridge implements VaultController {
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
     }
+    _vaultLog('[VAULT-02] Backup-Ausschluss gestartet.');
+    await PrivacyBridge.excludeFromBackup(dir.path);
+    _vaultLog('[VAULT-02] Backup-Ausschluss erfolgreich.');
     return dir.path;
+  }
+
+  @override
+  Future<VaultFormat> vaultStatus() async {
+    _openLibrary();
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+    try {
+      switch (_vaultStatus(dirPtr)) {
+        case 0:
+          return VaultFormat.none;
+        case 1:
+          return VaultFormat.legacy;
+        case 2:
+          return VaultFormat.v2;
+        default:
+          return VaultFormat.corrupt;
+      }
+    } finally {
+      calloc.free(dirPtr);
+    }
+  }
+
+  @override
+  Future<bool> migrateVault({
+    required String realPin,
+    required String fakePin,
+  }) async {
+    _openLibrary();
+
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+    final realPtr = realPin.toNativeUtf8(allocator: calloc);
+    final fakePtr = fakePin.toNativeUtf8(allocator: calloc);
+    final realPinLength = utf8.encode(realPin).length + 1;
+    final fakePinLength = utf8.encode(fakePin).length + 1;
+
+    try {
+      return _migrateVault(dirPtr, realPtr, fakePtr) == 1;
+    } finally {
+      realPtr.cast<Uint8>().asTypedList(realPinLength).fillRange(
+            0,
+            realPinLength,
+            0,
+          );
+      fakePtr.cast<Uint8>().asTypedList(fakePinLength).fillRange(
+            0,
+            fakePinLength,
+            0,
+          );
+      calloc.free(dirPtr);
+      calloc.free(realPtr);
+      calloc.free(fakePtr);
+    }
   }
 
   @override
   Future<bool> vaultExists() async {
     _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8();
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
     try {
       return _vaultExists(dirPtr) == 1;
     } finally {
       calloc.free(dirPtr);
+    }
+  }
+
+  Future<VaultInitOutcome> initVaultOutcome({
+    required String realPin,
+    required String fakePin,
+  }) async {
+    _openLibrary();
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+    final realPtr = realPin.toNativeUtf8(allocator: calloc);
+    final fakePtr = fakePin.toNativeUtf8(allocator: calloc);
+    final realPinLength = utf8.encode(realPin).length + 1;
+    final fakePinLength = utf8.encode(fakePin).length + 1;
+    try {
+      final code = _initVault(dirPtr, realPtr, fakePtr);
+      final outcome = switch (code) {
+        1 => VaultInitOutcome.ok,
+        2 => VaultInitOutcome.alreadyExists,
+        _ => VaultInitOutcome.failed,
+      };
+      if (outcome == VaultInitOutcome.ok) {
+        await PrivacyBridge.deleteScreenSaverVerifier();
+      }
+      return outcome;
+    } finally {
+      realPtr.cast<Uint8>().asTypedList(realPinLength).fillRange(0, realPinLength, 0);
+      fakePtr.cast<Uint8>().asTypedList(fakePinLength).fillRange(0, fakePinLength, 0);
+      calloc.free(dirPtr);
+      calloc.free(realPtr);
+      calloc.free(fakePtr);
     }
   }
 
@@ -223,20 +360,59 @@ class VaultBridge implements VaultController {
     required String realPin,
     required String fakePin,
   }) async {
-    _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8();
-    final realPtr = realPin.toNativeUtf8();
-    final fakePtr = fakePin.toNativeUtf8();
+    _vaultLog('[VAULT-01] Tresorinitialisierung gestartet.');
     try {
-      final initialized = _initVault(dirPtr, realPtr, fakePtr) == 1;
-      if (initialized) {
-        await PrivacyBridge.deleteScreenSaverVerifier();
+      _vaultLog('[VAULT-03] Native Bibliothek wird geladen.');
+      _openLibrary();
+      _vaultLog('[VAULT-03] Native Bibliothek und FFI-Symbole geladen.');
+
+      _vaultLog('[VAULT-02] Tresorverzeichnis wird vorbereitet.');
+      final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+      final realPtr = realPin.toNativeUtf8(allocator: calloc);
+      final fakePtr = fakePin.toNativeUtf8(allocator: calloc);
+      final realPinLength = utf8.encode(realPin).length + 1;
+      final fakePinLength = utf8.encode(fakePin).length + 1;
+
+      try {
+        _vaultLog('[VAULT-04] Rust vault_init wird aufgerufen.');
+        final nativeResult = _initVault(dirPtr, realPtr, fakePtr);
+        _vaultLog('[VAULT-04] Rust vault_init Rückgabecode: $nativeResult');
+
+        final outcome = switch (nativeResult) {
+          1 => VaultInitOutcome.ok,
+          2 => VaultInitOutcome.alreadyExists,
+          _ => VaultInitOutcome.failed,
+        };
+        if (outcome == VaultInitOutcome.ok) {
+          _vaultLog('[VAULT-05] Screensaver-Verifier wird gelöscht.');
+          await PrivacyBridge.deleteScreenSaverVerifier();
+          _vaultLog('[VAULT-05] Screensaver-Verifier erfolgreich gelöscht.');
+        }
+
+        _vaultLog('[VAULT-06] Initialisierung abgeschlossen: $outcome');
+        return outcome == VaultInitOutcome.ok;
+      } finally {
+        realPtr.cast<Uint8>().asTypedList(realPinLength).fillRange(
+              0,
+              realPinLength,
+              0,
+            );
+        fakePtr.cast<Uint8>().asTypedList(fakePinLength).fillRange(
+              0,
+              fakePinLength,
+              0,
+            );
+        calloc.free(dirPtr);
+        calloc.free(realPtr);
+        calloc.free(fakePtr);
       }
-      return initialized;
-    } finally {
-      calloc.free(dirPtr);
-      calloc.free(realPtr);
-      calloc.free(fakePtr);
+    } catch (error, stackTrace) {
+      _vaultLog(
+        '[VAULT-ERROR] Fehler während der Tresorinitialisierung.',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
     }
   }
 
@@ -248,8 +424,9 @@ class VaultBridge implements VaultController {
     }
 
     _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8();
-    final pinPtr = trimmed.toNativeUtf8();
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+    final pinPtr = trimmed.toNativeUtf8(allocator: calloc);
+    final pinLength = utf8.encode(trimmed).length + 1;
     try {
       final code = _unlockVault(dirPtr, pinPtr);
       switch (code) {
@@ -261,6 +438,11 @@ class VaultBridge implements VaultController {
           return PinMode.invalid;
       }
     } finally {
+      pinPtr.cast<Uint8>().asTypedList(pinLength).fillRange(
+            0,
+            pinLength,
+            0,
+          );
       calloc.free(dirPtr);
       calloc.free(pinPtr);
     }
@@ -272,7 +454,7 @@ class VaultBridge implements VaultController {
     required int nowUnixSecs,
   }) async {
     _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8();
+    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
     try {
       return _enforceInactivity(dirPtr, lastActivityUnixSecs, nowUnixSecs) == 1;
     } finally {
@@ -283,7 +465,7 @@ class VaultBridge implements VaultController {
   @override
   Future<String> hashScreenSaverPassword(String password) async {
     _openLibrary();
-    final passwordPtr = password.toNativeUtf8();
+    final passwordPtr = password.toNativeUtf8(allocator: calloc);
     final outputPtr = calloc<Uint8>(512);
     final outputLenPtr = calloc<Uint32>();
     try {
@@ -322,12 +504,12 @@ class VaultBridge implements VaultController {
     String verifier,
   ) async {
     _openLibrary();
-    final passwordPtr = password.toNativeUtf8();
+    final passwordPtr = password.toNativeUtf8(allocator: calloc);
     final encodedVerifier =
         verifier.startsWith(screenSaverNumericVerifierPrefix)
             ? verifier.substring(screenSaverNumericVerifierPrefix.length)
             : verifier;
-    final verifierPtr = encodedVerifier.toNativeUtf8();
+    final verifierPtr = encodedVerifier.toNativeUtf8(allocator: calloc);
     try {
       return _verifyScreenSaverPassword(passwordPtr, verifierPtr) == 1;
     } finally {

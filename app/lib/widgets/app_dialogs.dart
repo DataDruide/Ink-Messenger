@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../theme/mystic_theme.dart';
 
+const Color _accentOrange = Color(0xFFFF7A00);
+
 enum AppDialogTone { info, success, warning, error }
 
 class AppDialogs {
@@ -11,7 +13,11 @@ class AppDialogs {
   static const Color _accentOrange = Color(0xFFFF7A00);
   static const Color _accentOrangeBright = Color(0xFFFF9500);
   static const Color _onAccentDark = Color(0xFF1A0D00);
+  static const String _logoAsset = 'assets/images/logo_neu.png';
 
+  // -----------------------------------------------------------------
+  // showMessage
+  // -----------------------------------------------------------------
   static Future<void> showMessage(
     BuildContext context, {
     required String title,
@@ -29,8 +35,15 @@ class AppDialogs {
     final accent = _resolveToneColor(theme, tone);
     final icon = _iconFor(tone);
     final buttonStyle = FilledButton.styleFrom(
-      backgroundColor: tone == AppDialogTone.error ? theme.colorScheme.error : _accentOrange,
-      foregroundColor: tone == AppDialogTone.error ? theme.colorScheme.onError : _onAccentDark,
+      backgroundColor:
+          tone == AppDialogTone.error ? theme.colorScheme.error : _accentOrange,
+      foregroundColor: tone == AppDialogTone.error
+          ? theme.colorScheme.onError
+          : _onAccentDark,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
     );
 
     await showDialog<void>(
@@ -58,6 +71,9 @@ class AppDialogs {
     );
   }
 
+  // -----------------------------------------------------------------
+  // confirm
+  // -----------------------------------------------------------------
   static Future<bool> confirm(
     BuildContext context, {
     required String title,
@@ -76,16 +92,25 @@ class AppDialogs {
     final effectiveTone =
         tone ?? (destructive ? AppDialogTone.error : AppDialogTone.warning);
     final accent = _resolveToneColor(theme, effectiveTone);
-    final icon = destructive ? Icons.warning_amber_rounded : _iconFor(effectiveTone);
+    final icon =
+        destructive ? Icons.warning_amber_rounded : _iconFor(effectiveTone);
 
     final confirmStyle = destructive
         ? FilledButton.styleFrom(
             backgroundColor: theme.colorScheme.error,
             foregroundColor: theme.colorScheme.onError,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           )
         : FilledButton.styleFrom(
             backgroundColor: _accentOrange,
             foregroundColor: _onAccentDark,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           );
 
     final confirmed = await showDialog<bool>(
@@ -121,6 +146,9 @@ class AppDialogs {
     return confirmed ?? false;
   }
 
+  // -----------------------------------------------------------------
+  // promptText
+  // -----------------------------------------------------------------
   static Future<String?> promptText(
     BuildContext context, {
     required String title,
@@ -152,6 +180,10 @@ class AppDialogs {
     final confirmStyle = FilledButton.styleFrom(
       backgroundColor: _accentOrange,
       foregroundColor: _onAccentDark,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
     );
 
     try {
@@ -173,44 +205,10 @@ class AppDialogs {
               Navigator.of(dialogContext).pop(raw.trim());
             }
 
-            return AlertDialog(
-              icon: Icon(icon, color: accent),
-              title: Text(title),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (message != null && message.isNotEmpty) ...[
-                      Text(message),
-                      const SizedBox(height: 14),
-                    ],
-                    TextField(
-                      controller: controller,
-                      autofocus: autofocus,
-                      obscureText: obscureText,
-                      maxLines: obscureText ? 1 : maxLines,
-                      maxLength: maxLength,
-                      keyboardType: keyboardType,
-                      inputFormatters: inputFormatters,
-                      onChanged: (_) {
-                        if (validationError != null) {
-                          setLocalState(() => validationError = null);
-                        }
-                      },
-                      onSubmitted: (_) => submit(),
-                      decoration: InputDecoration(
-                        labelText: labelText,
-                        hintText: hintText,
-                        errorText: validationError,
-                        focusedBorder: const OutlineInputBorder(
-                          borderSide: BorderSide(color: _accentOrangeBright, width: 1.5),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            return _DialogShell(
+              icon: icon,
+              iconColor: accent,
+              title: title,
               actions: [
                 TextButton(
                   onPressed: () {
@@ -225,6 +223,50 @@ class AppDialogs {
                   child: Text(confirmLabel),
                 ),
               ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (message != null && message.isNotEmpty) ...[
+                    Text(
+                      message,
+                      style: TextStyle(
+                        color: MysticPalette.parchment.withValues(alpha: 0.85),
+                        fontSize: 14,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  TextField(
+                    controller: controller,
+                    autofocus: autofocus,
+                    obscureText: obscureText,
+                    maxLines: obscureText ? 1 : maxLines,
+                    maxLength: maxLength,
+                    keyboardType: keyboardType,
+                    inputFormatters: inputFormatters,
+                    onChanged: (_) {
+                      if (validationError != null) {
+                        setLocalState(() => validationError = null);
+                      }
+                    },
+                    onSubmitted: (_) => submit(),
+                    decoration: InputDecoration(
+                      labelText: labelText,
+                      hintText: hintText,
+                      errorText: validationError,
+                      counterText: maxLength != null ? null : '',
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: _accentOrangeBright,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             );
           },
         ),
@@ -234,6 +276,9 @@ class AppDialogs {
     }
   }
 
+  // -----------------------------------------------------------------
+  // showSnackBar
+  // -----------------------------------------------------------------
   static void showSnackBar(
     BuildContext context, {
     required String message,
@@ -255,24 +300,58 @@ class AppDialogs {
         SnackBar(
           duration: duration,
           behavior: SnackBarBehavior.floating,
+          backgroundColor: MysticPalette.obsidian,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: accent.withValues(alpha: 0.35),
+            ),
+          ),
+          elevation: 8,
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           content: Row(
             children: [
-              Icon(_iconFor(tone), size: 18, color: accent),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message)),
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent.withValues(alpha: 0.15),
+                  border: Border.all(
+                    color: accent.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Icon(_iconFor(tone), size: 16, color: accent),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: const TextStyle(
+                    color: MysticPalette.parchment,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
           action: actionLabel != null && onAction != null
               ? SnackBarAction(
                   label: actionLabel,
                   textColor: _accentOrangeBright,
-                  onPressed: onAction,
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    onAction();
+                  },
                 )
               : null,
         ),
       );
   }
 
+  // -----------------------------------------------------------------
+  // Helfer
+  // -----------------------------------------------------------------
   static IconData _iconFor(AppDialogTone tone) => switch (tone) {
         AppDialogTone.info => Icons.info_outline_rounded,
         AppDialogTone.success => Icons.check_circle_outline_rounded,
@@ -289,6 +368,160 @@ class AppDialogs {
       };
 }
 
+// =====================================================================
+// DIALOG-SHELL – gemeinsame Optik mit Logo, Schatten, Animation
+// =====================================================================
+class _DialogShell extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final Widget child;
+  final List<Widget> actions;
+
+  const _DialogShell({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.child,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        builder: (context, t, child) {
+          return Opacity(
+            opacity: t,
+            child: Transform.scale(
+              scale: 0.96 + 0.04 * t,
+              child: child,
+            ),
+          );
+        },
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 460),
+          decoration: BoxDecoration(
+            color: MysticPalette.obsidian,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: iconColor.withValues(alpha: 0.35),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.45),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+              BoxShadow(
+                color: iconColor.withValues(alpha: 0.10),
+                blurRadius: 20,
+                spreadRadius: 0.5,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header mit Logo
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                child: Row(
+                  children: [
+                    _DialogLogo(icon: icon, color: iconColor),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: MysticPalette.parchment,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 18,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Inhalt
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                  child: child,
+                ),
+              ),
+              // Aktionen
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: actions,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// LOGO im Dialog – Bild mit Fallback auf Icon
+// =====================================================================
+class _DialogLogo extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+
+  const _DialogLogo({required this.icon, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 44,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: MysticPalette.abyss,
+        border: Border.all(
+          color: color.withValues(alpha: 0.55),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.18),
+            blurRadius: 10,
+            spreadRadius: 0.5,
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ClipOval(
+        child: Image.asset(
+          AppDialogs._logoAsset,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Icon(
+            icon,
+            size: 20,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================================
+// _BaseDialog – für showMessage / confirm
+// =====================================================================
 class _BaseDialog extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
@@ -308,40 +541,46 @@ class _BaseDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      icon: Icon(icon, color: iconColor),
-      title: Text(title),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(message),
-            if (details != null && details!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: MysticPalette.abyss,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: const Color(0xFFFF7A00).withValues(alpha: 0.28),
-                  ),
-                ),
-                child: SelectableText(
-                  details!,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    color: MysticPalette.parchment,
-                  ),
+    return _DialogShell(
+      icon: icon,
+      iconColor: iconColor,
+      title: title,
+      actions: actions,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            message,
+            style: TextStyle(
+              color: MysticPalette.parchment.withValues(alpha: 0.85),
+              fontSize: 14,
+              height: 1.35,
+            ),
+          ),
+          if (details != null && details!.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: MysticPalette.abyss,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _accentOrange.withValues(alpha: 0.28),
                 ),
               ),
-            ],
+              child: SelectableText(
+                details!,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: MysticPalette.parchment,
+                ),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
-      actions: actions,
     );
   }
 }

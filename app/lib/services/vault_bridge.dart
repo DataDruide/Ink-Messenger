@@ -75,6 +75,11 @@ abstract class VaultController {
       throw UnsupportedError('Screen saver secure storage is unavailable.');
   Future<void> triggerPanicWipe() async {}
 
+  Future<String?> exportEncryptedBackup({
+    required String passphrase,
+  }) async =>
+      null;
+
   Future<bool> rekeyVault({
     required String currentRealPin,
     required String newRealPin,
@@ -167,6 +172,12 @@ typedef _VaultRekeyDart = int Function(
 );
 
 class VaultBridge implements VaultController {
+  @override
+  Future<String?> exportEncryptedBackup({
+    required String passphrase,
+  }) async =>
+      null;
+
   _VaultRekeyDart? _tryLookupRekey() {
     final lib = _lib;
     if (lib == null) return null;

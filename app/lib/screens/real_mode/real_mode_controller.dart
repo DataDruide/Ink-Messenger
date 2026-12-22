@@ -182,6 +182,10 @@ class RealModeController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void syncScreenProtectionOnResume() {
+    unawaited(_screenProtection.setSecureMode(screenshotProtection));
+  }
+
   @override
   void dispose() {
     _disposed = true;

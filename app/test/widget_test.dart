@@ -15,6 +15,12 @@ import 'package:shadowspeak_app/services/vault_bridge.dart';
 class FakeVaultController implements VaultController {
   @override
   @override
+  Future<String?> exportEncryptedBackup({
+    required String passphrase,
+  }) async =>
+      null;
+
+  @override
   Future<bool> rekeyVault({
     required String currentRealPin,
     required String newRealPin,

@@ -33,13 +33,15 @@ class RealModeScreen extends StatefulWidget {
   State<RealModeScreen> createState() => _RealModeScreenState();
 }
 
-class _RealModeScreenState extends State<RealModeScreen> {
+class _RealModeScreenState extends State<RealModeScreen>
+    with WidgetsBindingObserver {
   late final RealModeController _ctrl;
 
   @override
   void initState() {
     super.initState();
     _ctrl = RealModeController(widget: widget, onLock: widget.onLock, context: context);
+    WidgetsBinding.instance.addObserver(this);
     _ctrl.addListener(_onCtrlChanged);
   }
 
@@ -47,9 +49,18 @@ class _RealModeScreenState extends State<RealModeScreen> {
     if (mounted) setState(() {});
   }
 
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _ctrl.syncScreenProtectionOnResume();
+    }
+  }
+
   @override
   void dispose() {
     _ctrl.removeListener(_onCtrlChanged);
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.dispose();
     super.dispose();
   }

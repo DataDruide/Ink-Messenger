@@ -1,50 +1,332 @@
 import Flutter
 import UIKit
+import Security
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var privacyChannel: FlutterMethodChannel?
+  private var secureModeEnabled = false
+  private var privacyCoverView: UIView?
+
+  private let keychainService = "com.shadowspeak.secure"
+  private let identitySeedAccount = "shadowspeak_identity_seed"
+  private let screenSaverAccount = "shadowspeak_screensaver_verifier"
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    return super.application(
+      application,
+      didFinishLaunchingWithOptions: launchOptions
+    )
   }
 
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+  func didInitializeImplicitFlutterEngine(
+    _ engineBridge: FlutterImplicitEngineBridge
+  ) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
     let channel = FlutterMethodChannel(
       name: "shadowspeak/privacy",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
+
     channel.setMethodCallHandler { [weak self] call, result in
-      self?.handlePrivacyCall(call, result: result)
+      guard let self = self else {
+        result(FlutterError(
+          code: "unavailable",
+          message: "AppDelegate ist nicht verfügbar.",
+          details: nil
+        ))
+        return
+      }
+
+      self.handlePrivacyCall(call, result: result)
     }
+
     privacyChannel = channel
   }
 
-  private func handlePrivacyCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  override func applicationWillResignActive(_ application: UIApplication) {
+    super.applicationWillResignActive(application)
+    showPrivacyCoverIfNeeded()
+  }
+
+  override func applicationDidBecomeActive(_ application: UIApplication) {
+    super.applicationDidBecomeActive(application)
+    removePrivacyCover()
+  }
+
+  private func showPrivacyCoverIfNeeded() {
+    guard secureModeEnabled,
+          privacyCoverView == nil,
+          let appWindow = window else {
+      return
+    }
+
+    let cover = UIView(frame: appWindow.bounds)
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.backgroundColor = UIColor(
+      red: 3.0 / 255.0,
+      green: 7.0 / 255.0,
+      blue: 4.0 / 255.0,
+      alpha: 1.0
+    )
+
+    appWindow.addSubview(cover)
+    privacyCoverView = cover
+  }
+
+  private func removePrivacyCover() {
+    privacyCoverView?.removeFromSuperview()
+    privacyCoverView = nil
+  }
+
+  private func handlePrivacyCall(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
     switch call.method {
-    case "excludeFromBackup":
+    case "setSecureMode":
       guard let args = call.arguments as? [String: Any],
-            let path = args["path"] as? String else {
-        result(FlutterError(code: "bad_args", message: "path fehlt", details: nil))
+            let enabled = args["enabled"] as? Bool else {
+        result(FlutterError(
+          code: "bad_args",
+          message: "enabled fehlt oder ist ungültig.",
+          details: nil
+        ))
         return
       }
-      var url = URL(fileURLWithPath: path)
+
+      secureModeEnabled = enabled
+
+      if !enabled {
+        removePrivacyCover()
+      }
+
+      result(true)
+
+    case "clearClipboard":
+      UIPasteboard.general.items = []
+      result(true)
+
+    case "excludeFromBackup":
+      guard let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String,
+            !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        result(FlutterError(
+          code: "bad_args",
+          message: "path fehlt oder ist ungültig.",
+          details: nil
+        ))
+        return
+      }
+
       do {
+        var url = URL(fileURLWithPath: path)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
         result(true)
       } catch {
-        result(FlutterError(code: "backup_exclude_failed", message: error.localizedDescription, details: nil))
+        result(FlutterError(
+          code: "backup_exclude_failed",
+          message: error.localizedDescription,
+          details: nil
+        ))
+      }
+
+    case "storeIdentitySeed":
+      guard let args = call.arguments as? [String: Any],
+            let seed = args["seed"] as? String,
+            let decoded = Data(base64Encoded: seed),
+            decoded.count == 32 else {
+        result(FlutterError(
+          code: "invalid_seed",
+          message: "Identity seed muss Base64-kodiert und exakt 32 Bytes lang sein.",
+          details: nil
+        ))
+        return
+      }
+
+      do {
+        try saveKeychainValue(seed, account: identitySeedAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "loadIdentitySeed":
+      do {
+        guard let seed = try loadKeychainValue(account: identitySeedAccount) else {
+          result(nil)
+          return
+        }
+
+        guard let decoded = Data(base64Encoded: seed),
+              decoded.count == 32 else {
+          result(FlutterError(
+            code: "invalid_seed",
+            message: "Gespeicherter Identity seed ist ungültig.",
+            details: nil
+          ))
+          return
+        }
+
+        result(seed)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "deleteIdentitySeed":
+      do {
+        try deleteKeychainValue(account: identitySeedAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "storeScreenSaverVerifier":
+      guard let args = call.arguments as? [String: Any],
+            let verifier = args["verifier"] as? String,
+            !verifier.isEmpty else {
+        result(FlutterError(
+          code: "invalid_verifier",
+          message: "Screen saver verifier fehlt.",
+          details: nil
+        ))
+        return
+      }
+
+      do {
+        try saveKeychainValue(verifier, account: screenSaverAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "loadScreenSaverVerifier":
+      do {
+        result(try loadKeychainValue(account: screenSaverAccount))
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "deleteScreenSaverVerifier":
+      do {
+        try deleteKeychainValue(account: screenSaverAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
       }
 
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func keychainQuery(account: String) -> [String: Any] {
+    return [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: account
+    ]
+  }
+
+  private func saveKeychainValue(
+    _ value: String,
+    account: String
+  ) throws {
+    guard let data = value.data(using: .utf8) else {
+      throw NSError(
+        domain: "ShadowSpeak.Keychain",
+        code: -1,
+        userInfo: [NSLocalizedDescriptionKey: "Wert konnte nicht kodiert werden."]
+      )
+    }
+
+    let query = keychainQuery(account: account)
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    ]
+
+    let updateStatus = SecItemUpdate(
+      query as CFDictionary,
+      attributes as CFDictionary
+    )
+
+    if updateStatus == errSecSuccess {
+      return
+    }
+
+    guard updateStatus == errSecItemNotFound else {
+      throw keychainNSError(updateStatus)
+    }
+
+    var addQuery = query
+    addQuery.merge(attributes) { _, new in new }
+
+    let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+
+    guard addStatus == errSecSuccess else {
+      throw keychainNSError(addStatus)
+    }
+  }
+
+  private func loadKeychainValue(account: String) throws -> String? {
+    var query = keychainQuery(account: account)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+
+    if status == errSecItemNotFound {
+      return nil
+    }
+
+    guard status == errSecSuccess else {
+      throw keychainNSError(status)
+    }
+
+    guard let data = item as? Data,
+          let value = String(data: data, encoding: .utf8) else {
+      throw NSError(
+        domain: "ShadowSpeak.Keychain",
+        code: -2,
+        userInfo: [NSLocalizedDescriptionKey: "Keychain-Eintrag ist ungültig."]
+      )
+    }
+
+    return value
+  }
+
+  private func deleteKeychainValue(account: String) throws {
+    let status = SecItemDelete(keychainQuery(account: account) as CFDictionary)
+
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw keychainNSError(status)
+    }
+  }
+
+  private func keychainNSError(_ status: OSStatus) -> NSError {
+    let message = SecCopyErrorMessageString(status, nil) as String?
+      ?? "Unbekannter Keychain-Fehler (\(status))."
+
+    return NSError(
+      domain: "ShadowSpeak.Keychain",
+      code: Int(status),
+      userInfo: [NSLocalizedDescriptionKey: message]
+    )
+  }
+
+  private func keychainError(_ error: Error) -> FlutterError {
+    return FlutterError(
+      code: "keychain_error",
+      message: error.localizedDescription,
+      details: nil
+    )
   }
 }

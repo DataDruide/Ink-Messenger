@@ -78,6 +78,7 @@ abstract class VaultController {
   Future<bool> rekeyVault({
     required String currentRealPin,
     required String newRealPin,
+    String decoyPin = '',
   }) async =>
       false;
 }
@@ -152,13 +153,59 @@ typedef _ScreenSaverPasswordVerifyDart = int Function(
   Pointer<Utf8> verifier,
 );
 
+typedef _VaultRekeyNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> currentPin,
+  Pointer<Utf8> newPin,
+  Pointer<Utf8> fakePin,
+);
+typedef _VaultRekeyDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> currentPin,
+  Pointer<Utf8> newPin,
+  Pointer<Utf8> fakePin,
+);
+
 class VaultBridge implements VaultController {
+  _VaultRekeyDart? _tryLookupRekey() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_VaultRekeyNative, _VaultRekeyDart>(
+        'shadowspeak_vault_rekey',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<bool> rekeyVault({
     required String currentRealPin,
     required String newRealPin,
-  }) async =>
-      false;
+    String decoyPin = '',
+  }) async {
+    final rekeyFn = _tryLookupRekey();
+    if (rekeyFn == null || decoyPin.isEmpty) {
+      return false;
+    }
+
+    final vaultDir = customVaultDir ?? await _vaultDir();
+    final dirPtr = vaultDir.toNativeUtf8();
+    final curPtr = currentRealPin.toNativeUtf8();
+    final newPtr = newRealPin.toNativeUtf8();
+    final fakePtr = decoyPin.toNativeUtf8();
+
+    try {
+      final rc = rekeyFn(dirPtr, curPtr, newPtr, fakePtr);
+      return rc == 1;
+    } finally {
+      malloc.free(dirPtr);
+      malloc.free(curPtr);
+      malloc.free(newPtr);
+      malloc.free(fakePtr);
+    }
+  }
 
   final String? customVaultDir;
   DynamicLibrary? _lib;

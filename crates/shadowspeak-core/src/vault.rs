@@ -690,3 +690,65 @@ mod vault_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod rekey_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_vault_dir(label: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("shadowspeak_rekey_{label}_{nanos}"))
+    }
+
+    #[test]
+    fn rekey_rejects_wrong_current_pin_and_preserves_vault() {
+        let dir = temp_vault_dir("wrong_pin");
+        let vault = SecureVault::new(&dir);
+        vault.init("1234", "9999", b"geheimer-payload").unwrap();
+
+        let err = vault.rekey_real_pin("0000", "5678", "9999").unwrap_err();
+        assert!(matches!(err, VaultError::InvalidPin));
+
+        let outcome = vault.unlock("1234").unwrap();
+        match outcome {
+            UnlockOutcome::UnlockedReal(data) => assert_eq!(data.as_slice(), b"geheimer-payload"),
+            _ => panic!("Erwartet UnlockedReal nach fehlgeschlagenem Re-Key"),
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rekey_rejects_decoy_pin_and_shreds() {
+        let dir = temp_vault_dir("decoy");
+        let vault = SecureVault::new(&dir);
+        vault.init("1234", "9999", b"geheimer-payload").unwrap();
+
+        let err = vault.rekey_real_pin("9999", "5678", "9999").unwrap_err();
+        assert!(matches!(err, VaultError::InvalidPin));
+        assert!(!vault.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rekey_rotates_real_pin_and_preserves_payload() {
+        let dir = temp_vault_dir("ok");
+        let vault = SecureVault::new(&dir);
+        vault.init("1234", "9999", b"geheimer-payload").unwrap();
+
+        vault.rekey_real_pin("1234", "5678", "9999").unwrap();
+
+        assert!(matches!(vault.unlock("1234"), Err(VaultError::InvalidPin)));
+        match vault.unlock("5678").unwrap() {
+            UnlockOutcome::UnlockedReal(data) => assert_eq!(data.as_slice(), b"geheimer-payload"),
+            _ => panic!("Erwartet UnlockedReal mit neuem PIN"),
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

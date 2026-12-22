@@ -151,6 +151,8 @@ class _VaultMigrationScreenState extends State<VaultMigrationScreen> {
                     focusNode: _realFocus,
                     enabled: !_busy,
                     obscureText: _obscure,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     keyboardType: TextInputType.number,
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,
@@ -167,6 +169,8 @@ class _VaultMigrationScreenState extends State<VaultMigrationScreen> {
                     focusNode: _fakeFocus,
                     enabled: !_busy,
                     obscureText: _obscure,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     keyboardType: TextInputType.number,
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,

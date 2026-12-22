@@ -56,6 +56,8 @@ import Security
   override func applicationDidBecomeActive(_ application: UIApplication) {
     super.applicationDidBecomeActive(application)
     removePrivacyCover()
+  
+    excludeVaultFromBackupIfPresent()
   }
 
   private func showPrivacyCoverIfNeeded() {
@@ -329,4 +331,23 @@ import Security
       details: nil
     )
   }
+
+  // SHADOWSPEAK_VAULT_BACKUP_EXCLUSION_START
+  private func excludeVaultFromBackupIfPresent() {
+    guard let appSupport = FileManager.default.urls(
+      for: .applicationSupportDirectory,
+      in: .userDomainMask
+    ).first else { return }
+
+    var vaultDir = appSupport.appendingPathComponent("shadowspeak_vault", isDirectory: true)
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: vaultDir.path, isDirectory: &isDir), isDir.boolValue else {
+      return
+    }
+
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? vaultDir.setResourceValues(values)
+  }
+  // SHADOWSPEAK_VAULT_BACKUP_EXCLUSION_END
 }

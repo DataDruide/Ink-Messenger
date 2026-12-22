@@ -575,6 +575,8 @@ class _PinGateScreenState extends State<PinGateScreen>
                         controller: _pinController,
                         focusNode: _pinFocus,
                         obscureText: _obscurePin,
+                        autocorrect: false,
+                        enableSuggestions: false,
                         autofillHints: const [AutofillHints.password],
                         keyboardType: TextInputType.number,
                         textInputAction: TextInputAction.done,

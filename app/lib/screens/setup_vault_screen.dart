@@ -322,6 +322,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                           focusNode: _realPinFocus,
                           enabled: !_saving,
                           obscureText: _obscurePins,
+                          autocorrect: false,
+                          enableSuggestions: false,
                           keyboardType: TextInputType.number,
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly,
@@ -343,6 +345,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                           focusNode: _fakePinFocus,
                           enabled: !_saving,
                           obscureText: _obscurePins,
+                          autocorrect: false,
+                          enableSuggestions: false,
                           keyboardType: TextInputType.number,
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly,

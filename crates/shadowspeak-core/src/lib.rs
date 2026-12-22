@@ -111,6 +111,44 @@ pub unsafe extern "C" fn shadowspeak_vault_status(base_dir: *const c_char) -> i3
     }
 }
 
+/// Rotiert den echten PIN eines V2-Vaults atomar und baut den Decoy-Slot neu auf.
+/// 1 = Erfolg, -1 = ungültiger/falscher PIN oder falscher Status, 0 = Fehler.
+///
+/// # Safety
+/// Alle vier C-Strings müssen gültig, nullterminiert und lesbar sein.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_vault_rekey(
+    base_dir: *const c_char,
+    current_pin: *const c_char,
+    new_pin: *const c_char,
+    fake_pin: *const c_char,
+) -> i32 {
+    if base_dir.is_null() || current_pin.is_null() || new_pin.is_null() || fake_pin.is_null() {
+        return 0;
+    }
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else { return 0; };
+    let Ok(cur_str) = (unsafe { CStr::from_ptr(current_pin) }).to_str() else { return 0; };
+    let Ok(new_str) = (unsafe { CStr::from_ptr(new_pin) }).to_str() else { return 0; };
+    let Ok(fake_str) = (unsafe { CStr::from_ptr(fake_pin) }).to_str() else { return 0; };
+
+    let mut cur_zero = Zeroizing::new(cur_str.to_owned());
+    let mut new_zero = Zeroizing::new(new_str.to_owned());
+    let mut fake_zero = Zeroizing::new(fake_str.to_owned());
+
+    let vault = SecureVault::new(Path::new(dir_str));
+    let res = vault.rekey_real_pin(&cur_zero, &new_zero, &fake_zero);
+
+    cur_zero.zeroize();
+    new_zero.zeroize();
+    fake_zero.zeroize();
+
+    match res {
+        Ok(()) => 1,
+        Err(VaultError::InvalidPin) => -1,
+        Err(_) => 0,
+    }
+}
+
 /// Migriert einen Legacy-Vault mit echtem und Decoy-PIN.
 /// 1 = Erfolg, 0 = Fehler.
 ///

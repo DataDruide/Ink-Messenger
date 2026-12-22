@@ -286,6 +286,30 @@ impl SecureVault {
         })
     }
 
+    pub fn rekey_real_pin(
+        &self,
+        current_pin: &str,
+        new_pin: &str,
+        fake_pin: &str,
+    ) -> Result<(), VaultError> {
+        if self.status() != VaultStatus::V2 {
+            return Err(VaultError::InvalidPin);
+        }
+        validate_pins(new_pin, fake_pin)?;
+        if current_pin == new_pin {
+            return Err(VaultError::InvalidPin);
+        }
+
+        let payload = match self.unlock(current_pin)? {
+            UnlockOutcome::UnlockedReal(payload) => payload,
+            UnlockOutcome::DecoyTriggered => return Err(VaultError::InvalidPin),
+        };
+
+        let blob = Zeroizing::new(build_v2_blob(new_pin, fake_pin, payload.as_slice())?);
+        write_all_and_sync(&self.v2_file, blob.as_slice())?;
+        Ok(())
+    }
+
     pub fn crypto_shred(&self) -> Result<(), VaultError> {
         shred_file(&self.v2_file)?;
         shred_file(&self.vault_file)?;

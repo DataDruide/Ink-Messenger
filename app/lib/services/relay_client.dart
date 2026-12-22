@@ -1819,6 +1819,7 @@ class EncryptedRelaySession {
 class RelayClient {
   final String baseUrl;
   final RelayEndpointPool endpointPool;
+  final http.Client? _httpClient;
   final Map<String, EphemeralChannelSession> _activeSessions = {};
 
   final FetchMode fetchMode;
@@ -1832,14 +1833,17 @@ class RelayClient {
   RelayClient({
     String? baseUrl,
     RelayEndpointPool? endpointPool,
+    http.Client? httpClient,
     this.fetchMode = FetchMode.erebosPoll,
     this.mailboxFetcher,
   })  : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl()),
+        _httpClient = httpClient,
         endpointPool = endpointPool ??
             RelayEndpointPool(
               origins: [
                 if ((baseUrl ?? defaultBaseUrl()).isNotEmpty)
                   _normalizeBaseUrl(baseUrl ?? defaultBaseUrl()),
+                ...defaultFallbackUrls(),
               ],
             );
 
@@ -1849,6 +1853,25 @@ class RelayClient {
     if (kReleaseMode) return '';
     if (Platform.isAndroid) return 'http://10.0.2.2:8080';
     return 'http://127.0.0.1:8080';
+  }
+
+  static List<String> defaultFallbackUrls() {
+    const raw = String.fromEnvironment(
+      'SHADOWSPEAK_RELAY_FALLBACKS',
+      defaultValue: '',
+    );
+    if (raw.trim().isEmpty) return const [];
+    final seen = <String>{};
+    final result = <String>[];
+    for (final part in raw.split(',')) {
+      final trimmed = part.trim();
+      if (trimmed.isEmpty) continue;
+      final normalized = RelayEndpointPool.normalizeOrigin(trimmed);
+      if (normalized.isNotEmpty && seen.add(normalized)) {
+        result.add(normalized);
+      }
+    }
+    return List.unmodifiable(result);
   }
 
   static String _normalizeBaseUrl(String value) {
@@ -1963,12 +1986,18 @@ class RelayClient {
         }
         final uri = Uri.parse('$origin/channels');
         try {
-          final attempt = await http
-              .post(
-                uri,
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode({'ttl_seconds': ttlSeconds}),
-              )
+          final client = _httpClient;
+          final attempt = await (client != null
+                  ? client.post(
+                      uri,
+                      headers: {'Content-Type': 'application/json'},
+                      body: jsonEncode({'ttl_seconds': ttlSeconds}),
+                    )
+                  : http.post(
+                      uri,
+                      headers: {'Content-Type': 'application/json'},
+                      body: jsonEncode({'ttl_seconds': ttlSeconds}),
+                    ))
               .timeout(const Duration(seconds: 10));
 
           if (attempt.statusCode == 429 || attempt.statusCode >= 500) {

@@ -74,6 +74,12 @@ abstract class VaultController {
   Future<void> deleteScreenSaverVerifier() async =>
       throw UnsupportedError('Screen saver secure storage is unavailable.');
   Future<void> triggerPanicWipe() async {}
+
+  Future<bool> rekeyVault({
+    required String currentRealPin,
+    required String newRealPin,
+  }) async =>
+      false;
 }
 
 typedef _VaultInitNative = Int32 Function(
@@ -147,6 +153,13 @@ typedef _ScreenSaverPasswordVerifyDart = int Function(
 );
 
 class VaultBridge implements VaultController {
+  @override
+  Future<bool> rekeyVault({
+    required String currentRealPin,
+    required String newRealPin,
+  }) async =>
+      false;
+
   final String? customVaultDir;
   DynamicLibrary? _lib;
   late final _VaultInitDart _initVault;

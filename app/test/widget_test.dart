@@ -13,6 +13,13 @@ import 'package:shadowspeak_app/services/vault_bridge.dart';
 // ---------------------------------------------------------------------------
 
 class FakeVaultController implements VaultController {
+  @override
+  Future<bool> rekeyVault({
+    required String currentRealPin,
+    required String newRealPin,
+  }) async =>
+      false;
+
   bool _exists = false;
   String? _realPin;
   String? _fakePin;

@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../../services/screen_protection_service.dart';
+import '../../services/biometric_auth_service.dart';
 
 class RealModeController extends ChangeNotifier {
   final StatefulWidget widget;
@@ -61,6 +62,7 @@ class RealModeController extends ChangeNotifier {
   bool minimizeMetadata = true;
   bool decoyPinEnabled = false;
   final ScreenProtectionService _screenProtection = ScreenProtectionService();
+  final BiometricAuthService _biometricAuth = BiometricAuthService();
   int selectedSection = 0;
   bool isLocked = false;
   bool isScreenSaverVisible = false;
@@ -1213,13 +1215,105 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> _handleChangePin() async {
     touchActivity();
-    if (context.mounted) {
+    if (!context.mounted) return;
+
+    final currentCtrl = TextEditingController();
+    final nextCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+
+    final result = await showDialog<(String, String)?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('PIN ändern'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: currentCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Aktueller PIN'),
+            ),
+            TextField(
+              controller: nextCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Neuer PIN (min. 4 Zeichen)'),
+            ),
+            TextField(
+              controller: confirmCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Neuer PIN bestätigen'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop((currentCtrl.text, nextCtrl.text)),
+            child: const Text('Rotieren'),
+          ),
+        ],
+      ),
+    );
+
+    final confirm = confirmCtrl.text;
+    currentCtrl.dispose();
+    nextCtrl.dispose();
+    confirmCtrl.dispose();
+
+    if (result == null) return;
+    final (currentPin, newPin) = result;
+
+    if (newPin.length < 4 || newPin != confirm || newPin == currentPin) {
+      if (context.mounted) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Ungültige PIN-Eingabe',
+          message:
+              'Der neue PIN muss mindestens 4 Zeichen lang sein, übereinstimmen '
+              'und sich vom aktuellen PIN unterscheiden.',
+          tone: AppDialogTone.warning,
+        );
+      }
+      return;
+    }
+
+    final validCurrent = await _controller.verifyPin(currentPin);
+    if (validCurrent != PinMode.real) {
+      if (context.mounted) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'PIN falsch',
+          message: 'Der aktuelle Real-PIN konnte nicht bestätigt werden.',
+          tone: AppDialogTone.error,
+        );
+      }
+      return;
+    }
+
+    final rotated = await _controller.rekeyVault(
+      currentRealPin: currentPin,
+      newRealPin: newPin,
+    );
+    unawaited(_screenProtection.clearClipboard());
+
+    if (!context.mounted) return;
+    if (rotated) {
       await AppDialogs.showMessage(
         context,
-        title: 'PIN ändern',
+        title: 'PIN aktualisiert',
+        message: 'Der Vault-Schlüssel wurde erfolgreich rotiert.',
+        tone: AppDialogTone.info,
+      );
+    } else {
+      await AppDialogs.showMessage(
+        context,
+        title: 'Re-Keying nicht verfügbar',
         message:
-            'Ein atomares Re-Keying des Vaults ist im Core noch nicht '
-            'freigeschaltet. Der aktuelle PIN bleibt unverändert.',
+            'Der Rust-Core unterstützt `rekeyVault` in diesem Build noch nicht. '
+            'Der aktuelle PIN bleibt unverändert.',
         tone: AppDialogTone.warning,
       );
     }
@@ -1227,16 +1321,18 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> _handleExportBackup() async {
     touchActivity();
-    if (context.mounted) {
-      await AppDialogs.showMessage(
-        context,
-        title: 'Backup-Export',
-        message:
-            'Der verschlüsselte Vault-Export ist noch nicht an den '
-            'Vault-Core angebunden.',
-        tone: AppDialogTone.warning,
-      );
-    }
+    if (!context.mounted) return;
+
+    // Bis ein AEAD-/Argon2id-Container im Rust-Core bereitsteht, wird absichtlich
+    // keine unverschlüsselte Datei geschrieben.
+    await AppDialogs.showMessage(
+      context,
+      title: 'Backup-Export',
+      message:
+          'Verschlüsselter Export (AEAD/Argon2id + excludeFromBackup) ist '
+          'noch nicht im Vault-Core freigeschaltet.',
+      tone: AppDialogTone.warning,
+    );
   }
 
   Future<void> _handleBiometricUnlockChanged(bool enabled) async {
@@ -1246,18 +1342,23 @@ class RealModeController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (context.mounted) {
+
+    final ok = await _biometricAuth.authenticate(
+      reason: 'Biometrische Entsperrung für INK aktivieren',
+    );
+    biometricUnlock = ok;
+    notifyListeners();
+
+    if (!ok && context.mounted) {
       await AppDialogs.showMessage(
         context,
         title: 'Biometrie-Entsperrung',
         message:
-            'Biometrische Authentifizierung (local_auth) ist in dieser '
-            'Build-Konfiguration noch nicht aktiviert. PIN bleibt aktiv.',
+            'Biometrie ist in diesem Build nicht verfügbar oder wurde abgebrochen. '
+            'Der PIN-Fallback bleibt aktiv.',
         tone: AppDialogTone.warning,
       );
     }
-    biometricUnlock = false;
-    notifyListeners();
   }
 
   void _clearDebugLogs() {

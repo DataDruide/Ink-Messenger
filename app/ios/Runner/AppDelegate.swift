@@ -103,7 +103,11 @@ import Security
 
       secureModeEnabled = enabled
 
-      if !enabled {
+      if enabled {
+        if UIApplication.shared.applicationState != .active {
+          applyPrivacyCoverIfNeeded()
+        }
+      } else {
         removePrivacyCover()
       }
 
@@ -350,4 +354,49 @@ import Security
     try? vaultDir.setResourceValues(values)
   }
   // SHADOWSPEAK_VAULT_BACKUP_EXCLUSION_END
+
+  private let privacyCoverTag = 0x53484457 // "SHDW"
+
+  private func activeKeyWindow() -> UIWindow? {
+    if #available(iOS 13.0, *) {
+      let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      for scene in scenes where scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive {
+        if let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+          return win
+        }
+      }
+    }
+    return UIApplication.shared.keyWindow
+  }
+
+  private func applyPrivacyCoverIfNeeded() {
+    guard secureModeEnabled, let window = activeKeyWindow() else { return }
+    if window.viewWithTag(privacyCoverTag) != nil { return }
+
+    let cover = UIView(frame: window.bounds)
+    cover.tag = privacyCoverTag
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.07, alpha: 1.0)
+
+    let label = UILabel()
+    label.text = "INK"
+    label.textColor = UIColor(red: 1.0, green: 0.58, blue: 0.0, alpha: 0.9)
+    label.font = UIFont.monospacedSystemFont(ofSize: 20, weight: .bold)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(label)
+
+    NSLayoutConstraint.activate([
+      label.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+      label.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+    ])
+
+    window.addSubview(cover)
+    window.bringSubviewToFront(cover)
+  }
+
+  private func removePrivacyCover() {
+    for window in UIApplication.shared.windows {
+      window.viewWithTag(privacyCoverTag)?.removeFromSuperview()
+    }
+  }
 }

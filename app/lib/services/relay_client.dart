@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'mailbox_fetcher.dart';
+import 'relay_endpoint_pool.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -1817,6 +1818,7 @@ class EncryptedRelaySession {
 
 class RelayClient {
   final String baseUrl;
+  final RelayEndpointPool endpointPool;
   final Map<String, EphemeralChannelSession> _activeSessions = {};
 
   final FetchMode fetchMode;
@@ -1829,10 +1831,17 @@ class RelayClient {
 
   RelayClient({
     String? baseUrl,
+    RelayEndpointPool? endpointPool,
     this.fetchMode = FetchMode.erebosPoll,
     this.mailboxFetcher,
-  })
-      : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl());
+  })  : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl()),
+        endpointPool = endpointPool ??
+            RelayEndpointPool(
+              origins: [
+                if ((baseUrl ?? defaultBaseUrl()).isNotEmpty)
+                  _normalizeBaseUrl(baseUrl ?? defaultBaseUrl()),
+              ],
+            );
 
   static String defaultBaseUrl() {
     const configuredUrl = String.fromEnvironment('SHADOWSPEAK_RELAY_URL');
@@ -1941,14 +1950,55 @@ class RelayClient {
     final endpoint = SignalProtocol.create(identitySeed);
     try {
       endpoint.pinPeerIdentity(expectedPeerIdentity);
-      final uri = Uri.parse('$baseUrl/channels');
-      final resp = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'ttl_seconds': ttlSeconds}),
-          )
-          .timeout(const Duration(seconds: 10));
+      final now = DateTime.now().toUtc();
+      final candidates = endpointPool.origins.isNotEmpty
+          ? endpointPool.orderedCandidates(now)
+          : [baseUrl];
+
+      http.Response? resp;
+      Object? lastTransportError;
+      for (final origin in candidates) {
+        if (kReleaseMode && !origin.startsWith('https://')) {
+          throw StateError('Release-Builds duerfen nur HTTPS-Relays verwenden.');
+        }
+        final uri = Uri.parse('$origin/channels');
+        try {
+          final attempt = await http
+              .post(
+                uri,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({'ttl_seconds': ttlSeconds}),
+              )
+              .timeout(const Duration(seconds: 10));
+
+          if (attempt.statusCode == 429 || attempt.statusCode >= 500) {
+            endpointPool.recordFailure(origin, DateTime.now().toUtc());
+            lastTransportError = Exception(
+              'Kanal konnte nicht erstellt werden (HTTP ${attempt.statusCode})',
+            );
+            continue;
+          }
+
+          resp = attempt;
+          endpointPool.recordSuccess(origin);
+          break;
+        } on TimeoutException catch (e) {
+          endpointPool.recordFailure(origin, DateTime.now().toUtc());
+          lastTransportError = e;
+        } on SocketException catch (e) {
+          endpointPool.recordFailure(origin, DateTime.now().toUtc());
+          lastTransportError = e;
+        } on http.ClientException catch (e) {
+          endpointPool.recordFailure(origin, DateTime.now().toUtc());
+          lastTransportError = e;
+        }
+      }
+
+      if (resp == null) {
+        throw Exception(
+          'Kanal konnte auf keinem Relay erstellt werden: $lastTransportError',
+        );
+      }
 
       if (resp.statusCode != 201) {
         final snippet = resp.body.length > 200

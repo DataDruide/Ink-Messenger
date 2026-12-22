@@ -2,7 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shadowspeak/services/mailbox_fetcher.dart';
+import 'package:shadowspeak_app/services/mailbox_fetcher.dart';
 
 void main() {
   group('MailboxPadding', () {

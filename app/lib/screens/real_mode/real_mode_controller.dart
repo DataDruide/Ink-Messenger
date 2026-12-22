@@ -51,6 +51,15 @@ class RealModeController extends ChangeNotifier {
   bool rotateOnSend = true;
   bool showTechnicalDetails = false;
   bool screenshotProtection = true;
+  int selfDestructSeconds = 0;
+  int screensaverTimeoutSeconds = 120;
+  bool biometricUnlock = false;
+  bool disableLinkPreviews = true;
+  bool readReceipts = false;
+  bool typingIndicators = false;
+  bool hideOnlineStatus = true;
+  bool minimizeMetadata = true;
+  bool decoyPinEnabled = false;
   final ScreenProtectionService _screenProtection = ScreenProtectionService();
   int selectedSection = 0;
   bool isLocked = false;
@@ -216,8 +225,11 @@ class RealModeController extends ChangeNotifier {
         screenSaverVerifier == null) {
       return;
     }
+    if (screensaverTimeoutSeconds <= 0) {
+      return;
+    }
     _screenSaverTimer = Timer(
-        Duration(seconds: (widget as dynamic).inactivityThresholdSecs ?? 120),
+        Duration(seconds: screensaverTimeoutSeconds),
         _showScreenSaver);
   }
 
@@ -1199,23 +1211,130 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<void> _handleChangePin() async {
+    touchActivity();
+    if (context.mounted) {
+      await AppDialogs.showMessage(
+        context,
+        title: 'PIN ändern',
+        message:
+            'Ein atomares Re-Keying des Vaults ist im Core noch nicht '
+            'freigeschaltet. Der aktuelle PIN bleibt unverändert.',
+        tone: AppDialogTone.warning,
+      );
+    }
+  }
+
+  Future<void> _handleExportBackup() async {
+    touchActivity();
+    if (context.mounted) {
+      await AppDialogs.showMessage(
+        context,
+        title: 'Backup-Export',
+        message:
+            'Der verschlüsselte Vault-Export ist noch nicht an den '
+            'Vault-Core angebunden.',
+        tone: AppDialogTone.warning,
+      );
+    }
+  }
+
+  Future<void> _handleBiometricUnlockChanged(bool enabled) async {
+    touchActivity();
+    if (!enabled) {
+      biometricUnlock = false;
+      notifyListeners();
+      return;
+    }
+    if (context.mounted) {
+      await AppDialogs.showMessage(
+        context,
+        title: 'Biometrie-Entsperrung',
+        message:
+            'Biometrische Authentifizierung (local_auth) ist in dieser '
+            'Build-Konfiguration noch nicht aktiviert. PIN bleibt aktiv.',
+        tone: AppDialogTone.warning,
+      );
+    }
+    biometricUnlock = false;
+    notifyListeners();
+  }
+
+  void _clearDebugLogs() {
+    touchActivity();
+    notifyListeners();
+  }
+
   Widget buildSettingsTab() {
     return SettingsScreen(
       busy: busy,
       rotateOnSend: rotateOnSend,
       showTechnicalDetails: showTechnicalDetails,
+      selfDestructSeconds: selfDestructSeconds,
+      screensaverTimeoutSeconds: screensaverTimeoutSeconds,
+      biometricUnlock: biometricUnlock,
       screenshotProtection: screenshotProtection,
+      disableLinkPreviews: disableLinkPreviews,
+      readReceipts: readReceipts,
+      typingIndicators: typingIndicators,
+      hideOnlineStatus: hideOnlineStatus,
+      minimizeMetadata: minimizeMetadata,
+      decoyPinEnabled: decoyPinEnabled,
       onRotateOnSendChanged: updateEpochRotation,
       onShowTechnicalDetailsChanged: (v) {
         showTechnicalDetails = v;
         notifyListeners();
+      },
+      onSelfDestructChanged: (seconds) {
+        selfDestructSeconds = seconds;
+        notifyListeners();
+      },
+      onScreensaverTimeoutChanged: (seconds) {
+        screensaverTimeoutSeconds = seconds;
+        notifyListeners();
+        _scheduleScreenSaver();
+      },
+      onBiometricUnlockChanged: (v) {
+        unawaited(_handleBiometricUnlockChanged(v));
       },
       onScreenshotProtectionChanged: (v) {
         screenshotProtection = v;
         notifyListeners();
         unawaited(_screenProtection.setSecureMode(v));
       },
+      onDisableLinkPreviewsChanged: (v) {
+        disableLinkPreviews = v;
+        notifyListeners();
+      },
+      onReadReceiptsChanged: (v) {
+        readReceipts = v;
+        notifyListeners();
+      },
+      onTypingIndicatorsChanged: (v) {
+        typingIndicators = v;
+        notifyListeners();
+      },
+      onHideOnlineStatusChanged: (v) {
+        hideOnlineStatus = v;
+        notifyListeners();
+      },
+      onMinimizeMetadataChanged: (v) {
+        minimizeMetadata = v;
+        notifyListeners();
+      },
+      onDecoyPinEnabledChanged: (v) {
+        decoyPinEnabled = v;
+        notifyListeners();
+      },
       onLockVault: lockRealMode,
+      onChangePin: () {
+        unawaited(_handleChangePin());
+      },
+      onExportBackup: () {
+        unawaited(_handleExportBackup());
+      },
+      onPanicWipe: triggerPanicMode,
+      onClearDebugLogs: _clearDebugLogs,
     );
   }
 

@@ -6,6 +6,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'mailbox_fetcher.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -1217,6 +1218,7 @@ class EncryptedRelaySession {
       StreamController<DecodedRelayFrame>();
   final Set<String> _seenFrameDigests = {};
   final Set<String> _seenControlDigests = {};
+  final NonceDedupeCache _emittedFrameNonces = NonceDedupeCache(capacity: 512);
   final Set<DecodedRelayFrame> _pendingFrames = {};
   StreamSubscription<dynamic>? _channelSubscription;
   Completer<void>? _handshakeCompleter;
@@ -1671,6 +1673,11 @@ class EncryptedRelaySession {
         frame.dispose();
         return;
       }
+      final nonceKey = base64UrlEncode(frame.nonce);
+      if (!_emittedFrameNonces.markIfNew(nonceKey)) {
+        frame.dispose();
+        return;
+      }
       _incomingController.add(frame);
     } catch (_) {
       frame.dispose();
@@ -1812,7 +1819,19 @@ class RelayClient {
   final String baseUrl;
   final Map<String, EphemeralChannelSession> _activeSessions = {};
 
-  RelayClient({String? baseUrl})
+  final FetchMode fetchMode;
+  final MailboxFetcher? mailboxFetcher;
+
+  Future<void> handleWakeSignal({Duration? maxJitter}) async {
+    if (fetchMode != FetchMode.wakeOnly) return;
+    await mailboxFetcher?.onWakeSignal(maxJitter: maxJitter);
+  }
+
+  RelayClient({
+    String? baseUrl,
+    this.fetchMode = FetchMode.erebosPoll,
+    this.mailboxFetcher,
+  })
       : baseUrl = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl());
 
   static String defaultBaseUrl() {

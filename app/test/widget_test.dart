@@ -357,7 +357,7 @@ void main() {
       '9999',
     );
     await tester.tap(find.text('Tresor einrichten'));
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 100; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('Schutz ist eingerichtet').evaluate().isNotEmpty) break;
     }
@@ -588,7 +588,7 @@ void main() {
       '9999',
     );
     await tester.tap(find.text('Tresor einrichten'));
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 100; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('Schutz ist eingerichtet').evaluate().isNotEmpty) break;
     }

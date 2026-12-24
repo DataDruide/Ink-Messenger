@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 const CHALLENGE_TTL_SECONDS: i64 = 300;
 const SIGNATURE_DOMAIN: &[u8] = b"SHADOWSPEAK_DEVICE_REGISTRATION_V1";
+const DEVICE_LOGIN_SIGNATURE_DOMAIN: &[u8] = b"SHADOWSPEAK_DEVICE_LOGIN_V1";
 const ACCESS_TOKEN_TTL_SECONDS: usize = 300;
 const REFRESH_TOKEN_TTL_SECONDS: i64 = 30 * 24 * 60 * 60;
 const JWT_ISSUER: &str = "shadowspeak-backend";
@@ -49,6 +50,14 @@ pub struct RegisterRequest {
     pub device_public_key: String,
     pub signature: String,
     pub display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct DeviceLoginRequest {
+    pub challenge_id: Uuid,
+    pub nonce: String,
+    pub device_public_key: String,
+    pub signature: String,
 }
 
 #[derive(Serialize)]
@@ -107,10 +116,30 @@ pub fn registration_signing_message(
     registration_message(challenge_id, nonce, public_key)
 }
 
+fn device_login_message(challenge_id: Uuid, nonce: &[u8; 32], public_key: &[u8; 32]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(DEVICE_LOGIN_SIGNATURE_DOMAIN.len() + 16 + 32 + 32);
+
+    message.extend_from_slice(DEVICE_LOGIN_SIGNATURE_DOMAIN);
+    message.extend_from_slice(challenge_id.as_bytes());
+    message.extend_from_slice(nonce);
+    message.extend_from_slice(public_key);
+    message
+}
+
+pub fn device_login_signing_message(
+    challenge_id: Uuid,
+    nonce: &[u8; 32],
+    public_key: &[u8; 32],
+) -> Vec<u8> {
+    device_login_message(challenge_id, nonce, public_key)
+}
+
 pub fn auth_router() -> Router<AuthState> {
     Router::new()
         .route("/auth/challenges", post(create_challenge))
         .route("/auth/register", post(register_device))
+        .route("/auth/device-challenges", post(create_device_challenge))
+        .route("/auth/device-login", post(device_login))
         .route("/auth/refresh", post(refresh_session))
         .route("/auth/me", get(authenticated_me))
 }
@@ -177,6 +206,223 @@ async fn create_challenge(
         challenge_id,
         nonce: URL_SAFE_NO_PAD.encode(nonce),
         expires_in: CHALLENGE_TTL_SECONDS as u64,
+    }))
+}
+
+async fn create_device_challenge(
+    State(state): State<AuthState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    Json(request): Json<ChallengeRequest>,
+) -> Result<Json<ChallengeResponse>, Response> {
+    let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
+
+    if !state.challenge_rate_limiter.allow(client_ip) {
+        return Err((StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "60")]).into_response());
+    }
+
+    let public_key = decode_fixed::<32>(&request.device_public_key)
+        .ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
+
+    VerifyingKey::from_bytes(&public_key).map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+
+    let account_id: Option<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT a.id
+        FROM accounts a
+        INNER JOIN devices d ON d.account_id = a.id
+        WHERE a.identity_public_key = $1
+          AND d.public_key = $1
+          AND a.status = 'active'
+          AND d.status = 'active'
+          AND d.revoked_at IS NULL
+        "#,
+    )
+    .bind(public_key.as_slice())
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+
+    let account_id = account_id.ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+
+    let challenge_id = Uuid::new_v4();
+    let mut nonce = [0u8; 32];
+    OsRng.fill_bytes(&mut nonce);
+
+    sqlx::query(
+        r#"
+        INSERT INTO auth_challenges
+            (id, purpose, account_id, device_public_key, nonce, expires_at)
+        VALUES
+            ($1, 'device_enrollment', $2, $3, $4,
+             NOW() + ($5 * INTERVAL '1 second'))
+        "#,
+    )
+    .bind(challenge_id)
+    .bind(account_id)
+    .bind(public_key.as_slice())
+    .bind(nonce.as_slice())
+    .bind(CHALLENGE_TTL_SECONDS)
+    .execute(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+
+    Ok(Json(ChallengeResponse {
+        challenge_id,
+        nonce: URL_SAFE_NO_PAD.encode(nonce),
+        expires_in: CHALLENGE_TTL_SECONDS as u64,
+    }))
+}
+
+async fn device_login(
+    State(state): State<AuthState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    Json(request): Json<DeviceLoginRequest>,
+) -> Result<Json<RegisterResponse>, StatusCode> {
+    let client_ip = request_client_ip(&headers, connect_info, state.trust_proxy_headers);
+
+    if !state.challenge_rate_limiter.allow(client_ip) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let public_key =
+        decode_fixed::<32>(&request.device_public_key).ok_or(StatusCode::BAD_REQUEST)?;
+    let nonce = decode_fixed::<32>(&request.nonce).ok_or(StatusCode::BAD_REQUEST)?;
+    let signature_bytes = decode_fixed::<64>(&request.signature).ok_or(StatusCode::BAD_REQUEST)?;
+
+    let verifying_key =
+        VerifyingKey::from_bytes(&public_key).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let signature = Signature::from_bytes(&signature_bytes);
+
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let challenge = sqlx::query_as::<_, (Vec<u8>, Vec<u8>, String, Option<Uuid>, bool)>(
+        r#"
+        SELECT device_public_key, nonce, purpose, account_id,
+               (expires_at > NOW() AND consumed_at IS NULL)
+        FROM auth_challenges
+        WHERE id = $1
+        FOR UPDATE
+        "#,
+    )
+    .bind(request.challenge_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let (stored_key, stored_nonce, purpose, challenge_account_id, is_valid) = challenge;
+
+    if !is_valid
+        || purpose != "device_enrollment"
+        || stored_key.as_slice() != public_key
+        || stored_nonce.as_slice() != nonce
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let account_id = challenge_account_id.ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let message = device_login_message(request.challenge_id, &nonce, &public_key);
+    verifying_key
+        .verify(&message, &signature)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+
+    // Account und Gerät während der Statusprüfung und Sitzungserstellung sperren.
+    let active_device = sqlx::query_as::<_, (Uuid, Uuid)>(
+        r#"
+        SELECT a.id, d.id
+        FROM accounts a
+        INNER JOIN devices d ON d.account_id = a.id
+        WHERE a.id = $1
+          AND a.identity_public_key = $2
+          AND d.public_key = $2
+          AND a.status = 'active'
+          AND d.status = 'active'
+          AND d.revoked_at IS NULL
+        FOR UPDATE OF a, d
+        "#,
+    )
+    .bind(account_id)
+    .bind(public_key.as_slice())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    let (account_id, device_id) = active_device;
+    let session_id = Uuid::new_v4();
+    let token_family_id = Uuid::new_v4();
+
+    let mut refresh_bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut refresh_bytes);
+
+    let refresh_token = URL_SAFE_NO_PAD.encode(refresh_bytes);
+    let refresh_token_hash: [u8; 32] = Sha256::digest(refresh_bytes).into();
+    refresh_bytes.fill(0);
+
+    let access_token = issue_access_token(&state.jwt_secret, account_id, session_id, device_id)?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO sessions
+            (id, account_id, device_id, refresh_token_hash,
+             token_family_id, expires_at)
+        VALUES
+            ($1, $2, $3, $4, $5,
+             NOW() + ($6 * INTERVAL '1 second'))
+        "#,
+    )
+    .bind(session_id)
+    .bind(account_id)
+    .bind(device_id)
+    .bind(refresh_token_hash.as_slice())
+    .bind(token_family_id)
+    .bind(REFRESH_TOKEN_TTL_SECONDS)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    sqlx::query(
+        "INSERT INTO audit_events (id, account_id, device_id, event_type) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(account_id)
+    .bind(device_id)
+    .bind("device_session_recovered")
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let consumed = sqlx::query(
+        "UPDATE auth_challenges SET consumed_at = NOW() WHERE id = $1 AND consumed_at IS NULL",
+    )
+    .bind(request.challenge_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    if consumed.rows_affected() != 1 {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    tx.commit()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(RegisterResponse {
+        account_id,
+        device_id,
+        status: "recovered",
+        access_token,
+        refresh_token,
+        token_type: "Bearer",
+        expires_in: ACCESS_TOKEN_TTL_SECONDS as u64,
     }))
 }
 
@@ -845,6 +1091,11 @@ mod tests {
         refresh_token: String,
     }
 
+    struct DeviceFixture {
+        account_id: Uuid,
+        signing_key: ed25519_dalek::SigningKey,
+    }
+
     async fn integration_db() -> IntegrationDb {
         let url = std::env::var("SHADOWSPEAK_TEST_DATABASE_URL")
             .expect("SHADOWSPEAK_TEST_DATABASE_URL muss gesetzt sein");
@@ -942,7 +1193,45 @@ mod tests {
         }
     }
 
+    async fn create_device_fixture(db: &IntegrationDb) -> DeviceFixture {
+        let account_id = Uuid::new_v4();
+        let device_id = Uuid::new_v4();
+        let mut secret = [0u8; 32];
+        OsRng.fill_bytes(&mut secret);
+        let signing_key = SigningKey::from_bytes(&secret);
+        let public_key = signing_key.verifying_key().to_bytes();
+
+        sqlx::query("INSERT INTO accounts (id, identity_public_key) VALUES ($1, $2)")
+            .bind(account_id)
+            .bind(public_key.as_slice())
+            .execute(&db.pool)
+            .await
+            .expect("Recovery-Testaccount konnte nicht angelegt werden");
+
+        sqlx::query(
+            "INSERT INTO devices (id, account_id, public_key, display_name, role)
+             VALUES ($1, $2, $3, 'Recovery Integration Test', 'admin')",
+        )
+        .bind(device_id)
+        .bind(account_id)
+        .bind(public_key.as_slice())
+        .execute(&db.pool)
+        .await
+        .expect("Recovery-Testgerät konnte nicht angelegt werden");
+
+        DeviceFixture {
+            account_id,
+            signing_key,
+        }
+    }
+
     async fn cleanup_account(db: &IntegrationDb, account_id: Uuid) {
+        sqlx::query("DELETE FROM audit_events WHERE account_id = $1")
+            .bind(account_id)
+            .execute(&db.pool)
+            .await
+            .expect("Audit-Einträge konnten nicht bereinigt werden");
+
         sqlx::query("DELETE FROM sessions WHERE account_id = $1")
             .bind(account_id)
             .execute(&db.pool)
@@ -1070,6 +1359,164 @@ mod tests {
             .unwrap();
 
         cleanup_account(&db, registration.account_id).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated PostgreSQL integration database"]
+    async fn postgres_device_login_recovers_session_and_rejects_replay() {
+        use ed25519_dalek::Signer;
+
+        let db = integration_db().await;
+        let fixture = create_device_fixture(&db).await;
+        let public_key = fixture.signing_key.verifying_key().to_bytes();
+        let public_key_encoded = URL_SAFE_NO_PAD.encode(public_key);
+
+        let challenge = create_device_challenge(
+            State(db.state.clone()),
+            None,
+            HeaderMap::new(),
+            Json(ChallengeRequest {
+                device_public_key: public_key_encoded.clone(),
+            }),
+        )
+        .await
+        .expect("Device-Challenge konnte nicht erstellt werden")
+        .0;
+
+        let nonce =
+            decode_fixed::<32>(&challenge.nonce).expect("Device-Challenge-Nonce ist ungültig");
+        let message = device_login_signing_message(challenge.challenge_id, &nonce, &public_key);
+        let signature = fixture.signing_key.sign(&message);
+        let signature_encoded = URL_SAFE_NO_PAD.encode(signature.to_bytes());
+
+        let response = device_login(
+            State(db.state.clone()),
+            None,
+            HeaderMap::new(),
+            Json(DeviceLoginRequest {
+                challenge_id: challenge.challenge_id,
+                nonce: challenge.nonce.clone(),
+                device_public_key: public_key_encoded.clone(),
+                signature: signature_encoded.clone(),
+            }),
+        )
+        .await
+        .expect("Geräte-Session konnte nicht wiederhergestellt werden")
+        .0;
+
+        assert_eq!(response.account_id, fixture.account_id);
+        assert_eq!(response.status, "recovered");
+        assert_eq!(response.expires_in, ACCESS_TOKEN_TTL_SECONDS as u64);
+        assert!(decode_access_token(&response.access_token, &db.state.jwt_secret).is_ok());
+        assert!(decode_refresh_token(&response.refresh_token).is_some());
+
+        let session_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE account_id = $1")
+                .bind(fixture.account_id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(session_count, 1, "Recovery muss genau eine Session anlegen");
+
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_events
+             WHERE account_id = $1 AND event_type = 'device_session_recovered'",
+        )
+        .bind(fixture.account_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(audit_count, 1, "Recovery muss protokolliert werden");
+
+        let challenge_consumed: bool =
+            sqlx::query_scalar("SELECT consumed_at IS NOT NULL FROM auth_challenges WHERE id = $1")
+                .bind(challenge.challenge_id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert!(challenge_consumed, "Challenge muss atomar verbraucht sein");
+
+        let replay = device_login(
+            State(db.state.clone()),
+            None,
+            HeaderMap::new(),
+            Json(DeviceLoginRequest {
+                challenge_id: challenge.challenge_id,
+                nonce: challenge.nonce,
+                device_public_key: public_key_encoded,
+                signature: signature_encoded,
+            }),
+        )
+        .await;
+        assert!(matches!(replay, Err(StatusCode::UNAUTHORIZED)));
+
+        cleanup_account(&db, fixture.account_id).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated PostgreSQL integration database"]
+    async fn postgres_device_login_rejects_revoked_device() {
+        use ed25519_dalek::Signer;
+
+        let db = integration_db().await;
+        let fixture = create_device_fixture(&db).await;
+        let public_key = fixture.signing_key.verifying_key().to_bytes();
+        let public_key_encoded = URL_SAFE_NO_PAD.encode(public_key);
+
+        let challenge = create_device_challenge(
+            State(db.state.clone()),
+            None,
+            HeaderMap::new(),
+            Json(ChallengeRequest {
+                device_public_key: public_key_encoded.clone(),
+            }),
+        )
+        .await
+        .expect("Device-Challenge konnte nicht erstellt werden")
+        .0;
+
+        sqlx::query(
+            "UPDATE devices SET status = 'revoked', revoked_at = NOW()
+             WHERE account_id = $1 AND public_key = $2",
+        )
+        .bind(fixture.account_id)
+        .bind(public_key.as_slice())
+        .execute(&db.pool)
+        .await
+        .expect("Testgerät konnte nicht widerrufen werden");
+
+        let nonce =
+            decode_fixed::<32>(&challenge.nonce).expect("Device-Challenge-Nonce ist ungültig");
+        let message = device_login_signing_message(challenge.challenge_id, &nonce, &public_key);
+        let signature = fixture.signing_key.sign(&message);
+
+        let result = device_login(
+            State(db.state.clone()),
+            None,
+            HeaderMap::new(),
+            Json(DeviceLoginRequest {
+                challenge_id: challenge.challenge_id,
+                nonce: challenge.nonce,
+                device_public_key: public_key_encoded,
+                signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+            }),
+        )
+        .await;
+
+        assert!(matches!(result, Err(StatusCode::UNAUTHORIZED)));
+
+        let session_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE account_id = $1")
+                .bind(fixture.account_id)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            session_count, 0,
+            "Widerrufenes Gerät darf keine Session erhalten"
+        );
+
+        cleanup_account(&db, fixture.account_id).await;
     }
 
     #[tokio::test]

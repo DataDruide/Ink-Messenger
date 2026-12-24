@@ -97,9 +97,9 @@ class _PinGateScreenState extends State<PinGateScreen>
         final theme = Theme.of(dialogContext);
         final textTheme = theme.textTheme;
         final accent = _resolvePrimaryAccent(theme);
-        final accentBright = _resolveBrightAccent(theme);
         final onAccent = _resolveOnPrimary(theme);
-        final surface = theme.dialogTheme.backgroundColor ?? MysticPalette.obsidian;
+        final surface =
+            theme.dialogTheme.backgroundColor ?? MysticPalette.obsidian;
         final onSurface = theme.colorScheme.onSurface == Colors.transparent
             ? MysticPalette.parchment
             : theme.colorScheme.onSurface;
@@ -689,9 +689,8 @@ class _PinGateScreenState extends State<PinGateScreen>
                             color: accentBright,
                           ),
                           suffixIcon: IconButton(
-                            tooltip: _obscurePin
-                                ? 'PIN anzeigen'
-                                : 'PIN verbergen',
+                            tooltip:
+                                _obscurePin ? 'PIN anzeigen' : 'PIN verbergen',
                             onPressed: () {
                               HapticFeedback.selectionClick();
                               setState(() => _obscurePin = !_obscurePin);

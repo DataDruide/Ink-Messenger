@@ -92,6 +92,115 @@ class PrivacyBridge {
     _requireSuccess(result, 'deleteIdentitySeed');
   }
 
+  static Future<void> storeBackendTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Backend token storage requires a native platform.');
+    }
+    if (accessToken.trim().isEmpty || refreshToken.trim().isEmpty) {
+      throw ArgumentError('Backend tokens must not be empty.');
+    }
+
+    final payload = jsonEncode({
+      'access_token': accessToken,
+      'refresh_token': refreshToken,
+    });
+
+    final stored = await _channel.invokeMethod<bool>(
+      'storeBackendTokens',
+      {'tokens': payload},
+    );
+    _requireSuccess(stored, 'storeBackendTokens');
+  }
+
+  static Future<Map<String, String>?> loadBackendTokens() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Backend token storage requires a native platform.');
+    }
+
+    final payload = await _channel.invokeMethod<String>('loadBackendTokens');
+    if (payload == null) return null;
+
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map<String, dynamic>) {
+      throw StateError('Stored backend tokens are invalid.');
+    }
+
+    final accessToken = decoded['access_token'];
+    final refreshToken = decoded['refresh_token'];
+    if (accessToken is! String ||
+        refreshToken is! String ||
+        accessToken.isEmpty ||
+        refreshToken.isEmpty) {
+      throw StateError('Stored backend token pair is incomplete.');
+    }
+
+    return {
+      'access_token': accessToken,
+      'refresh_token': refreshToken,
+    };
+  }
+
+  static Future<void> deleteBackendTokens() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Backend token storage requires a native platform.');
+    }
+
+    final deleted = await _channel.invokeMethod<bool>('deleteBackendTokens');
+    _requireSuccess(deleted, 'deleteBackendTokens');
+  }
+
+  static Future<void> markBackendRefreshPending() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Backend refresh state requires a native secure store.',
+      );
+    }
+
+    final stored = await _channel.invokeMethod<bool>(
+      'markBackendRefreshPending',
+    );
+    _requireSuccess(stored, 'markBackendRefreshPending');
+  }
+
+  static Future<bool> hasPendingBackendRefresh() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Backend refresh state requires a native secure store.',
+      );
+    }
+
+    final pending = await _channel.invokeMethod<bool>(
+      'hasPendingBackendRefresh',
+    );
+
+    if (pending == null) {
+      throw StateError(
+        'Backend-Refresh-Status konnte nicht sicher gelesen werden.',
+      );
+    }
+
+    return pending;
+  }
+
+  static Future<void> clearBackendRefreshPending() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Backend refresh state requires a native secure store.',
+      );
+    }
+
+    final cleared = await _channel.invokeMethod<bool>(
+      'clearBackendRefreshPending',
+    );
+    _requireSuccess(cleared, 'clearBackendRefreshPending');
+  }
+
   static Future<String?> loadScreenSaverVerifier() async {
     if (kIsWeb) {
       throw UnsupportedError(

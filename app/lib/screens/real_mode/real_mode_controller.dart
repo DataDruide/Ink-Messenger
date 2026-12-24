@@ -20,6 +20,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../../services/screen_protection_service.dart';
 import '../../services/biometric_auth_service.dart';
+import '../../services/backend_auth_client.dart';
 
 class RealModeController extends ChangeNotifier {
   final StatefulWidget widget;
@@ -28,6 +29,7 @@ class RealModeController extends ChangeNotifier {
 
   late final RelayClient _relay;
   late final ContactStore _contactStore;
+  final BackendAuthClient _backendAuth = BackendAuthClient();
   late final VaultController _controller;
 
   StreamSubscription<DecodedRelayFrame>? _frameSub;
@@ -70,6 +72,8 @@ class RealModeController extends ChangeNotifier {
   bool isSavingScreenSaver = false;
   bool isVerifyingScreenSaver = false;
   bool contactsReady = false;
+  bool backendRegistrationInProgress = false;
+  String backendRegistrationStatus = 'Noch nicht registriert';
   bool _disposed = false;
   String? screenSaverVerifier;
   String? screenSaverError;
@@ -188,6 +192,7 @@ class RealModeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _backendAuth.dispose();
     unawaited(
       PrivacyBridge.setSecureMode(false).catchError((Object error) {
         if (kDebugMode) {
@@ -1429,9 +1434,113 @@ class RealModeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> registerBackendDevice() async {
+    if (_disposed || backendRegistrationInProgress) return;
+
+    if (!contactsReady) {
+      backendRegistrationStatus = 'Geräteidentität noch nicht bereit';
+      notifyListeners();
+      return;
+    }
+
+    final identitySeed = _contactStore.identitySeed;
+    if (identitySeed == null || identitySeed.isEmpty) {
+      backendRegistrationStatus = 'Geräteidentität nicht verfügbar';
+      notifyListeners();
+      return;
+    }
+
+    backendRegistrationInProgress = true;
+    backendRegistrationStatus = 'Backend-Verbindung wird geprüft …';
+    notifyListeners();
+
+    try {
+      final storedTokens = await PrivacyBridge.loadBackendTokens();
+      if (_disposed) return;
+
+      if (storedTokens != null) {
+        try {
+          final session = await _backendAuth.getMe();
+          if (_disposed) return;
+
+          final deviceId = session['device_id'];
+          backendRegistrationStatus = deviceId is String
+              ? 'Bereits registriert · Gerät ${deviceId.substring(0, deviceId.length.clamp(0, 8))}'
+              : 'Dieses Gerät ist bereits registriert';
+        } catch (_) {
+          if (_disposed) return;
+
+          // Nur nach eindeutiger Entfernung der ungültigen Tokens
+          // darf die Sitzung mit der Geräteidentität wiederhergestellt werden.
+          final remainingTokens = await PrivacyBridge.loadBackendTokens();
+          if (_disposed) return;
+          if (remainingTokens != null) rethrow;
+
+          final recovered = await _backendAuth.recoverDeviceSession(
+            identitySeed: identitySeed,
+          );
+          if (_disposed) return;
+
+          final deviceId = recovered['device_id'];
+          backendRegistrationStatus = deviceId is String
+              ? 'Sitzung wiederhergestellt · Gerät ${deviceId.substring(0, deviceId.length.clamp(0, 8))}'
+              : 'Backend-Sitzung erfolgreich wiederhergestellt';
+        }
+      } else {
+        try {
+          final recovered = await _backendAuth.recoverDeviceSession(
+            identitySeed: identitySeed,
+          );
+          if (_disposed) return;
+
+          final deviceId = recovered['device_id'];
+          backendRegistrationStatus = deviceId is String
+              ? 'Sitzung wiederhergestellt · Gerät ${deviceId.substring(0, deviceId.length.clamp(0, 8))}'
+              : 'Backend-Sitzung erfolgreich wiederhergestellt';
+        } on BackendDeviceNotFoundException {
+          // Ausschließlich ein 404 der Challenge-Abfrage erlaubt
+          // eine erstmalige Registrierung.
+          final registered = await _backendAuth.registerDevice(
+            identitySeed: identitySeed,
+            displayName: aliasController.text.trim(),
+          );
+          if (_disposed) return;
+
+          final deviceId = registered['device_id'];
+          backendRegistrationStatus = deviceId is String
+              ? 'Registriert · Gerät ${deviceId.substring(0, deviceId.length.clamp(0, 8))}'
+              : 'Gerät erfolgreich registriert';
+        }
+      }
+    } on BackendDeviceNotFoundException {
+      if (_disposed) return;
+      backendRegistrationStatus =
+          'Gerät ist beim Backend unbekannt oder wurde widerrufen';
+    } on BackendHttpException catch (error) {
+      if (_disposed) return;
+      backendRegistrationStatus = error.statusCode == 429
+          ? 'Backend begrenzt Anfragen. Bitte später erneut versuchen.'
+          : 'Backend antwortet mit HTTP ${error.statusCode}.';
+    } catch (_) {
+      if (_disposed) return;
+      backendRegistrationStatus =
+          'Backend-Verbindung oder Geräteprüfung fehlgeschlagen';
+    } finally {
+      if (!_disposed) {
+        backendRegistrationInProgress = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Widget buildSettingsTab() {
     return SettingsScreen(
       busy: busy,
+      backendRegistrationStatus: backendRegistrationStatus,
+      backendRegistrationInProgress: backendRegistrationInProgress,
+      onRegisterBackendDevice: () {
+        unawaited(registerBackendDevice());
+      },
       rotateOnSend: rotateOnSend,
       showTechnicalDetails: showTechnicalDetails,
       selfDestructSeconds: selfDestructSeconds,

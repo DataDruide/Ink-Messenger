@@ -12,6 +12,9 @@ class SettingsScreen extends StatelessWidget {
   static const Color _kAccentOrangeBright = Color(0xFFFF9500);
 
   final bool busy;
+  final String backendRegistrationStatus;
+  final bool backendRegistrationInProgress;
+  final VoidCallback onRegisterBackendDevice;
   final bool rotateOnSend;
   final bool showTechnicalDetails;
 
@@ -46,11 +49,12 @@ class SettingsScreen extends StatelessWidget {
   final VoidCallback onExportBackup;
   final VoidCallback onClearDebugLogs;
 
-
-
   const SettingsScreen({
     super.key,
     required this.busy,
+    this.backendRegistrationStatus = 'Noch nicht registriert',
+    this.backendRegistrationInProgress = false,
+    this.onRegisterBackendDevice = _noopVoid,
     required this.rotateOnSend,
     required this.showTechnicalDetails,
     required this.onRotateOnSendChanged,
@@ -65,7 +69,7 @@ class SettingsScreen extends StatelessWidget {
     this.hideOnlineStatus = true,
     this.minimizeMetadata = true,
     this.decoyPinEnabled = false,
-        this.onSelfDestructChanged = _noopInt,
+    this.onSelfDestructChanged = _noopInt,
     this.onScreensaverTimeoutChanged = _noopInt,
     this.onBiometricUnlockChanged = _noopBool,
     this.onScreenshotProtectionChanged = _noopBool,
@@ -89,7 +93,6 @@ class SettingsScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
-
         const SizedBox(height: 6),
         Text(
           'Sicherheit, Sitzungsverhalten und Diagnose für deinen Schatten-Raum.',
@@ -359,6 +362,32 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
+        _SettingsCard(
+          child: ListTile(
+            leading: const Icon(
+              Icons.phonelink_lock_rounded,
+              color: _kAccentOrangeBright,
+            ),
+            title: const Text(
+              'Backend-Gerätesitzung verwalten',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(backendRegistrationStatus),
+            trailing: backendRegistrationInProgress
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(
+                    Icons.chevron_right_rounded,
+                    color: _kAccentOrangeBright,
+                  ),
+            onTap: busy || backendRegistrationInProgress
+                ? null
+                : onRegisterBackendDevice,
+          ),
+        ),
         _SettingsCard(
           child: ListTile(
             leading: const Icon(
@@ -638,8 +667,7 @@ class _SettingsCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: borderColor ??
-              const Color(0xFFFF7A00).withValues(alpha: 0.3),
+          color: borderColor ?? const Color(0xFFFF7A00).withValues(alpha: 0.3),
         ),
       ),
       child: child,

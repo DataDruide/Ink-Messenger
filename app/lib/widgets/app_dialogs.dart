@@ -3,8 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../theme/mystic_theme.dart';
 
-const Color _accentOrange = Color(0xFFFF7A00);
-
 enum AppDialogTone { info, success, warning, error }
 
 class AppDialogs {
@@ -377,7 +375,9 @@ class AppDialogs {
 
   static Color _resolveOnSurface(ThemeData theme) {
     final onSurface = theme.colorScheme.onSurface;
-    return onSurface == Colors.transparent ? MysticPalette.parchment : onSurface;
+    return onSurface == Colors.transparent
+        ? MysticPalette.parchment
+        : onSurface;
   }
 
   static ButtonStyle _primaryActionStyle(
@@ -387,9 +387,8 @@ class AppDialogs {
   }) {
     final useError = destructive || tone == AppDialogTone.error;
     final primary = _resolvePrimaryAccent(theme);
-    final onPrimary = primary == _accentOrange
-        ? _onAccentDark
-        : theme.colorScheme.onPrimary;
+    final onPrimary =
+        primary == _accentOrange ? _onAccentDark : theme.colorScheme.onPrimary;
 
     return FilledButton.styleFrom(
       backgroundColor: useError ? theme.colorScheme.error : primary,

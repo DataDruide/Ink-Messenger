@@ -36,7 +36,6 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   static const double _titleSize = 32;
   static const double _menuIconSize = 32;
-  static const double _touchTarget = 48;
 
   double get _barHeight => subtitle != null ? 88 : 72;
 
@@ -318,8 +317,7 @@ class _MenuEntryRow extends StatelessWidget {
               style: TextStyle(
                 color: effectiveTextColor,
                 fontSize: 14,
-                fontWeight:
-                    emphasized ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: emphasized ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ),

@@ -11,6 +11,8 @@ import Security
   private let keychainService = "com.shadowspeak.secure"
   private let identitySeedAccount = "shadowspeak_identity_seed"
   private let screenSaverAccount = "shadowspeak_screensaver_verifier"
+  private let backendTokensAccount = "shadowspeak_backend_tokens"
+  private let backendRefreshPendingAccount = "shadowspeak_backend_refresh_pending"
 
   override func application(
     _ application: UIApplication,
@@ -184,6 +186,69 @@ import Security
     case "deleteIdentitySeed":
       do {
         try deleteKeychainValue(account: identitySeedAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "storeBackendTokens":
+      guard let args = call.arguments as? [String: Any],
+            let tokens = args["tokens"] as? String,
+            !tokens.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        result(FlutterError(
+          code: "invalid_tokens",
+          message: "Backend tokens fehlen.",
+          details: nil
+        ))
+        return
+      }
+
+      do {
+        try saveKeychainValue(tokens, account: backendTokensAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "loadBackendTokens":
+      do {
+        result(try loadKeychainValue(account: backendTokensAccount))
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "deleteBackendTokens":
+      do {
+        try deleteKeychainValue(account: backendTokensAccount)
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "markBackendRefreshPending":
+      do {
+        try saveKeychainValue(
+          "pending-v1",
+          account: backendRefreshPendingAccount
+        )
+        result(true)
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "hasPendingBackendRefresh":
+      do {
+        result(
+          try loadKeychainValue(account: backendRefreshPendingAccount)
+            == "pending-v1"
+        )
+      } catch {
+        result(keychainError(error))
+      }
+
+    case "clearBackendRefreshPending":
+      do {
+        try deleteKeychainValue(account: backendRefreshPendingAccount)
         result(true)
       } catch {
         result(keychainError(error))

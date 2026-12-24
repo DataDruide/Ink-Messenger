@@ -99,6 +99,143 @@ class MainActivity : FlutterActivity() {
                         result.error("keystore_error", error.message, null)
                     }
                 }
+                "storeBackendTokens" -> {
+                    val tokens = call.argument<String>("tokens")
+                    if (tokens.isNullOrBlank()) {
+                        result.error("invalid_tokens", "Missing backend tokens", null)
+                    } else {
+                        try {
+                            val prefs = getSharedPreferences(
+                                "shadowspeak_secure",
+                                Context.MODE_PRIVATE,
+                            )
+                            val encrypted = encryptValue(
+                                tokens,
+                                keyForAlias("shadowspeak_backend_tokens_key"),
+                            )
+                            val saved = prefs.edit()
+                                .putString("backend_tokens", encrypted)
+                                .commit()
+                            if (saved) {
+                                result.success(true)
+                            } else {
+                                result.error("storage_error", "Could not persist backend tokens", null)
+                            }
+                        } catch (error: Exception) {
+                            result.error("keystore_error", error.message, null)
+                        }
+                    }
+                }
+                "loadBackendTokens" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val encrypted = prefs.getString("backend_tokens", null)
+                        result.success(
+                            encrypted?.let {
+                                decryptValue(
+                                    it,
+                                    keyForAlias("shadowspeak_backend_tokens_key"),
+                                    "backend tokens",
+                                )
+                            }
+                        )
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
+                "markBackendRefreshPending" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val encrypted = encryptValue(
+                            "pending-v1",
+                            keyForAlias("shadowspeak_backend_tokens_key"),
+                        )
+                        val saved = prefs.edit()
+                            .putString("backend_refresh_pending", encrypted)
+                            .commit()
+                        if (saved) {
+                            result.success(true)
+                        } else {
+                            result.error(
+                                "storage_error",
+                                "Could not persist backend refresh state",
+                                null,
+                            )
+                        }
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
+                "hasPendingBackendRefresh" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val encrypted = prefs.getString(
+                            "backend_refresh_pending",
+                            null,
+                        )
+                        val pending = encrypted?.let {
+                            decryptValue(
+                                it,
+                                keyForAlias("shadowspeak_backend_tokens_key"),
+                                "backend refresh state",
+                            ) == "pending-v1"
+                        } ?: false
+                        result.success(pending)
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
+                "clearBackendRefreshPending" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val cleared = prefs.edit()
+                            .remove("backend_refresh_pending")
+                            .commit()
+                        if (cleared) {
+                            result.success(true)
+                        } else {
+                            result.error(
+                                "storage_error",
+                                "Could not clear backend refresh state",
+                                null,
+                            )
+                        }
+                    } catch (error: Exception) {
+                        result.error("storage_error", error.message, null)
+                    }
+                }
+                "deleteBackendTokens" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val removed = prefs.edit()
+                            .remove("backend_tokens")
+                            .commit()
+                        if (!removed) {
+                            result.error("storage_error", "Could not remove backend tokens", null)
+                            return@setMethodCallHandler
+                        }
+                        // Der Keystore-Schlüssel wird auch für den separaten
+                        // Refresh-Marker verwendet und darf hier nicht gelöscht werden.
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
                 "storeScreenSaverVerifier" -> {
                     val verifier = call.argument<String>("verifier")
                     if (verifier.isNullOrEmpty()) {

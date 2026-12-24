@@ -80,10 +80,6 @@ import Security
     privacyCoverView = cover
   }
 
-  private func removePrivacyCover() {
-    privacyCoverView?.removeFromSuperview()
-    privacyCoverView = nil
-  }
 
   private func handlePrivacyCall(
     _ call: FlutterMethodCall,
@@ -395,6 +391,11 @@ import Security
   }
 
   private func removePrivacyCover() {
+    // Ältere, über privacyCoverView verwaltete Abdeckung entfernen.
+    privacyCoverView?.removeFromSuperview()
+    privacyCoverView = nil
+
+    // Zusätzlich alle über privacyCoverTag markierten Abdeckungen entfernen.
     for window in UIApplication.shared.windows {
       window.viewWithTag(privacyCoverTag)?.removeFromSuperview()
     }

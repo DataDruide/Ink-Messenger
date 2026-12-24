@@ -16,7 +16,6 @@ class SetupVaultScreen extends StatefulWidget {
 }
 
 class _SetupVaultScreenState extends State<SetupVaultScreen> {
-
   final TextEditingController _realPinController = TextEditingController();
   final TextEditingController _fakePinController = TextEditingController();
   final FocusNode _realPinFocus = FocusNode();
@@ -95,7 +94,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                   decoration: BoxDecoration(
                     color: scheme.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: scheme.primary.withValues(alpha: 0.25),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.25),
                     ),
                   ),
                   child: Column(
@@ -153,11 +153,13 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
 
     final startedAt = DateTime.now();
     const minDwell = Duration(seconds: 4);
-    setState(() => _setupStatusText = 'KDF-Parameter & Schlüssel werden abgeleitet…');
+    setState(() =>
+        _setupStatusText = 'KDF-Parameter & Schlüssel werden abgeleitet…');
 
     final t1 = Timer(const Duration(milliseconds: 1400), () {
       if (mounted && _saving) {
-        setState(() => _setupStatusText = 'Echter Tresor & Notfall-Slot werden versiegelt…');
+        setState(() => _setupStatusText =
+            'Echter Tresor & Notfall-Slot werden versiegelt…');
       }
     });
     final t2 = Timer(const Duration(milliseconds: 2800), () {
@@ -173,9 +175,11 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     });
 
     try {
-      if (kDebugMode) { developer.log(
-          '[VAULT-UI-01] Beide PINs validiert; Initialisierung wird gestartet.',
-          name: 'ShadowSpeak.Vault'); }
+      if (kDebugMode) {
+        developer.log(
+            '[VAULT-UI-01] Beide PINs validiert; Initialisierung wird gestartet.',
+            name: 'ShadowSpeak.Vault');
+      }
       final controller = widget.controller;
       final VaultInitOutcome outcome;
       if (controller is VaultBridge) {
@@ -190,8 +194,10 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
         );
         outcome = ok ? VaultInitOutcome.ok : VaultInitOutcome.failed;
       }
-      if (kDebugMode) { developer.log('[VAULT-UI-06] outcome=<redacted>',
-          name: 'ShadowSpeak.Vault'); }
+      if (kDebugMode) {
+        developer.log('[VAULT-UI-06] outcome=<redacted>',
+            name: 'ShadowSpeak.Vault');
+      }
       if (!mounted) return;
 
       final elapsed = DateTime.now().difference(startedAt);
@@ -220,12 +226,14 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
       if (elapsed < minDwell) {
         await Future.delayed(minDwell - elapsed);
       }
-      if (kDebugMode) { developer.log(
-        '[VAULT-UI-ERROR] Tresor-Setup fehlgeschlagen.',
-        name: 'ShadowSpeak.Vault',
-        error: error,
-        stackTrace: stackTrace,
-      ); }
+      if (kDebugMode) {
+        developer.log(
+          '[VAULT-UI-ERROR] Tresor-Setup fehlgeschlagen.',
+          name: 'ShadowSpeak.Vault',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _saving = false;
@@ -262,6 +270,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         toolbarHeight: 72,
         title: const Text(
           'PINs festlegen',
@@ -390,26 +399,27 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                     FilledButton(
                       onPressed: _saving ? null : _savePins,
                       child: _saving
-    ? Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2.2),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              _setupStatusText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      )
-    : const Text('Tresor einrichten'),
+                          ? Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.2),
+                                ),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    _setupStatusText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const Text('Tresor einrichten'),
                     ),
                   ],
                 ),
@@ -472,7 +482,6 @@ class _ShadowSpeakLogo extends StatelessWidget {
     );
   }
 }
-
 
 class _DialogBullet extends StatelessWidget {
   final Color color;

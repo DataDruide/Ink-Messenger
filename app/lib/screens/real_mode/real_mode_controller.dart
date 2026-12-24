@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../services/contact_store.dart';
 import '../../services/privacy_bridge.dart';
@@ -191,7 +190,9 @@ class RealModeController extends ChangeNotifier {
     _disposed = true;
     unawaited(
       PrivacyBridge.setSecureMode(false).catchError((Object error) {
-        if (kDebugMode) { debugPrint('Secure Mode konnte nicht deaktiviert werden: <redacted>'); }
+        if (kDebugMode) {
+          debugPrint('Secure Mode konnte nicht deaktiviert werden: <redacted>');
+        }
       }),
     );
     _screenSaverTimer?.cancel();
@@ -234,9 +235,8 @@ class RealModeController extends ChangeNotifier {
     if (screensaverTimeoutSeconds <= 0) {
       return;
     }
-    _screenSaverTimer = Timer(
-        Duration(seconds: screensaverTimeoutSeconds),
-        _showScreenSaver);
+    _screenSaverTimer =
+        Timer(Duration(seconds: screensaverTimeoutSeconds), _showScreenSaver);
   }
 
   Future<void> loadScreenSaverVerifier() async {
@@ -339,15 +339,21 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> openChannel({String? forContactId}) async {
     touchActivity();
-    if (kDebugMode) { debugPrint('[openChannel] Start: forContactId=<redacted>'); }
+    if (kDebugMode) {
+      debugPrint('[openChannel] Start: forContactId=<redacted>');
+    }
     var contact = forContactId == null
         ? await _chooseVerifiedContact()
         : _findContact(forContactId);
-    if (kDebugMode) { debugPrint(
-        '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[openChannel] contact=$contact (id=${contact?.id}, signalKey=${(contact?.signalIdentityKey.length ?? 0) >= 10 ? contact!.signalIdentityKey.substring(0, 10) : (contact?.signalIdentityKey ?? '')}...)');
+    }
 
     if (contact == null) {
-      if (kDebugMode) { debugPrint('[openChannel] ABBRUCH: contact ist null'); }
+      if (kDebugMode) {
+        debugPrint('[openChannel] ABBRUCH: contact ist null');
+      }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Kein Kontakt',
@@ -358,8 +364,10 @@ class RealModeController extends ChangeNotifier {
       return;
     }
     if (!isSignalVerifiedContact(contact)) {
-      if (kDebugMode) { debugPrint(
-          '[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[openChannel] ABBRUCH: contact ist nicht verifiziert. signalKey=${contact.signalIdentityKey}');
+      }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Kontakt nicht verifiziert',
@@ -370,7 +378,9 @@ class RealModeController extends ChangeNotifier {
     }
     final seed = _contactStore.identitySeed;
     if (seed == null || seed.isEmpty) {
-      if (kDebugMode) { debugPrint('[openChannel] ABBRUCH: identitySeed missing'); }
+      if (kDebugMode) {
+        debugPrint('[openChannel] ABBRUCH: identitySeed missing');
+      }
       if (!_disposed && context.mounted) {
         await AppDialogs.showMessage(context,
             title: 'Geräteidentität fehlt',
@@ -379,12 +389,16 @@ class RealModeController extends ChangeNotifier {
       }
       return;
     }
-    if (kDebugMode) { debugPrint('[openChannel] Alle Checks OK, starte createChannel...'); }
+    if (kDebugMode) {
+      debugPrint('[openChannel] Alle Checks OK, starte createChannel...');
+    }
     busy = true;
     notifyListeners();
     EphemeralChannelSession? session;
     try {
-      if (kDebugMode) { debugPrint('[openChannel] Rufe createChannel auf...'); }
+      if (kDebugMode) {
+        debugPrint('[openChannel] Rufe createChannel auf...');
+      }
       session = await _relay.createChannel(
         ttlSeconds: 900,
         identitySeed: seed,
@@ -397,13 +411,17 @@ class RealModeController extends ChangeNotifier {
         return;
       }
 
-      if (kDebugMode) { debugPrint(
-          '[openChannel] createChannel erfolgreich: channelId=${session.channelId}'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[openChannel] createChannel erfolgreich: channelId=${session.channelId}');
+      }
       final chatInvite = session.encodeInvitePayload();
       await _contactStore.attachChannelInvite(contact.id, chatInvite);
       await Clipboard.setData(ClipboardData(text: chatInvite));
-      if (kDebugMode) { debugPrint(
-          '[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[openChannel] Chat-Invite kopiert: ${chatInvite.length} Zeichen');
+      }
       if (!_disposed && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -412,10 +430,14 @@ class RealModeController extends ChangeNotifier {
           ),
         );
       }
-      if (kDebugMode) { debugPrint(
-          '[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[openChannel] attachChannelInvite erfolgreich, rufe _attachSession auf...');
+      }
       await _attachSession(session);
-      if (kDebugMode) { debugPrint('[openChannel] _attachSession abgeschlossen.'); }
+      if (kDebugMode) {
+        debugPrint('[openChannel] _attachSession abgeschlossen.');
+      }
       selectedSection = 1;
     } catch (e) {
       session?.dispose();
@@ -445,8 +467,10 @@ class RealModeController extends ChangeNotifier {
       return;
     }
 
-    if (kDebugMode) { debugPrint(
-        '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[attachSession] Öffne EncryptedRelaySession für channelId=${session.channelId}');
+    }
 
     final EncryptedRelaySession enc;
     try {
@@ -463,8 +487,10 @@ class RealModeController extends ChangeNotifier {
       return;
     }
 
-    if (kDebugMode) { debugPrint(
-        '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[attachSession] EncryptedRelaySession geöffnet, registriere Listener...');
+    }
 
     _frameSub = enc.incomingFrames.listen((frame) {
       try {
@@ -497,11 +523,15 @@ class RealModeController extends ChangeNotifier {
         frame.dispose();
       }
     }, onError: (Object error, StackTrace stackTrace) {
-      if (kDebugMode) { debugPrint('[frameSub] Stream-Fehler abgefangen: <redacted>'); }
+      if (kDebugMode) {
+        debugPrint('[frameSub] Stream-Fehler abgefangen: <redacted>');
+      }
       unawaited(_handleSessionDisconnect(enc, reason: 'error: $error'));
     }, onDone: () {
-      if (kDebugMode) { debugPrint(
-          '[frameSub] Stream beendet (onDone) für channel=<redacted>nc.session.channelId}.'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[frameSub] Stream beendet (onDone) für channel=<redacted>nc.session.channelId}.');
+      }
       unawaited(_handleSessionDisconnect(enc, reason: 'done'));
     });
 
@@ -512,16 +542,22 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> _completeHandshake(EncryptedRelaySession session) async {
     try {
-      if (kDebugMode) { debugPrint('[completeHandshake] Starte Handshake...'); }
+      if (kDebugMode) {
+        debugPrint('[completeHandshake] Starte Handshake...');
+      }
       await session.establishHandshake(
           timeout: Duration(seconds: session.session.ttlSeconds));
-      if (kDebugMode) { debugPrint(
-          '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[completeHandshake] Handshake erfolgreich abgeschlossen (isReady=${session.isReady}, channel=${session.session.channelId}).');
+      }
       if (!_disposed && identical(_encryptedSession, session)) {
         notifyListeners();
       }
     } catch (e) {
-      if (kDebugMode) { debugPrint('[completeHandshake] Handshake fehlgeschlagen: <redacted>'); }
+      if (kDebugMode) {
+        debugPrint('[completeHandshake] Handshake fehlgeschlagen: <redacted>');
+      }
       await session.close();
       _relay.forgetSession(session.session.channelId);
 
@@ -542,8 +578,10 @@ class RealModeController extends ChangeNotifier {
     final enc = _encryptedSession;
     final text = messageController.text.trim();
     if (enc == null || text.isEmpty || !enc.isReady) {
-      if (kDebugMode) { debugPrint(
-          '[sendMessage] Abbruch: enc=<redacted>nc != null}, empty=${text.isEmpty}, isReady=<redacted>nc?.isReady}'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[sendMessage] Abbruch: enc=<redacted>nc != null}, empty=${text.isEmpty}, isReady=<redacted>nc?.isReady}');
+      }
       return;
     }
     busy = true;
@@ -557,8 +595,10 @@ class RealModeController extends ChangeNotifier {
       final bytes = Uint8List.fromList(utf8.encode(text));
       final framed = enc.buildFramedPayload(bytes, rotate: rotateOnSend);
       enc.rememberOutgoingFrame(framed);
-      if (kDebugMode) { debugPrint(
-          '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=<redacted>nc.session.channelId}'); }
+      if (kDebugMode) {
+        debugPrint(
+            '[sendMessage] Sende Frame (${framed.length} Bytes) auf channel=<redacted>nc.session.channelId}');
+      }
       socket.add(framed);
       final aad = '${enc.session.channelId}:epoch=${enc.frameCounter}';
       final digest = '$aad|${base64Encode(bytes)}';
@@ -595,8 +635,10 @@ class RealModeController extends ChangeNotifier {
       await enc.close();
       _relay.forgetSession(enc.session.channelId);
     } catch (_) {}
-    if (kDebugMode) { debugPrint(
-        '[session] Session getrennt ($reason), Verlauf bleibt erhalten.'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[session] Session getrennt ($reason), Verlauf bleibt erhalten.');
+    }
     if (!_disposed) {
       notifyListeners();
     }
@@ -756,10 +798,23 @@ class RealModeController extends ChangeNotifier {
 
   Future<void> copyMyContactInvite() async {
     touchActivity();
-    if (!contactsReady) return;
-    final invite = _contactStore.buildLocalInvite(alias: aliasController.text);
-    await SharePlus.instance.share(ShareParams(text: invite.encodeJson()));
-    notifyListeners();
+
+    if (!contactsReady) {
+      _showInviteFeedback('Kontakte sind noch nicht bereit.');
+      return;
+    }
+
+    try {
+      final invite = _contactStore.buildLocalInvite(
+        alias: aliasController.text,
+      );
+      await Clipboard.setData(
+        ClipboardData(text: invite.encodeJson()),
+      );
+      _showInviteFeedback('Kontakt-Code wurde kopiert.');
+    } catch (e) {
+      _showInviteFeedback('Kontakt-Code konnte nicht kopiert werden: $e');
+    }
   }
 
   Future<void> showAddContactSheet() async {
@@ -1089,10 +1144,47 @@ class RealModeController extends ChangeNotifier {
   Future<void> triggerPanicMode() async {
     unawaited(_screenProtection.setSecureMode(true));
     unawaited(_screenProtection.clearClipboard());
+
     isLocked = true;
-    await _shutdownSession();
-    _contactStore.lock();
+
+    Object? shutdownError;
+    try {
+      await _shutdownSession();
+    } catch (error) {
+      shutdownError = error;
+    }
+
+    try {
+      _contactStore.lock();
+    } catch (error) {
+      shutdownError ??= error;
+    }
+
+    // Der Löschvorgang wird auch dann ausgeführt, wenn das Herunterfahren
+    // der Sitzung oder das Sperren des Kontaktstores fehlgeschlagen ist.
+    Object? wipeError;
+    try {
+      await _controller.triggerPanicWipe();
+    } catch (error) {
+      wipeError = error;
+    }
+
     onLock();
+
+    final failure = wipeError ?? shutdownError;
+    if (failure != null && context.mounted) {
+      await AppDialogs.showMessage(
+        context,
+        title: 'Panic-Wipe: Fehler',
+        message: wipeError != null
+            ? 'Die App wurde gesperrt, aber mindestens ein Löschschritt ist fehlgeschlagen. '
+                'Verlasse dich nicht darauf, dass alle lokalen Daten gelöscht wurden. '
+                'Technischer Fehler: $wipeError'
+            : 'Der Löschvorgang wurde ausgeführt, aber das Herunterfahren der Sitzung '
+                'war nicht vollständig erfolgreich. Technischer Fehler: $shutdownError',
+        tone: AppDialogTone.error,
+      );
+    }
   }
 
   Future<void> handleIncomingInvite(String rawInput) async {
@@ -1221,63 +1313,30 @@ class RealModeController extends ChangeNotifier {
     touchActivity();
     if (!context.mounted) return;
 
-    final currentCtrl = TextEditingController();
-    final nextCtrl = TextEditingController();
-    final confirmCtrl = TextEditingController();
-
-    final result = await showDialog<(String, String)?>(
+    final result = await showDialog<(String, String, String, String)?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('PIN ändern'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: currentCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Aktueller PIN'),
-            ),
-            TextField(
-              controller: nextCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Neuer PIN (min. 4 Zeichen)'),
-            ),
-            TextField(
-              controller: confirmCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Neuer PIN bestätigen'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Abbrechen'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop((currentCtrl.text, nextCtrl.text)),
-            child: const Text('Rotieren'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ChangePinDialog(),
     );
 
-    final confirm = confirmCtrl.text;
-    currentCtrl.dispose();
-    nextCtrl.dispose();
-    confirmCtrl.dispose();
-
     if (result == null) return;
-    final (currentPin, newPin) = result;
 
-    if (newPin.length < 4 || newPin != confirm || newPin == currentPin) {
+    final currentPin = result.$1;
+    final newPin = result.$2;
+    final confirm = result.$3;
+    final newDecoyPin = result.$4;
+
+    if (newPin.length < 4 ||
+        newDecoyPin.length < 4 ||
+        newPin != confirm ||
+        newPin == currentPin ||
+        newDecoyPin == newPin) {
       if (context.mounted) {
         await AppDialogs.showMessage(
           context,
           title: 'Ungültige PIN-Eingabe',
           message:
-              'Der neue PIN muss mindestens 4 Zeichen lang sein, übereinstimmen '
-              'und sich vom aktuellen PIN unterscheiden.',
+              'Real-PIN und Decoy-PIN müssen jeweils mindestens 4 Zeichen lang sein. '
+              'Der neue Real-PIN muss bestätigt werden; Real- und Decoy-PIN müssen verschieden sein.',
           tone: AppDialogTone.warning,
         );
       }
@@ -1300,6 +1359,7 @@ class RealModeController extends ChangeNotifier {
     final rotated = await _controller.rekeyVault(
       currentRealPin: currentPin,
       newRealPin: newPin,
+      decoyPin: newDecoyPin,
     );
     unawaited(_screenProtection.clearClipboard());
 
@@ -1314,10 +1374,10 @@ class RealModeController extends ChangeNotifier {
     } else {
       await AppDialogs.showMessage(
         context,
-        title: 'Re-Keying nicht verfügbar',
-        message:
-            'Der Rust-Core unterstützt `rekeyVault` in diesem Build noch nicht. '
-            'Der aktuelle PIN bleibt unverändert.',
+        title: 'PIN-Änderung fehlgeschlagen',
+        message: 'Der Vault konnte nicht neu verschlüsselt werden. '
+            'Der bisherige PIN bleibt bestehen. Prüfe den aktuellen PIN '
+            'und ob der native Rust-Core korrekt geladen wurde.',
         tone: AppDialogTone.warning,
       );
     }
@@ -1332,8 +1392,7 @@ class RealModeController extends ChangeNotifier {
     await AppDialogs.showMessage(
       context,
       title: 'Backup-Export',
-      message:
-          'Verschlüsselter Export (AEAD/Argon2id + excludeFromBackup) ist '
+      message: 'Verschlüsselter Export (AEAD/Argon2id + excludeFromBackup) ist '
           'noch nicht im Vault-Core freigeschaltet.',
       tone: AppDialogTone.warning,
     );
@@ -1573,5 +1632,92 @@ class RealModeController extends ChangeNotifier {
       }
     }
     return buffer.toString().trim();
+  }
+}
+
+/// Eigenständiger PIN-Dialog.
+/// Die Controller gehören ausschließlich diesem Widget und werden
+/// beim Entfernen des Dialogs aus dem Widget-Baum freigegeben.
+class _ChangePinDialog extends StatefulWidget {
+  const _ChangePinDialog();
+
+  @override
+  State<_ChangePinDialog> createState() => _ChangePinDialogState();
+}
+
+class _ChangePinDialogState extends State<_ChangePinDialog> {
+  final _currentCtrl = TextEditingController();
+  final _nextCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  final _decoyCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _nextCtrl.dispose();
+    _confirmCtrl.dispose();
+    _decoyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop((
+      _currentCtrl.text,
+      _nextCtrl.text,
+      _confirmCtrl.text,
+      _decoyCtrl.text,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('PIN ändern'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _currentCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Aktueller Real-PIN',
+              ),
+            ),
+            TextField(
+              controller: _nextCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Neuer Real-PIN (min. 4 Zeichen)',
+              ),
+            ),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Neuen Real-PIN bestätigen',
+              ),
+            ),
+            TextField(
+              controller: _decoyCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Neuer Decoy-PIN (min. 4 Zeichen)',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Abbrechen'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Rotieren'),
+        ),
+      ],
+    );
   }
 }

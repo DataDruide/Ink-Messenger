@@ -126,10 +126,18 @@ pub unsafe extern "C" fn shadowspeak_vault_rekey(
     if base_dir.is_null() || current_pin.is_null() || new_pin.is_null() || fake_pin.is_null() {
         return 0;
     }
-    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else { return 0; };
-    let Ok(cur_str) = (unsafe { CStr::from_ptr(current_pin) }).to_str() else { return 0; };
-    let Ok(new_str) = (unsafe { CStr::from_ptr(new_pin) }).to_str() else { return 0; };
-    let Ok(fake_str) = (unsafe { CStr::from_ptr(fake_pin) }).to_str() else { return 0; };
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+    let Ok(cur_str) = (unsafe { CStr::from_ptr(current_pin) }).to_str() else {
+        return 0;
+    };
+    let Ok(new_str) = (unsafe { CStr::from_ptr(new_pin) }).to_str() else {
+        return 0;
+    };
+    let Ok(fake_str) = (unsafe { CStr::from_ptr(fake_pin) }).to_str() else {
+        return 0;
+    };
 
     let mut cur_zero = Zeroizing::new(cur_str.to_owned());
     let mut new_zero = Zeroizing::new(new_str.to_owned());
@@ -145,6 +153,28 @@ pub unsafe extern "C" fn shadowspeak_vault_rekey(
     match res {
         Ok(()) => 1,
         Err(VaultError::InvalidPin) => -1,
+        Err(_) => 0,
+    }
+}
+
+/// Führt den Crypto-Shred des Vaults und der zugehörigen Kontaktdaten aus.
+/// 1 = Erfolg, 0 = Fehler.
+///
+/// # Safety
+/// base_dir muss auf einen gültigen, nullterminierten und lesbaren C-String zeigen.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_vault_crypto_shred(base_dir: *const c_char) -> i32 {
+    if base_dir.is_null() {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let vault = SecureVault::new(Path::new(dir_str));
+    match vault.crypto_shred() {
+        Ok(()) => 1,
         Err(_) => 0,
     }
 }

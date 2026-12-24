@@ -315,12 +315,14 @@ impl SecureVault {
         shred_file(&self.vault_file)?;
         shred_file(&self.meta_file)?;
 
-        if let Some(base_dir) = self.vault_file.parent() {
-            let contacts = base_dir.join("real_mode").join("contacts.json");
-            shred_file(&contacts)?;
-
-            let encrypted_contacts = base_dir.join("real_mode").join("contacts.enc");
-            shred_file(&encrypted_contacts)?;
+        // Vault liegt unter ApplicationSupport/shadowspeak_vault.
+        // ContactStore speichert dagegen direkt unter ApplicationSupport/real_mode.
+        if let Some(support_dir) = self.vault_file.parent().and_then(Path::parent) {
+            let contacts_dir = support_dir.join("real_mode");
+            shred_file(&contacts_dir.join("contacts.json"))?;
+            shred_file(&contacts_dir.join("contacts.enc"))?;
+            shred_file(&contacts_dir.join("contacts.json.tmp"))?;
+            shred_file(&contacts_dir.join("contacts.enc.tmp"))?;
         }
 
         Ok(())

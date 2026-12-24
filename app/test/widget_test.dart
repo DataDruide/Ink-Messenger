@@ -570,7 +570,7 @@ void main() {
     expect(find.text('Rechnen leicht gemacht'), findsNothing);
 
     // Manual screensaver simulation.
-    await tester.tap(find.byIcon(Icons.menu));
+    await tester.tap(find.byTooltip('Menü öffnen'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bildschirmschoner testen'));
     await tester.pumpAndSettle();
@@ -581,7 +581,7 @@ void main() {
     expect(find.text('Rechnen leicht gemacht'), findsNothing);
 
     // Lock from menu.
-    await tester.tap(find.byIcon(Icons.menu));
+    await tester.tap(find.byTooltip('Menü öffnen'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tresor jetzt sperren'));
     // Der Sperrvorgang kann eine dauerhaft laufende Animation hinterlassen.

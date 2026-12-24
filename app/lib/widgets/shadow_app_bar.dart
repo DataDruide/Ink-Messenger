@@ -20,7 +20,7 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool hasActiveChannel;
   final bool rotateOnSend;
   final bool busy;
-  final bool showLogo; // bleibt für API-Kompatibilität, wird ignoriert
+  final bool showLogo;
   final ValueChanged<ShadowMenuAction> onAction;
 
   const ShadowAppBar({
@@ -34,7 +34,11 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onAction,
   });
 
-  double get _barHeight => subtitle != null ? 88.0 : 72.0;
+  static const double _titleSize = 32;
+  static const double _menuIconSize = 32;
+  static const double _touchTarget = 48;
+
+  double get _barHeight => subtitle != null ? 88 : 72;
 
   @override
   Size get preferredSize => Size.fromHeight(_barHeight);
@@ -107,15 +111,18 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   List<PopupMenuEntry<ShadowMenuAction>> _buildMenuItems() {
     final items = <PopupMenuEntry<ShadowMenuAction>>[];
+
     for (final entry in _entries) {
       if (entry.isDivider) {
         items.add(PopupMenuDivider(height: entry.dividerHeight));
         continue;
       }
+
       items.add(
         PopupMenuItem<ShadowMenuAction>(
           value: entry.action!,
           enabled: entry.enabled,
+          height: 52,
           textStyle: const TextStyle(
             fontSize: 14,
             color: MysticPalette.parchment,
@@ -130,11 +137,14 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
         ),
       );
     }
+
     return items;
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     final menuIconColor = busy
         ? MysticPalette.mist.withValues(alpha: 0.4)
         : MysticPalette.emberGold;
@@ -144,9 +154,16 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
       centerTitle: true,
       titleSpacing: 0,
       toolbarHeight: _barHeight,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      backgroundColor: MysticPalette.obsidian,
+      foregroundColor: MysticPalette.parchment,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       shape: Border(
         bottom: BorderSide(
-          color: MysticPalette.emberGold.withValues(alpha: 0.25),
+          color: MysticPalette.emberGold.withValues(alpha: 0.30),
+          width: 1,
         ),
       ),
       title: Column(
@@ -159,23 +176,27 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w700,
-                  color: MysticPalette.parchment,
-                  height: 1.0,
-                ),
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontSize: _titleSize,
+              fontWeight: FontWeight.w700,
+              color: MysticPalette.parchment,
+              height: 1,
+              letterSpacing: 0.2,
+            ),
           ),
           if (subtitle != null) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               subtitle!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: MysticPalette.astralCyan,
-                  ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: MysticPalette.astralCyan,
+                letterSpacing: 0.3,
+              ),
             ),
           ],
         ],
@@ -189,12 +210,24 @@ class ShadowAppBar extends StatelessWidget implements PreferredSizeWidget {
             enabled: !busy,
             color: MysticPalette.obsidian,
             surfaceTintColor: Colors.transparent,
-            icon: Icon(Icons.menu, color: menuIconColor),
+            elevation: 12,
+            constraints: const BoxConstraints(
+              minWidth: 240,
+              maxWidth: 320,
+            ),
+            padding: EdgeInsets.zero,
+            iconSize: _menuIconSize,
+            icon: Icon(
+              Icons.menu_rounded,
+              size: _menuIconSize,
+              color: menuIconColor,
+            ),
             tooltip: busy ? 'Vorgang läuft…' : 'Menü öffnen',
             onSelected: onAction,
             itemBuilder: (_) => _buildMenuItems(),
           ),
         ),
+        const SizedBox(width: 8),
       ],
     );
   }
@@ -247,11 +280,11 @@ class _MenuEntryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final disabledColor = MysticPalette.mist.withValues(alpha: 0.35);
+    final disabledColor = MysticPalette.mist.withValues(alpha: 0.4);
+
     final effectiveIconColor = enabled ? iconColor : disabledColor;
-    final effectiveTextColor = enabled
-        ? (emphasized ? MysticPalette.parchment : MysticPalette.parchment)
-        : disabledColor;
+    final effectiveTextColor =
+        enabled ? MysticPalette.parchment : disabledColor;
 
     return Container(
       constraints: const BoxConstraints(minHeight: 44),
@@ -260,18 +293,22 @@ class _MenuEntryRow extends StatelessWidget {
           : EdgeInsets.zero,
       decoration: emphasized && enabled
           ? BoxDecoration(
-              color: MysticPalette.crimsonRune.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(8),
+              color: MysticPalette.crimsonRune.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: MysticPalette.crimsonRune.withValues(alpha: 0.6),
+                color: MysticPalette.crimsonRune.withValues(alpha: 0.55),
               ),
             )
           : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, color: effectiveIconColor, size: 19),
-          const SizedBox(width: 10),
+          Icon(
+            icon,
+            color: effectiveIconColor,
+            size: 20,
+          ),
+          const SizedBox(width: 12),
           Flexible(
             child: Text(
               label,
@@ -280,7 +317,9 @@ class _MenuEntryRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: effectiveTextColor,
-                fontWeight: emphasized ? FontWeight.w700 : FontWeight.w500,
+                fontSize: 14,
+                fontWeight:
+                    emphasized ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ),

@@ -75,6 +75,30 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     super.dispose();
   }
 
+  Color _resolvePrimaryAccent(ThemeData theme) {
+    final primary = theme.colorScheme.primary;
+    return primary == Colors.transparent ? _kAccentOrange : primary;
+  }
+
+  Color _resolveBrightAccent(ThemeData theme) {
+    final primary = _resolvePrimaryAccent(theme);
+    return primary == _kAccentOrange ? _kAccentOrangeBright : primary;
+  }
+
+  Color _resolveOnPrimary(ThemeData theme) {
+    final primary = _resolvePrimaryAccent(theme);
+    return primary == _kAccentOrange
+        ? _kAccentOrangeInk
+        : theme.colorScheme.onPrimary;
+  }
+
+  Color _resolveOnSurface(ThemeData theme) {
+    final onSurface = theme.colorScheme.onSurface;
+    return onSurface == Colors.transparent
+        ? MysticPalette.parchment
+        : onSurface;
+  }
+
   void _goToStep(int index) {
     if (index < 0 || index >= _steps.length || index == _currentStep) return;
     HapticFeedback.selectionClick();
@@ -115,19 +139,33 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
-  Widget _buildStepArtwork(_OnboardingStepData step) {
+  Widget _buildStepArtwork(BuildContext context, _OnboardingStepData step) {
+    final theme = Theme.of(context);
+    final accent = _resolvePrimaryAccent(theme);
+    final accentBright = _resolveBrightAccent(theme);
+    final monoStyle = theme.textTheme.bodySmall?.copyWith(
+          fontFamily: 'monospace',
+          fontSize: 11,
+          color: accentBright,
+        ) ??
+        TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 11,
+          color: accentBright,
+        );
+
     return Container(
       height: 156,
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: MatrixPalette.abyss,
+        color: MysticPalette.abyss,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: _kAccentOrange.withValues(alpha: 0.55),
+          color: accent.withValues(alpha: 0.55),
         ),
         boxShadow: [
           BoxShadow(
-            color: _kAccentOrange.withValues(alpha: 0.14),
+            color: accent.withValues(alpha: 0.14),
             blurRadius: 18,
             spreadRadius: 1,
           ),
@@ -144,17 +182,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               Icon(
                 step.icon,
-                color: _kAccentOrangeBright,
+                color: accentBright,
                 size: 40,
               ),
               const SizedBox(height: 6),
               Text(
                 step.subtitle,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  color: _kAccentOrangeBright,
-                ),
+                style: monoStyle,
               ),
             ],
           ),
@@ -163,14 +197,31 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildDualPinPreview() {
+  Widget _buildDualPinPreview(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = _resolvePrimaryAccent(theme);
+    final accentBright = _resolveBrightAccent(theme);
+    final onSurface = _resolveOnSurface(theme);
+    final previewStyle = theme.textTheme.bodySmall?.copyWith(
+          fontFamily: 'monospace',
+          fontSize: 12,
+          height: 1.4,
+          color: onSurface,
+        ) ??
+        TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 12,
+          height: 1.4,
+          color: onSurface,
+        );
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: MatrixPalette.abyss,
+        color: MysticPalette.abyss,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: _kAccentOrange.withValues(alpha: 0.45),
+          color: accent.withValues(alpha: 0.45),
         ),
       ),
       child: Column(
@@ -214,7 +265,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   _previewPanicPin
                       ? Icons.visibility_off_outlined
                       : Icons.chat_bubble_outline_rounded,
-                  color: _kAccentOrangeBright,
+                  color: accentBright,
                   size: 18,
                 ),
                 const SizedBox(width: 8),
@@ -223,12 +274,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     _previewPanicPin
                         ? 'Notfall-Modus: Öffnet eine unauffällige Tarn-Ansicht und schützt deine echten Chats vor fremdem Zugriff.'
                         : 'Normaler Modus: Öffnet deinen echten, verschlüsselten Schatten-Raum mit allen Nachrichten.',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      height: 1.4,
-                      color: MatrixPalette.parchment,
-                    ),
+                    style: previewStyle,
                   ),
                 ),
               ],
@@ -239,16 +285,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildStepCard(_OnboardingStepData step, int index) {
+  Widget _buildStepCard(
+    BuildContext context,
+    _OnboardingStepData step,
+    int index,
+  ) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final accent = _resolvePrimaryAccent(theme);
+    final accentBright = _resolveBrightAccent(theme);
+    final onSurface = _resolveOnSurface(theme);
+    final cardColor = theme.cardTheme.color ?? MysticPalette.slateNight;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 4),
       child: Card(
-        color: MatrixPalette.slateNight,
+        color: cardColor,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(
-            color: _kAccentOrange.withValues(alpha: 0.35),
+            color: accent.withValues(alpha: 0.35),
           ),
         ),
         child: Padding(
@@ -261,12 +318,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: _kAccentOrange.withValues(alpha: 0.16),
+                      color: accent.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Icon(
                       step.icon,
-                      color: _kAccentOrangeBright,
+                      color: accentBright,
                       size: 18,
                     ),
                   ),
@@ -274,70 +331,100 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Expanded(
                     child: Text(
                       step.code,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: _kAccentOrangeBright,
-                      ),
+                      style: textTheme.labelMedium?.copyWith(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: accentBright,
+                          ) ??
+                          TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: accentBright,
+                          ),
                     ),
                   ),
                   Text(
                     '${index + 1}/${_steps.length}',
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: MatrixPalette.parchment.withValues(alpha: 0.65),
-                    ),
+                    style: textTheme.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: onSurface.withValues(alpha: 0.65),
+                        ) ??
+                        TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: onSurface.withValues(alpha: 0.65),
+                        ),
                   ),
                 ],
               ),
               const SizedBox(height: 14),
-              _buildStepArtwork(step),
+              _buildStepArtwork(context, step),
               const SizedBox(height: 16),
               Text(
                 step.title,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                  color: MatrixPalette.parchment,
-                ),
+                style: textTheme.headlineSmall?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      color: onSurface,
+                    ) ??
+                    TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      color: onSurface,
+                    ),
               ),
               const SizedBox(height: 4),
               Text(
                 step.subtitle,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: _kAccentOrangeBright,
-                ),
+                style: textTheme.bodyMedium?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: accentBright,
+                    ) ??
+                    TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: accentBright,
+                    ),
               ),
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: MatrixPalette.abyss,
+                  color: MysticPalette.abyss,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: _kAccentOrange.withValues(alpha: 0.35),
+                    color: accent.withValues(alpha: 0.35),
                   ),
                 ),
                 child: Text(
                   step.description,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 13,
-                    height: 1.5,
-                    color: MatrixPalette.parchment,
-                  ),
+                  style: textTheme.bodyMedium?.copyWith(
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                        height: 1.5,
+                        color: onSurface,
+                      ) ??
+                      TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                        height: 1.5,
+                        color: onSurface,
+                      ),
                 ),
               ),
               if (index == 1) ...[
                 const SizedBox(height: 12),
-                _buildDualPinPreview(),
+                _buildDualPinPreview(context),
               ],
               const SizedBox(height: 12),
               Container(
@@ -346,29 +433,35 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: _kAccentOrange.withValues(alpha: 0.12),
+                  color: accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: _kAccentOrange.withValues(alpha: 0.35),
+                    color: accent.withValues(alpha: 0.35),
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.verified_user_outlined,
                       size: 15,
-                      color: _kAccentOrangeBright,
+                      color: accentBright,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         step.trustBadge,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: _kAccentOrangeBright,
-                        ),
+                        style: textTheme.bodySmall?.copyWith(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: accentBright,
+                            ) ??
+                            TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: accentBright,
+                            ),
                       ),
                     ),
                   ],
@@ -383,51 +476,75 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final accent = _resolvePrimaryAccent(theme);
+    final accentBright = _resolveBrightAccent(theme);
+    final onAccent = _resolveOnPrimary(theme);
+    final onSurface = _resolveOnSurface(theme);
+    final surface = theme.appBarTheme.backgroundColor ?? MysticPalette.obsidian;
+    final cardColor = theme.cardTheme.color ?? MysticPalette.slateNight;
+
     final isLast = _currentStep == _steps.length - 1;
     final progress = (_currentStep + 1) / _steps.length;
 
     return Scaffold(
-      backgroundColor: MatrixPalette.abyss,
+      backgroundColor: MysticPalette.abyss,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         toolbarHeight: 72,
-        backgroundColor: MatrixPalette.obsidian,
-        title: const Text(
+        backgroundColor: surface,
+        title: Text(
           'Willkommen',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 28,
-            fontWeight: FontWeight.w700,
-            color: MatrixPalette.parchment,
-            height: 1.1,
-          ),
+          style: textTheme.headlineMedium?.copyWith(
+                fontFamily: 'monospace',
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                color: onSurface,
+                height: 1.1,
+              ) ??
+              TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                color: onSurface,
+                height: 1.1,
+              ),
         ),
         actions: [
           TextButton(
             onPressed: _skip,
             style: TextButton.styleFrom(
-              foregroundColor: _kAccentOrangeBright,
+              foregroundColor: accentBright,
             ),
-            child: const Text(
+            child: Text(
               'Überspringen',
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
+              style: textTheme.labelMedium?.copyWith(
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    color: accentBright,
+                  ) ??
+                  TextStyle(
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    color: accentBright,
+                  ),
             ),
           ),
         ],
       ),
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              MatrixPalette.obsidian,
-              MatrixPalette.abyss,
+              surface,
+              MysticPalette.abyss,
             ],
           ),
         ),
@@ -443,11 +560,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: _kAccentOrange.withValues(alpha: 0.65),
+                          color: accent.withValues(alpha: 0.65),
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: _kAccentOrange.withValues(alpha: 0.16),
+                            color: accent.withValues(alpha: 0.16),
                             blurRadius: 12,
                           ),
                         ],
@@ -459,39 +576,50 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         width: 52,
                         height: 52,
                         fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const SizedBox(
+                        errorBuilder: (_, __, ___) => SizedBox(
                           width: 52,
                           height: 52,
                           child: Icon(
                             Icons.shield_outlined,
-                            color: _kAccentOrangeBright,
+                            color: accentBright,
                             size: 28,
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             'ShadowSpeak',
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              color: MatrixPalette.parchment,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                            ),
+                            style: textTheme.titleLarge?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: onSurface,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  color: onSurface,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
                             'Dein privater Messenger',
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              color: _kAccentOrangeBright,
-                              fontSize: 13,
-                            ),
+                            style: textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: accentBright,
+                                  fontSize: 13,
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  color: accentBright,
+                                  fontSize: 13,
+                                ),
                           ),
                         ],
                       ),
@@ -508,9 +636,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     builder: (context, value, _) => LinearProgressIndicator(
                       value: value,
                       minHeight: 4,
-                      backgroundColor: MatrixPalette.slateNight,
-                      valueColor: const AlwaysStoppedAnimation<Color>(
-                        _kAccentOrangeBright,
+                      backgroundColor: cardColor,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        accentBright,
                       ),
                     ),
                   ),
@@ -531,32 +659,42 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 9),
                           decoration: BoxDecoration(
                             color: active
-                                ? _kAccentOrange.withValues(alpha: 0.24)
+                                ? accent.withValues(alpha: 0.24)
                                 : done
-                                    ? _kAccentOrange.withValues(alpha: 0.12)
-                                    : MatrixPalette.slateNight,
+                                    ? accent.withValues(alpha: 0.12)
+                                    : cardColor,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: active
-                                  ? _kAccentOrangeBright
+                                  ? accentBright
                                   : done
-                                      ? _kAccentOrange.withValues(alpha: 0.65)
-                                      : _kAccentOrange.withValues(alpha: 0.25),
+                                      ? accent.withValues(alpha: 0.65)
+                                      : accent.withValues(alpha: 0.25),
                             ),
                           ),
                           child: Text(
                             '0${index + 1}',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                              color: active
-                                  ? _kAccentOrangeBright
-                                  : done
-                                      ? _kAccentOrange
-                                      : MatrixPalette.parchment,
-                            ),
+                            style: textTheme.labelMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                  color: active
+                                      ? accentBright
+                                      : done
+                                          ? accent
+                                          : onSurface,
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                  color: active
+                                      ? accentBright
+                                      : done
+                                          ? accent
+                                          : onSurface,
+                                ),
                           ),
                         ),
                       ),
@@ -573,7 +711,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       setState(() => _currentStep = index);
                     },
                     itemBuilder: (context, index) =>
-                        _buildStepCard(_steps[index], index),
+                        _buildStepCard(context, _steps[index], index),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -584,19 +722,25 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         child: OutlinedButton(
                           onPressed: () => _goToStep(_currentStep - 1),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: _kAccentOrangeBright,
-                            side: const BorderSide(
-                              color: _kAccentOrange,
+                            foregroundColor: accentBright,
+                            side: BorderSide(
+                              color: accent,
                               width: 1.4,
                             ),
                             padding: const EdgeInsets.symmetric(vertical: 14),
                           ),
-                          child: const Text(
+                          child: Text(
                             'Zurück',
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w700,
-                            ),
+                            style: textTheme.labelLarge?.copyWith(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: accentBright,
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: accentBright,
+                                ),
                           ),
                         ),
                       ),
@@ -609,18 +753,22 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             ? _goToSetup
                             : () => _goToStep(_currentStep + 1),
                         style: FilledButton.styleFrom(
-                          backgroundColor: isLast
-                              ? _kAccentOrangeBright
-                              : _kAccentOrange,
-                          foregroundColor: _kAccentOrangeInk,
+                          backgroundColor: isLast ? accentBright : accent,
+                          foregroundColor: onAccent,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
                         child: Text(
                           isLast ? 'Los geht\'s' : 'Weiter',
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w800,
-                          ),
+                          style: textTheme.labelLarge?.copyWith(
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w800,
+                                color: onAccent,
+                              ) ??
+                              TextStyle(
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w800,
+                                color: onAccent,
+                              ),
                         ),
                       ),
                     ),
@@ -650,9 +798,15 @@ class _PinModeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const accent = Color(0xFFFF7A00);
-    const accentBright = Color(0xFFFF9500);
-    const ink = Color(0xFF1A0D00);
+    final theme = Theme.of(context);
+    final state = context.findAncestorStateOfType<_OnboardingScreenState>();
+    final accent = state?._resolvePrimaryAccent(theme) ??
+        _OnboardingScreenState._kAccentOrange;
+    final accentBright = state?._resolveBrightAccent(theme) ??
+        _OnboardingScreenState._kAccentOrangeBright;
+    final ink = state?._resolveOnPrimary(theme) ??
+        _OnboardingScreenState._kAccentOrangeInk;
+    final surface = theme.cardTheme.color ?? MysticPalette.slateNight;
 
     return GestureDetector(
       onTap: onTap,
@@ -660,7 +814,7 @@ class _PinModeChip extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
         decoration: BoxDecoration(
-          color: selected ? accent : MatrixPalette.slateNight,
+          color: selected ? accent : surface,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: selected ? accentBright : accent.withValues(alpha: 0.4),
@@ -680,12 +834,18 @@ class _PinModeChip extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? ink : accentBright,
-                ),
+                style: theme.textTheme.labelMedium?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? ink : accentBright,
+                    ) ??
+                    TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? ink : accentBright,
+                    ),
               ),
             ),
           ],

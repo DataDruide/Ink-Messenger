@@ -10,8 +10,6 @@ import 'screens/vault_migration_screen.dart';
 import 'services/vault_bridge.dart';
 import 'theme/mystic_theme.dart';
 
-const Color _kAccentOrange = Color(0xFFFF7A00);
-
 void main() {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   FlutterNativeSplash.preserve(widgetsBinding: binding);
@@ -193,15 +191,27 @@ class _StartupScreenState extends State<StartupScreen> {
     }
 
     if (_startupError case final error?) {
-      return _StartupErrorScreen(
-        error: error,
+      return _StartupDiagnosticScaffold(
+        icon: Icons.error_outline_rounded,
+        title: 'INK konnte nicht gestartet werden.',
+        message: '$error',
+        selectableMessage: true,
+        actionLabel: 'Erneut versuchen',
         isRetrying: _isChecking,
         onRetry: () => _retry(withHaptic: true),
       );
     }
 
     if (_vaultFormat == VaultFormat.corrupt) {
-      return _CorruptVaultScreen(
+      return _StartupDiagnosticScaffold(
+        icon: Icons.warning_amber_rounded,
+        title: 'Tresor kann nicht eindeutig gelesen werden',
+        message:
+            'Die gespeicherten Tresordateien weisen einen '
+            'widersprüchlichen oder beschädigten Zustand auf. '
+            'Aus Sicherheitsgründen wird kein neuer Tresor angelegt '
+            'und es werden keine vorhandenen Dateien überschrieben.',
+        actionLabel: 'Erneut prüfen',
         isRetrying: _isChecking,
         onRetry: () => _retry(withHaptic: true),
       );
@@ -231,98 +241,43 @@ class _StartupScreenState extends State<StartupScreen> {
   }
 }
 
-class _StartupErrorScreen extends StatelessWidget {
-  final Object error;
+class _StartupDiagnosticScaffold extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String message;
+  final bool selectableMessage;
+  final String actionLabel;
   final bool isRetrying;
   final VoidCallback onRetry;
 
-  const _StartupErrorScreen({
-    required this.error,
+  const _StartupDiagnosticScaffold({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.selectableMessage = false,
+    required this.actionLabel,
     required this.isRetrying,
     required this.onRetry,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: MysticPalette.abyss,
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: MysticPalette.obsidian,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: MysticPalette.crimsonRune.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.error_outline_rounded,
-                      size: 36,
-                      color: MysticPalette.crimsonRune,
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'INK konnte nicht gestartet werden.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                        color: MysticPalette.parchment,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SelectableText(
-                      '$error',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: MysticPalette.parchment.withValues(alpha: 0.78),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: isRetrying ? null : onRetry,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _kAccentOrange,
-                          foregroundColor: const Color(0xFF1A0D00),
-                        ),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('Erneut versuchen'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+    final accent = colorScheme.primary;
+    final borderColor = MysticPalette.crimsonRune.withValues(alpha: 0.45);
 
-class _CorruptVaultScreen extends StatelessWidget {
-  final bool isRetrying;
-  final VoidCallback onRetry;
+    final bodyStyle = textTheme.bodyMedium?.copyWith(
+          color: MysticPalette.parchment.withValues(alpha: 0.8),
+          height: 1.5,
+        ) ??
+        TextStyle(
+          fontSize: 13,
+          color: MysticPalette.parchment.withValues(alpha: 0.8),
+          height: 1.5,
+        );
 
-  const _CorruptVaultScreen({
-    required this.isRetrying,
-    required this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: MysticPalette.abyss,
       body: SafeArea(
@@ -331,43 +286,93 @@ class _CorruptVaultScreen extends StatelessWidget {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.warning_amber_rounded,
-                    size: 54,
-                    color: MysticPalette.crimsonRune,
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'Tresor kann nicht eindeutig gelesen werden',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: MysticPalette.parchment,
-                      fontSize: 21,
-                      fontWeight: FontWeight.w700,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: MysticPalette.obsidian,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: borderColor),
+                  boxShadow: [
+                    BoxShadow(
+                      color: MysticPalette.abyss.withValues(alpha: 0.55),
+                      blurRadius: 24,
+                      offset: const Offset(0, 12),
                     ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: MysticPalette.slateNight,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: borderColor),
+                        ),
+                        child: Icon(
+                          icon,
+                          size: 34,
+                          color: MysticPalette.crimsonRune,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: MysticPalette.parchment,
+                            ) ??
+                            const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: MysticPalette.parchment,
+                            ),
+                      ),
+                      const SizedBox(height: 10),
+                      selectableMessage
+                          ? SelectableText(
+                              message,
+                              textAlign: TextAlign.center,
+                              style: bodyStyle,
+                            )
+                          : Text(
+                              message,
+                              textAlign: TextAlign.center,
+                              style: bodyStyle,
+                            ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: isRetrying ? null : onRetry,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: colorScheme.onPrimary,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: isRetrying
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: colorScheme.onPrimary,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded),
+                          label: Text(actionLabel),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Die gespeicherten Tresordateien weisen einen '
-                    'widersprüchlichen oder beschädigten Zustand auf. '
-                    'Aus Sicherheitsgründen wird kein neuer Tresor angelegt '
-                    'und es werden keine vorhandenen Dateien überschrieben.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: MysticPalette.parchment.withValues(alpha: 0.8),
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  FilledButton.icon(
-                    onPressed: isRetrying ? null : onRetry,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Erneut prüfen'),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

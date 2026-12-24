@@ -44,7 +44,7 @@ SPEC CHECKSUMS:
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
   flutter_native_splash: c32d145d68aeda5502d5f543ee38c192065986cf
   path_provider_foundation: bb55f6dbba17d0dccd6737fe6f7f34fbd0376880
-  shadowspeak_core: 36cc2edf4526529a229bfc79201bbf092aea5052
+  shadowspeak_core: ef7fa79e1a1a525c2f01b0f9730f233a1ef9b8e7
   share_plus: eccd7beb7cea61271aeed1800e8ccb2b952c0c7f
   shared_preferences_foundation: 7036424c3d8ec98dfe75ff1667cb0cd531ec82bb
 

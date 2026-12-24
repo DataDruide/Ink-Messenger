@@ -643,7 +643,7 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay>
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Code eingeben – wird automatisch erkannt',
+                            'So macht Rechnen wieder Spaß',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13,

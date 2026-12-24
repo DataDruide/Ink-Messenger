@@ -61,219 +61,278 @@ class _PinGateScreenState extends State<PinGateScreen>
     super.dispose();
   }
 
+  Color _resolvePrimaryAccent(ThemeData theme) {
+    final primary = theme.colorScheme.primary;
+    return primary == Colors.transparent ? _kAccentOrange : primary;
+  }
+
+  Color _resolveBrightAccent(ThemeData theme) {
+    final primary = _resolvePrimaryAccent(theme);
+    return primary == _kAccentOrange ? _kAccentOrangeBright : primary;
+  }
+
+  Color _resolveOnPrimary(ThemeData theme) {
+    final primary = _resolvePrimaryAccent(theme);
+    return primary == _kAccentOrange
+        ? const Color(0xFF1A0D00)
+        : theme.colorScheme.onPrimary;
+  }
+
+  Color _resolveDangerColor(ThemeData theme) {
+    final error = theme.colorScheme.error;
+    return error == Colors.transparent ? _kDangerRed : error;
+  }
+
   // ---------------------------------------------------------------
   // Willkommens-Dialog
   // ---------------------------------------------------------------
   Future<void> _showWelcomeDialog() async {
-  if (_welcomeShown || !mounted) return;
-  _welcomeShown = true;
+    if (_welcomeShown || !mounted) return;
+    _welcomeShown = true;
 
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (dialogContext) {
-      final maxWidth = MediaQuery.of(dialogContext).size.width * 0.92;
-      return Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxWidth.clamp(320, 560)),
-          child: Container(
-            decoration: BoxDecoration(
-              color: MysticPalette.obsidian,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: _kAccentOrange.withValues(alpha: 0.55),
-                width: 1.5,
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        final textTheme = theme.textTheme;
+        final accent = _resolvePrimaryAccent(theme);
+        final accentBright = _resolveBrightAccent(theme);
+        final onAccent = _resolveOnPrimary(theme);
+        final surface = theme.dialogTheme.backgroundColor ?? MysticPalette.obsidian;
+        final onSurface = theme.colorScheme.onSurface == Colors.transparent
+            ? MysticPalette.parchment
+            : theme.colorScheme.onSurface;
+        final maxWidth = MediaQuery.of(dialogContext).size.width * 0.92;
+
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth.clamp(320, 560)),
+            child: Container(
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: accent.withValues(alpha: 0.55),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.22),
+                    blurRadius: 32,
+                    spreadRadius: 1,
+                  ),
+                ],
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: _kAccentOrange.withValues(alpha: 0.22),
-                  blurRadius: 32,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Header mit Logo
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-                  child: Row(
-                    children: [
-                      AnimatedBuilder(
-                        animation: _logoPulse,
-                        builder: (context, child) {
-                          final glow = 0.16 + 0.14 * _logoPulse.value;
-                          return Container(
-                            width: 56,
-                            height: 56,
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: MysticPalette.abyss,
-                              border: Border.all(
-                                color: _kAccentOrange.withValues(alpha: 0.55),
-                                width: 1.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: _kAccentOrange.withValues(alpha: glow),
-                                  blurRadius: 18,
-                                  spreadRadius: 1,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header mit Logo
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+                    child: Row(
+                      children: [
+                        AnimatedBuilder(
+                          animation: _logoPulse,
+                          builder: (context, child) {
+                            final glow = 0.16 + 0.14 * _logoPulse.value;
+                            return Container(
+                              width: 56,
+                              height: 56,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: MysticPalette.abyss,
+                                border: Border.all(
+                                  color: accent.withValues(alpha: 0.55),
+                                  width: 1.5,
                                 ),
-                              ],
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: accent.withValues(alpha: glow),
+                                    blurRadius: 18,
+                                    spreadRadius: 1,
+                                  ),
+                                ],
+                              ),
+                              child: child,
+                            );
+                          },
+                          child: ClipOval(
+                            child: Image.asset(
+                              'assets/images/logo_neu.png',
+                              width: 48,
+                              height: 48,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                Icons.auto_awesome,
+                                color: MysticPalette.emberGold,
+                                size: 26,
+                              ),
                             ),
-                            child: child,
-                          );
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Willkommen bei INK',
+                                style: textTheme.titleLarge?.copyWith(
+                                      color: onSurface,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 20,
+                                    ) ??
+                                    TextStyle(
+                                      color: onSurface,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 20,
+                                    ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Dein privater Messenger',
+                                style: textTheme.bodySmall?.copyWith(
+                                      color: onSurface.withValues(alpha: 0.7),
+                                      fontSize: 13,
+                                    ) ??
+                                    TextStyle(
+                                      color: onSurface.withValues(alpha: 0.7),
+                                      fontSize: 13,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Einleitung
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                    child: Text(
+                      'Schön, dass du da bist. INK ist verschlüsselt, '
+                      'minimalistisch und ohne Ballast – du behältst die '
+                      'Kontrolle über deine Daten.',
+                      style: textTheme.bodyMedium?.copyWith(
+                            color: onSurface.withValues(alpha: 0.85),
+                            fontSize: 14,
+                            height: 1.45,
+                          ) ??
+                          TextStyle(
+                            color: onSurface.withValues(alpha: 0.85),
+                            fontSize: 14,
+                            height: 1.45,
+                          ),
+                    ),
+                  ),
+
+                  // Verbots-Kacheln
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      children: [
+                        _NoTrackerTile(
+                          icon: Icons.location_off_rounded,
+                          title: 'Kein GPS',
+                          subtitle: 'Keine Standortdaten',
+                        ),
+                        SizedBox(height: 10),
+                        _NoTrackerTile(
+                          icon: Icons.bluetooth_disabled_rounded,
+                          title: 'Kein Bluetooth',
+                          subtitle: 'Keine Geräte-Kopplung',
+                        ),
+                        SizedBox(height: 10),
+                        _NoTrackerTile(
+                          icon: Icons.track_changes_rounded,
+                          title: 'Keine Tracker',
+                          subtitle: 'Kein Tracking, keine Werbe-ID',
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Fußzeile
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.verified_user_outlined,
+                          size: 16,
+                          color: MysticPalette.astralCyan,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Datenschutz by Design – keine Standort- oder '
+                            'Bewegungsdaten.',
+                            style: textTheme.bodySmall?.copyWith(
+                                  color: MysticPalette.astralCyan
+                                      .withValues(alpha: 0.9),
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ) ??
+                                TextStyle(
+                                  color: MysticPalette.astralCyan
+                                      .withValues(alpha: 0.9),
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Aktion
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.of(dialogContext).pop();
                         },
-                        child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/logo_neu.png',
-                            width: 48,
-                            height: 48,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.auto_awesome,
-                              color: MysticPalette.emberGold,
-                              size: 26,
-                            ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: onAccent,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Willkommen bei INK',
-                              style: TextStyle(
-                                color: MysticPalette.parchment,
+                        icon: const Icon(Icons.check_circle_rounded),
+                        label: Text(
+                          'Verstanden',
+                          style: textTheme.labelLarge?.copyWith(
                                 fontWeight: FontWeight.w700,
-                                fontSize: 20,
+                                color: onAccent,
+                              ) ??
+                              TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: onAccent,
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Dein privater Messenger',
-                              style: TextStyle(
-                                color: MysticPalette.parchment
-                                    .withValues(alpha: 0.7),
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Einleitung
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-                  child: Text(
-                    'Schön, dass du da bist. INK ist verschlüsselt, '
-                    'minimalistisch und ohne Ballast – du behältst die '
-                    'Kontrolle über deine Daten.',
-                    style: TextStyle(
-                      color: MysticPalette.parchment.withValues(alpha: 0.85),
-                      fontSize: 14,
-                      height: 1.45,
-                    ),
-                  ),
-                ),
-
-                // Verbots-Kacheln
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(
-                    children: [
-                      _NoTrackerTile(
-                        icon: Icons.location_off_rounded,
-                        title: 'Kein GPS',
-                        subtitle: 'Keine Standortdaten',
-                      ),
-                      SizedBox(height: 10),
-                      _NoTrackerTile(
-                        icon: Icons.bluetooth_disabled_rounded,
-                        title: 'Kein Bluetooth',
-                        subtitle: 'Keine Geräte-Kopplung',
-                      ),
-                      SizedBox(height: 10),
-                      _NoTrackerTile(
-                        icon: Icons.track_changes_rounded,
-                        title: 'Keine Tracker',
-                        subtitle: 'Kein Tracking, keine Werbe-ID',
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Fußzeile
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.verified_user_outlined,
-                        size: 16,
-                        color: MysticPalette.astralCyan,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Datenschutz by Design – keine Standort- oder '
-                          'Bewegungsdaten.',
-                          style: TextStyle(
-                            color: MysticPalette.astralCyan
-                                .withValues(alpha: 0.9),
-                            fontSize: 12,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Aktion
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        Navigator.of(dialogContext).pop();
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _kAccentOrange,
-                        foregroundColor: const Color(0xFF1A0D00),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      icon: const Icon(Icons.check_circle_rounded),
-                      label: const Text(
-                        'Verstanden',
-                        style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-      );
-    },
-  );
-}
+        );
+      },
+    );
+  }
 
   // ---------------------------------------------------------------
   // Vault-State
@@ -402,8 +461,18 @@ class _PinGateScreenState extends State<PinGateScreen>
   // ---------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final accent = _resolvePrimaryAccent(theme);
+    final accentBright = _resolveBrightAccent(theme);
+    final onAccent = _resolveOnPrimary(theme);
+    final onSurface = theme.colorScheme.onSurface == Colors.transparent
+        ? MysticPalette.parchment
+        : theme.colorScheme.onSurface;
+    final inputTheme = theme.inputDecorationTheme;
+
     final statusColor = _hasVault
-        ? const Color.fromARGB(255, 23, 162, 79)
+        ? MysticPalette.astralCyan
         : const Color.fromARGB(255, 29, 148, 8);
     final pinLength = _pinController.text.length;
 
@@ -415,7 +484,7 @@ class _PinGateScreenState extends State<PinGateScreen>
             end: Alignment.bottomCenter,
             colors: [
               MysticPalette.arcaneIndigo,
-              _kAccentOrange.withValues(alpha: 0.08),
+              accent.withValues(alpha: 0.08),
               MysticPalette.abyss,
             ],
           ),
@@ -449,14 +518,12 @@ class _PinGateScreenState extends State<PinGateScreen>
                                 shape: BoxShape.circle,
                                 color: MysticPalette.obsidian,
                                 border: Border.all(
-                                  color:
-                                      _kAccentOrange.withValues(alpha: 0.45),
+                                  color: accent.withValues(alpha: 0.45),
                                   width: 1.5,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color:
-                                        _kAccentOrange.withValues(alpha: glow),
+                                    color: accent.withValues(alpha: glow),
                                     blurRadius: 24,
                                     spreadRadius: 1,
                                   ),
@@ -479,13 +546,18 @@ class _PinGateScreenState extends State<PinGateScreen>
                         ),
                       ),
                       const SizedBox(height: 14),
-                      const Text(
+                      Text(
                         'INK Messenger',
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w600,
-                          color: MysticPalette.parchment,
-                        ),
+                        style: textTheme.headlineMedium?.copyWith(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w600,
+                              color: onSurface,
+                            ) ??
+                            TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w600,
+                              color: onSurface,
+                            ),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
@@ -523,10 +595,14 @@ class _PinGateScreenState extends State<PinGateScreen>
                                   _hasVault
                                       ? 'Vault aktiv'
                                       : 'Kein aktiver Vault',
-                                  style: TextStyle(
-                                    color: statusColor,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: textTheme.labelLarge?.copyWith(
+                                        color: statusColor,
+                                        fontWeight: FontWeight.w600,
+                                      ) ??
+                                      TextStyle(
+                                        color: statusColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                 ),
                               ],
                             ),
@@ -540,26 +616,27 @@ class _PinGateScreenState extends State<PinGateScreen>
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: _kAccentOrange.withValues(alpha: 0.08),
+                            color: accent.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: _kAccentOrange.withValues(alpha: 0.35),
+                              color: accent.withValues(alpha: 0.35),
                             ),
                           ),
                           child: Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.info_outline_rounded,
                                 size: 18,
-                                color: _kAccentOrangeBright,
+                                color: accentBright,
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   _infoBanner!,
-                                  style: const TextStyle(
-                                    color: MysticPalette.parchment,
-                                  ),
+                                  style: textTheme.bodyMedium?.copyWith(
+                                        color: onSurface,
+                                      ) ??
+                                      TextStyle(color: onSurface),
                                 ),
                               ),
                             ],
@@ -582,6 +659,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                         textInputAction: TextInputAction.done,
                         maxLength: 8,
                         enabled: !_isChecking,
+                        cursorColor: accent,
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                         ],
@@ -594,9 +672,21 @@ class _PinGateScreenState extends State<PinGateScreen>
                         decoration: InputDecoration(
                           labelText: 'PIN',
                           counterText: '',
-                          prefixIcon: const Icon(
+                          filled: inputTheme.filled,
+                          fillColor: inputTheme.fillColor,
+                          border: inputTheme.border,
+                          enabledBorder: inputTheme.enabledBorder,
+                          focusedBorder: inputTheme.focusedBorder ??
+                              OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: accentBright,
+                                  width: 1.5,
+                                ),
+                              ),
+                          prefixIcon: Icon(
                             Icons.lock_outline_rounded,
-                            color: _kAccentOrangeBright,
+                            color: accentBright,
                           ),
                           suffixIcon: IconButton(
                             tooltip: _obscurePin
@@ -610,8 +700,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                               _obscurePin
                                   ? Icons.visibility_outlined
                                   : Icons.visibility_off_outlined,
-                              color: MysticPalette.parchment
-                                  .withValues(alpha: 0.6),
+                              color: onSurface.withValues(alpha: 0.6),
                             ),
                           ),
                           errorText: _errorText,
@@ -631,9 +720,8 @@ class _PinGateScreenState extends State<PinGateScreen>
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: filled
-                                  ? _kAccentOrange
-                                  : MysticPalette.parchment
-                                      .withValues(alpha: 0.18),
+                                  ? accent
+                                  : onSurface.withValues(alpha: 0.18),
                             ),
                           );
                         }),
@@ -645,15 +733,15 @@ class _PinGateScreenState extends State<PinGateScreen>
                       FilledButton(
                         onPressed: _isChecking ? null : _submitPin,
                         style: FilledButton.styleFrom(
-                          backgroundColor: _kAccentOrange,
-                          foregroundColor: const Color(0xFF1A0D00),
+                          backgroundColor: accent,
+                          foregroundColor: onAccent,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
                         child: _isChecking
-                            ? const Row(
+                            ? Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   SizedBox(
@@ -661,31 +749,40 @@ class _PinGateScreenState extends State<PinGateScreen>
                                     width: 18,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2.4,
-                                      valueColor:
-                                          AlwaysStoppedAnimation<Color>(
-                                        Color(0xFF1A0D00),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        onAccent,
                                       ),
                                     ),
                                   ),
-                                  SizedBox(width: 10),
+                                  const SizedBox(width: 10),
                                   Text(
                                     'Prüfe…',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: textTheme.labelLarge?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: onAccent,
+                                        ) ??
+                                        TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: onAccent,
+                                        ),
                                   ),
                                 ],
                               )
-                            : const Row(
+                            : Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(Icons.login_rounded, size: 18),
-                                  SizedBox(width: 8),
+                                  const Icon(Icons.login_rounded, size: 18),
+                                  const SizedBox(width: 8),
                                   Text(
                                     'Anmelden',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: textTheme.labelLarge?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: onAccent,
+                                        ) ??
+                                        TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: onAccent,
+                                        ),
                                   ),
                                 ],
                               ),
@@ -698,7 +795,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                         onPressed: _isChecking ? null : _openSetup,
                         style: OutlinedButton.styleFrom(
                           side: BorderSide(
-                            color: _kAccentOrange.withValues(alpha: 0.5),
+                            color: accent.withValues(alpha: 0.5),
                           ),
                           padding: const EdgeInsets.symmetric(vertical: 13),
                           shape: RoundedRectangleBorder(
@@ -728,11 +825,14 @@ class _PinGateScreenState extends State<PinGateScreen>
                           size: 18,
                           color: MysticPalette.astralCyan,
                         ),
-                        label: const Text(
+                        label: Text(
                           'Zum Onboarding',
-                          style: TextStyle(
-                            color: MysticPalette.astralCyan,
-                          ),
+                          style: textTheme.labelLarge?.copyWith(
+                                color: MysticPalette.astralCyan,
+                              ) ??
+                              const TextStyle(
+                                color: MysticPalette.astralCyan,
+                              ),
                         ),
                       ),
                     ],
@@ -763,13 +863,21 @@ class _NoTrackerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final state = context.findAncestorStateOfType<_PinGateScreenState>();
+    final danger = state?._resolveDangerColor(theme) ?? _kDangerRed;
+    final onSurface = theme.colorScheme.onSurface == Colors.transparent
+        ? MysticPalette.parchment
+        : theme.colorScheme.onSurface;
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: _kDangerRed.withValues(alpha: 0.06),
+        color: danger.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: _kDangerRed.withValues(alpha: 0.28),
+          color: danger.withValues(alpha: 0.28),
         ),
       ),
       child: Row(
@@ -786,16 +894,16 @@ class _NoTrackerTile extends StatelessWidget {
                   height: 38,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: _kDangerRed.withValues(alpha: 0.12),
+                    color: danger.withValues(alpha: 0.12),
                     border: Border.all(
-                      color: _kDangerRed.withValues(alpha: 0.55),
+                      color: danger.withValues(alpha: 0.55),
                       width: 1.5,
                     ),
                   ),
                   child: Icon(
                     icon,
                     size: 20,
-                    color: _kDangerRed,
+                    color: danger,
                   ),
                 ),
                 // Schrägstrich (Verbotszeichen)
@@ -804,7 +912,7 @@ class _NoTrackerTile extends StatelessWidget {
                   child: Container(
                     width: 46,
                     height: 2,
-                    color: _kDangerRed.withValues(alpha: 0.85),
+                    color: danger.withValues(alpha: 0.85),
                   ),
                 ),
               ],
@@ -817,27 +925,36 @@ class _NoTrackerTile extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    color: MysticPalette.parchment,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
+                  style: textTheme.bodyMedium?.copyWith(
+                        color: onSurface,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ) ??
+                      TextStyle(
+                        color: onSurface,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: TextStyle(
-                    color: MysticPalette.parchment.withValues(alpha: 0.68),
-                    fontSize: 12,
-                  ),
+                  style: textTheme.bodySmall?.copyWith(
+                        color: onSurface.withValues(alpha: 0.68),
+                        fontSize: 12,
+                      ) ??
+                      TextStyle(
+                        color: onSurface.withValues(alpha: 0.68),
+                        fontSize: 12,
+                      ),
                 ),
               ],
             ),
           ),
-          const Icon(
+          Icon(
             Icons.block_rounded,
             size: 18,
-            color: _kDangerRed,
+            color: danger,
           ),
         ],
       ),

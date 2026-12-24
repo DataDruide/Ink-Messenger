@@ -34,17 +34,7 @@ class AppDialogs {
     final theme = Theme.of(context);
     final accent = _resolveToneColor(theme, tone);
     final icon = _iconFor(tone);
-    final buttonStyle = FilledButton.styleFrom(
-      backgroundColor:
-          tone == AppDialogTone.error ? theme.colorScheme.error : _accentOrange,
-      foregroundColor: tone == AppDialogTone.error
-          ? theme.colorScheme.onError
-          : _onAccentDark,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-    );
+    final buttonStyle = _primaryActionStyle(theme, tone, destructive: false);
 
     await showDialog<void>(
       context: context,
@@ -95,23 +85,12 @@ class AppDialogs {
     final icon =
         destructive ? Icons.warning_amber_rounded : _iconFor(effectiveTone);
 
-    final confirmStyle = destructive
-        ? FilledButton.styleFrom(
-            backgroundColor: theme.colorScheme.error,
-            foregroundColor: theme.colorScheme.onError,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          )
-        : FilledButton.styleFrom(
-            backgroundColor: _accentOrange,
-            foregroundColor: _onAccentDark,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          );
+    final confirmStyle = _primaryActionStyle(
+      theme,
+      effectiveTone,
+      destructive: destructive,
+    );
+    final cancelStyle = _cancelActionStyle(theme);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -125,6 +104,7 @@ class AppDialogs {
         details: details,
         actions: [
           TextButton(
+            style: cancelStyle,
             onPressed: () {
               HapticFeedback.selectionClick();
               Navigator.of(dialogContext).pop(false);
@@ -177,14 +157,9 @@ class AppDialogs {
     final controller = TextEditingController(text: initialValue);
     String? validationError;
 
-    final confirmStyle = FilledButton.styleFrom(
-      backgroundColor: _accentOrange,
-      foregroundColor: _onAccentDark,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-    );
+    final confirmStyle = _primaryActionStyle(theme, tone, destructive: false);
+    final cancelStyle = _cancelActionStyle(theme);
+    final baseDecoration = theme.inputDecorationTheme;
 
     try {
       return await showDialog<String>(
@@ -193,6 +168,18 @@ class AppDialogs {
         useRootNavigator: useRootNavigator,
         builder: (dialogContext) => StatefulBuilder(
           builder: (ctx, setLocalState) {
+            final liveTheme = Theme.of(ctx);
+            final bodyStyle = liveTheme.textTheme.bodyMedium?.copyWith(
+                  color: MysticPalette.parchment.withValues(alpha: 0.85),
+                  fontSize: 14,
+                  height: 1.35,
+                ) ??
+                TextStyle(
+                  color: MysticPalette.parchment.withValues(alpha: 0.85),
+                  fontSize: 14,
+                  height: 1.35,
+                );
+
             void submit() {
               final raw = controller.text;
               final error = validator?.call(raw);
@@ -211,6 +198,7 @@ class AppDialogs {
               title: title,
               actions: [
                 TextButton(
+                  style: cancelStyle,
                   onPressed: () {
                     HapticFeedback.selectionClick();
                     Navigator.of(dialogContext).pop();
@@ -228,14 +216,7 @@ class AppDialogs {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (message != null && message.isNotEmpty) ...[
-                    Text(
-                      message,
-                      style: TextStyle(
-                        color: MysticPalette.parchment.withValues(alpha: 0.85),
-                        fontSize: 14,
-                        height: 1.35,
-                      ),
-                    ),
+                    Text(message, style: bodyStyle),
                     const SizedBox(height: 14),
                   ],
                   TextField(
@@ -246,6 +227,10 @@ class AppDialogs {
                     maxLength: maxLength,
                     keyboardType: keyboardType,
                     inputFormatters: inputFormatters,
+                    cursorColor: _resolvePrimaryAccent(liveTheme),
+                    style: liveTheme.textTheme.bodyMedium?.copyWith(
+                      color: MysticPalette.parchment,
+                    ),
                     onChanged: (_) {
                       if (validationError != null) {
                         setLocalState(() => validationError = null);
@@ -257,9 +242,15 @@ class AppDialogs {
                       hintText: hintText,
                       errorText: validationError,
                       counterText: maxLength != null ? null : '',
-                      focusedBorder: const OutlineInputBorder(
+                      filled: baseDecoration.filled,
+                      fillColor: baseDecoration.fillColor ??
+                          MysticPalette.slateNight.withValues(alpha: 0.72),
+                      border: baseDecoration.border,
+                      enabledBorder: baseDecoration.enabledBorder,
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
                         borderSide: BorderSide(
-                          color: _accentOrangeBright,
+                          color: _resolveBrightAccent(liveTheme),
                           width: 1.5,
                         ),
                       ),
@@ -293,6 +284,9 @@ class AppDialogs {
 
     final theme = Theme.of(context);
     final accent = _resolveToneColor(theme, tone);
+    final surface = _resolveSurface(theme);
+    final onSurface = _resolveOnSurface(theme);
+    final actionColor = _resolveBrightAccent(theme);
 
     messenger
       ..clearSnackBars()
@@ -300,7 +294,7 @@ class AppDialogs {
         SnackBar(
           duration: duration,
           behavior: SnackBarBehavior.floating,
-          backgroundColor: MysticPalette.obsidian,
+          backgroundColor: surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(
@@ -327,10 +321,14 @@ class AppDialogs {
               Expanded(
                 child: Text(
                   message,
-                  style: const TextStyle(
-                    color: MysticPalette.parchment,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                        color: onSurface,
+                        fontWeight: FontWeight.w600,
+                      ) ??
+                      TextStyle(
+                        color: onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
               ),
             ],
@@ -338,7 +336,7 @@ class AppDialogs {
           action: actionLabel != null && onAction != null
               ? SnackBarAction(
                   label: actionLabel,
-                  textColor: _accentOrangeBright,
+                  textColor: actionColor,
                   onPressed: () {
                     HapticFeedback.selectionClick();
                     onAction();
@@ -359,9 +357,63 @@ class AppDialogs {
         AppDialogTone.error => Icons.error_outline_rounded,
       };
 
+  static Color _resolvePrimaryAccent(ThemeData theme) {
+    final primary = theme.colorScheme.primary;
+    return primary == Colors.transparent ? _accentOrange : primary;
+  }
+
+  static Color _resolveBrightAccent(ThemeData theme) {
+    final primary = _resolvePrimaryAccent(theme);
+    return primary == _accentOrange ? _accentOrangeBright : primary;
+  }
+
+  static Color _resolveSurface(ThemeData theme) {
+    final dialogBg = theme.dialogTheme.backgroundColor;
+    if (dialogBg != null && dialogBg != Colors.transparent) {
+      return dialogBg;
+    }
+    return MysticPalette.obsidian;
+  }
+
+  static Color _resolveOnSurface(ThemeData theme) {
+    final onSurface = theme.colorScheme.onSurface;
+    return onSurface == Colors.transparent ? MysticPalette.parchment : onSurface;
+  }
+
+  static ButtonStyle _primaryActionStyle(
+    ThemeData theme,
+    AppDialogTone tone, {
+    required bool destructive,
+  }) {
+    final useError = destructive || tone == AppDialogTone.error;
+    final primary = _resolvePrimaryAccent(theme);
+    final onPrimary = primary == _accentOrange
+        ? _onAccentDark
+        : theme.colorScheme.onPrimary;
+
+    return FilledButton.styleFrom(
+      backgroundColor: useError ? theme.colorScheme.error : primary,
+      foregroundColor: useError ? theme.colorScheme.onError : onPrimary,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
+    );
+  }
+
+  static ButtonStyle _cancelActionStyle(ThemeData theme) {
+    return TextButton.styleFrom(
+      foregroundColor: _resolveOnSurface(theme).withValues(alpha: 0.8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
+    );
+  }
+
   static Color _resolveToneColor(ThemeData theme, AppDialogTone tone) =>
       switch (tone) {
-        AppDialogTone.info => _accentOrangeBright,
+        AppDialogTone.info => _resolveBrightAccent(theme),
         AppDialogTone.success => MysticPalette.astralCyan,
         AppDialogTone.warning => MysticPalette.emberGold,
         AppDialogTone.error => theme.colorScheme.error,
@@ -388,6 +440,20 @@ class _DialogShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final surface = AppDialogs._resolveSurface(theme);
+    final onSurface = AppDialogs._resolveOnSurface(theme);
+    final titleStyle = theme.textTheme.titleLarge?.copyWith(
+          color: onSurface,
+          fontWeight: FontWeight.w700,
+          fontSize: 18,
+        ) ??
+        TextStyle(
+          color: onSurface,
+          fontWeight: FontWeight.w700,
+          fontSize: 18,
+        );
+
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -407,7 +473,7 @@ class _DialogShell extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 460),
           decoration: BoxDecoration(
-            color: MysticPalette.obsidian,
+            color: surface,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: iconColor.withValues(alpha: 0.35),
@@ -415,7 +481,7 @@ class _DialogShell extends StatelessWidget {
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.45),
+                color: MysticPalette.abyss.withValues(alpha: 0.65),
                 blurRadius: 24,
                 offset: const Offset(0, 10),
               ),
@@ -438,14 +504,7 @@ class _DialogShell extends StatelessWidget {
                     _DialogLogo(icon: icon, color: iconColor),
                     const SizedBox(width: 14),
                     Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          color: MysticPalette.parchment,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 18,
-                        ),
-                      ),
+                      child: Text(title, style: titleStyle),
                     ),
                   ],
                 ),
@@ -541,6 +600,30 @@ class _BaseDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = AppDialogs._resolveOnSurface(theme);
+    final accent = AppDialogs._resolvePrimaryAccent(theme);
+    final messageStyle = theme.textTheme.bodyMedium?.copyWith(
+          color: onSurface.withValues(alpha: 0.85),
+          fontSize: 14,
+          height: 1.35,
+        ) ??
+        TextStyle(
+          color: onSurface.withValues(alpha: 0.85),
+          fontSize: 14,
+          height: 1.35,
+        );
+    final detailStyle = theme.textTheme.bodySmall?.copyWith(
+          fontFamily: 'monospace',
+          fontSize: 12,
+          color: onSurface,
+        ) ??
+        TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 12,
+          color: onSurface,
+        );
+
     return _DialogShell(
       icon: icon,
       iconColor: iconColor,
@@ -550,14 +633,7 @@ class _BaseDialog extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            message,
-            style: TextStyle(
-              color: MysticPalette.parchment.withValues(alpha: 0.85),
-              fontSize: 14,
-              height: 1.35,
-            ),
-          ),
+          Text(message, style: messageStyle),
           if (details != null && details!.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
@@ -566,17 +642,10 @@ class _BaseDialog extends StatelessWidget {
                 color: MysticPalette.abyss,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: _accentOrange.withValues(alpha: 0.28),
+                  color: accent.withValues(alpha: 0.28),
                 ),
               ),
-              child: SelectableText(
-                details!,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: MysticPalette.parchment,
-                ),
-              ),
+              child: SelectableText(details!, style: detailStyle),
             ),
           ],
         ],

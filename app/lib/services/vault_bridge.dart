@@ -11,12 +11,14 @@ import 'package:path_provider/path_provider.dart';
 import 'privacy_bridge.dart';
 
 void _vaultLog(String message, {Object? error, StackTrace? stackTrace}) {
-  if (kDebugMode) { developer.log(
-    message,
-    name: 'ShadowSpeak.Vault',
-    error: error,
-    stackTrace: stackTrace,
-  ); }
+  if (kDebugMode) {
+    developer.log(
+      message,
+      name: 'ShadowSpeak.Vault',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
 }
 
 const screenSaverNumericVerifierPrefix = 'numeric-v1:';
@@ -171,6 +173,9 @@ typedef _VaultRekeyDart = int Function(
   Pointer<Utf8> fakePin,
 );
 
+typedef _VaultCryptoShredNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _VaultCryptoShredDart = int Function(Pointer<Utf8> baseDir);
+
 class VaultBridge implements VaultController {
   @override
   Future<String?> exportEncryptedBackup({
@@ -196,25 +201,39 @@ class VaultBridge implements VaultController {
     required String newRealPin,
     String decoyPin = '',
   }) async {
+    if (decoyPin.isEmpty) return false;
+
+    // Sicherstellen, dass _lib geladen ist, bevor lookupFunction aufgerufen wird.
+    _openLibrary();
     final rekeyFn = _tryLookupRekey();
-    if (rekeyFn == null || decoyPin.isEmpty) {
-      return false;
-    }
+    if (rekeyFn == null) return false;
 
     final vaultDir = customVaultDir ?? await _vaultDir();
-    final dirPtr = vaultDir.toNativeUtf8();
-    final curPtr = currentRealPin.toNativeUtf8();
-    final newPtr = newRealPin.toNativeUtf8();
-    final fakePtr = decoyPin.toNativeUtf8();
+    final dirPtr = vaultDir.toNativeUtf8(allocator: calloc);
+    final curPtr = currentRealPin.toNativeUtf8(allocator: calloc);
+    final newPtr = newRealPin.toNativeUtf8(allocator: calloc);
+    final fakePtr = decoyPin.toNativeUtf8(allocator: calloc);
 
     try {
-      final rc = rekeyFn(dirPtr, curPtr, newPtr, fakePtr);
-      return rc == 1;
+      return rekeyFn(dirPtr, curPtr, newPtr, fakePtr) == 1;
     } finally {
-      malloc.free(dirPtr);
-      malloc.free(curPtr);
-      malloc.free(newPtr);
-      malloc.free(fakePtr);
+      curPtr
+          .cast<Uint8>()
+          .asTypedList(utf8.encode(currentRealPin).length + 1)
+          .fillRange(0, utf8.encode(currentRealPin).length + 1, 0);
+      newPtr
+          .cast<Uint8>()
+          .asTypedList(utf8.encode(newRealPin).length + 1)
+          .fillRange(0, utf8.encode(newRealPin).length + 1, 0);
+      fakePtr
+          .cast<Uint8>()
+          .asTypedList(utf8.encode(decoyPin).length + 1)
+          .fillRange(0, utf8.encode(decoyPin).length + 1, 0);
+
+      calloc.free(dirPtr);
+      calloc.free(curPtr);
+      calloc.free(newPtr);
+      calloc.free(fakePtr);
     }
   }
 
@@ -419,8 +438,14 @@ class VaultBridge implements VaultController {
       }
       return outcome;
     } finally {
-      realPtr.cast<Uint8>().asTypedList(realPinLength).fillRange(0, realPinLength, 0);
-      fakePtr.cast<Uint8>().asTypedList(fakePinLength).fillRange(0, fakePinLength, 0);
+      realPtr
+          .cast<Uint8>()
+          .asTypedList(realPinLength)
+          .fillRange(0, realPinLength, 0);
+      fakePtr
+          .cast<Uint8>()
+          .asTypedList(fakePinLength)
+          .fillRange(0, fakePinLength, 0);
       calloc.free(dirPtr);
       calloc.free(realPtr);
       calloc.free(fakePtr);
@@ -609,26 +634,44 @@ class VaultBridge implements VaultController {
 
   @override
   Future<void> triggerPanicWipe() async {
+    Object? firstError;
+
+    // Der Rust-Core führt den eigentlichen Crypto-Shred aus.
     try {
-      await PrivacyBridge.deleteScreenSaverVerifier();
-    } catch (_) {}
+      _openLibrary();
+      final shredFn = _lib!
+          .lookupFunction<_VaultCryptoShredNative, _VaultCryptoShredDart>(
+              'shadowspeak_vault_crypto_shred');
+
+      final dirPath = customVaultDir ?? await _vaultDir();
+      final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
+      try {
+        final result = shredFn(dirPtr);
+        if (result != 1) {
+          throw StateError('Rust-Crypto-Shred ist fehlgeschlagen.');
+        }
+      } finally {
+        calloc.free(dirPtr);
+      }
+    } catch (error) {
+      firstError ??= error;
+    }
+
+    // Diese Werte liegen außerhalb der Vault-Dateien im nativen sicheren Speicher.
+    try {
+      await PrivacyBridge.deleteIdentitySeed();
+    } catch (error) {
+      firstError ??= error;
+    }
 
     try {
-      final dirPath = await _vaultDir();
-      final dir = Directory(dirPath);
-      if (dir.existsSync()) {
-        for (final entity in dir.listSync(recursive: true)) {
-          if (entity is File) {
-            try {
-              final len = entity.lengthSync();
-              if (len > 0) {
-                entity.writeAsBytesSync(List<int>.filled(len, 0), flush: true);
-              }
-              entity.deleteSync();
-            } catch (_) {}
-          }
-        }
-      }
-    } catch (_) {}
+      await PrivacyBridge.deleteScreenSaverVerifier();
+    } catch (error) {
+      firstError ??= error;
+    }
+
+    if (firstError != null) {
+      throw StateError('Panic-Wipe unvollständig: $firstError');
+    }
   }
 }

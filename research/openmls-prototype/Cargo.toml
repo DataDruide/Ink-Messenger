@@ -1,0 +1,12 @@
+[package]
+name = "shadowspeak-mls-prototype"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+openmls = "=0.10.0"
+openmls_basic_credential = "=0.7.0"
+openmls_rust_crypto = "=0.7.0"
+openmls_traits = "=0.7.0"

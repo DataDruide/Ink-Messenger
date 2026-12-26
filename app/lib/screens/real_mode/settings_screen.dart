@@ -178,17 +178,17 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        _SettingsCard(
+        const _SettingsCard(
           child: ListTile(
-            leading: const Icon(
+            leading: Icon(
               Icons.theater_comedy_outlined,
               color: _kAccentOrangeBright,
             ),
-            title: const Text(
+            title: Text(
               'Decoy-PIN',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
-            subtitle: const Text(
+            subtitle: Text(
               'Der separate Decoy-PIN öffnet den Tarnmodus, ohne den echten Vault zu löschen.',
             ),
           ),

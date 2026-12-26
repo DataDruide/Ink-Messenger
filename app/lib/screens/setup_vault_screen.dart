@@ -722,14 +722,14 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    SizedBox(
+                                    const SizedBox(
                                       width: 18,
                                       height: 18,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2.2,
                                         valueColor:
                                             AlwaysStoppedAnimation<Color>(
-                                          const Color(0xFF1A0D00),
+                                          Color(0xFF1A0D00),
                                         ),
                                       ),
                                     ),

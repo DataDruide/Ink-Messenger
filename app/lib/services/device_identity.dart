@@ -100,15 +100,25 @@ class DeviceIdentity {
         } catch (_) {}
       }
     } else {
-      final paths = [
+      // EPOKA_HARDENING_PATCH_V2
+      final overrideLib = Platform.environment['EPOKA_FFI_LIB'];
+      final paths = <String>[
+        if (overrideLib != null && overrideLib.trim().isNotEmpty)
+          overrideLib.trim(),
+        p.normalize(p.join(Directory.current.path,
+            '../target/debug/deps/libshadowspeak_core.dylib')),
         p.normalize(p.join(
-          Directory.current.path,
-          '../target/debug/libshadowspeak_core.dylib',
-        )),
+            Directory.current.path, '../target/debug/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/release/deps/libshadowspeak_core.dylib')),
         p.normalize(p.join(
-          Directory.current.path,
-          'target/debug/libshadowspeak_core.dylib',
-        )),
+            Directory.current.path, '../target/release/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            'target/debug/deps/libshadowspeak_core.dylib')),
+        p.normalize(p.join(
+            Directory.current.path, 'target/debug/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            'target/release/libshadowspeak_core.dylib')),
       ];
       for (final path in paths) {
         if (File(path).existsSync()) {

@@ -8,8 +8,9 @@ import 'package:http/testing.dart';
 import 'package:shadowspeak_app/services/relay_client.dart';
 import 'package:shadowspeak_app/services/relay_endpoint_pool.dart';
 
-Uint8List _dummyIdentity() => Uint8List.fromList(
-    [0x02, ...List<int>.generate(32, (i) => (i + 1) & 0xff)]);
+Uint8List _dummyIdentity() => SignalProtocol.identityPublic(
+      base64Encode(List<int>.generate(32, (i) => i + 97)),
+    );
 
 void main() {
   group('RelayClient.createChannel failover', () {
@@ -45,7 +46,7 @@ void main() {
 
       try {
         final session = await client.createChannel(
-          identitySeed: 'seed-a',
+          identitySeed: base64Encode(List<int>.generate(32, (i) => i + 1)),
           expectedPeerIdentity: _dummyIdentity(),
         );
         expect(session.channelId, 'chan-test-1');
@@ -66,7 +67,6 @@ void main() {
             e
                 .toString()
                 .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
-          markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;
         }
@@ -106,7 +106,7 @@ void main() {
 
       try {
         final session = await client.createChannel(
-          identitySeed: 'seed-b',
+          identitySeed: base64Encode(List<int>.generate(32, (i) => i + 33)),
           expectedPeerIdentity: _dummyIdentity(),
         );
         expect(session.channelId, 'chan-test-2');
@@ -125,7 +125,6 @@ void main() {
             e
                 .toString()
                 .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
-          markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;
         }
@@ -156,7 +155,7 @@ void main() {
       try {
         await expectLater(
           () => client.createChannel(
-            identitySeed: 'seed-c',
+            identitySeed: base64Encode(List<int>.generate(32, (i) => i + 65)),
             expectedPeerIdentity: _dummyIdentity(),
           ),
           throwsException,
@@ -168,7 +167,6 @@ void main() {
             e
                 .toString()
                 .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
-          markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;
         }
@@ -178,3 +176,5 @@ void main() {
     });
   });
 }
+
+

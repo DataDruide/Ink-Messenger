@@ -88,6 +88,8 @@ class _LoopbackRelay {
   }
 }
 
+// // EPOKA_HARDENING_PATCH_V1: Edge-Case-Verträge (Disconnect, Timeout-Reset, Replay/Rekey)
+// // EPOKA_HARDENING_PATCH_V2: Edge-Case-Verträge (Disconnect, Timeout-Reset, Replay/Rekey)
 void main() {
   test('Two relay clients confirm the PQXDH handshake before chat', () async {
     final relay = await _LoopbackRelay.start();

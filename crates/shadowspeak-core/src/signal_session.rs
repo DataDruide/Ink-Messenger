@@ -9,7 +9,7 @@ use libsignal_protocol::{
     ProtocolAddress, PublicKey, SignalMessage, SignedPreKeyId, SignedPreKeyRecord,
     SignedPreKeyStore, Timestamp,
 };
-use rand::{rngs::OsRng, Rng, TryRngCore as _};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha3::Sha3_256;
 use std::{ffi::CStr, os::raw::c_char, time::SystemTime};
@@ -47,7 +47,7 @@ pub struct SignalEndpoint {
 impl SignalEndpoint {
     fn new(identity_seed: &str) -> Result<(Self, Vec<u8>), String> {
         let identity_key_pair = signal_identity_key_pair(identity_seed)?;
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = rand::rng();
         let registration_id = (rng.random::<u32>() % 0x3ffe) + 1;
         let mut store = InMemSignalProtocolStore::new(identity_key_pair, registration_id)
             .map_err(|error| error.to_string())?;
@@ -166,7 +166,7 @@ impl SignalEndpoint {
             return Err("Signed invitation identity does not match Signal bundle".into());
         }
         self.pin_peer_identity(expected_identity)?;
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = rand::rng();
         block_on(initiate_session(
             &self.remote_address,
             &self.local_address,
@@ -183,7 +183,7 @@ impl SignalEndpoint {
         if plaintext.is_empty() || plaintext.len() > MAX_SIGNAL_MESSAGE_BYTES {
             return Err("Invalid Signal plaintext length".into());
         }
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = rand::rng();
         let message = block_on(message_encrypt(
             plaintext,
             &self.remote_address,
@@ -229,7 +229,7 @@ impl SignalEndpoint {
             ),
             _ => return Err("Unknown Signal ciphertext type".into()),
         };
-        let mut rng = OsRng.unwrap_err();
+        let mut rng = rand::rng();
         let mut plaintext = Zeroizing::new(
             block_on(message_decrypt(
                 &message,

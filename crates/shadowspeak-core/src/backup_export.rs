@@ -139,8 +139,6 @@ pub unsafe extern "C" fn shadowspeak_backup_export_alloc(
 /// # Safety
 /// `ptr` must have been allocated by `shadowspeak_backup_export_alloc` with `len`.
 #[no_mangle]
-
-#[no_mangle]
 pub unsafe extern "C" fn shadowspeak_backup_import_alloc(
     passphrase_ptr: *const u8,
     passphrase_len: usize,

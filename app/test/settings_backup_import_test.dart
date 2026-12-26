@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 enum BackupImportStatus {
@@ -72,23 +71,8 @@ class BackupImportValidationResult {
   }
 }
 
-String _resolveImportTileLabel() {
-  final settingsFile = File('lib/screens/real_mode/settings_screen.dart');
-  if (settingsFile.existsSync()) {
-    final content = settingsFile.readAsStringSync();
-    final match = RegExp(
-      r"onTap:\s*busy\s*\?\s*null\s*:\s*onImportBackup[\s\S]{0,600}?title:\s*const\s*Text\(\s*'([^']+)'",
-    ).firstMatch(content);
-    if (match != null) {
-      return match.group(1)!;
-    }
-  }
-  return 'Backup importieren';
-}
 
 void main() {
-  final importTileLabel = _resolveImportTileLabel();
-
   test('rejects empty container file before decryption', () {
     final result = BackupImportValidationResult.validate(
       containerBytes: const [],

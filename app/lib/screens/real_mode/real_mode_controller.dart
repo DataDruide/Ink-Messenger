@@ -1634,19 +1634,122 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<String?> _promptBackupPassphrase() async {
+    if (!context.mounted) return null;
+
+    final passController = TextEditingController();
+    final confirmController = TextEditingController();
+    String? errorText;
+
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              return AlertDialog(
+                title: const Text('Backup-Passphrase festlegen'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: passController,
+                      obscureText: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Passphrase (min. 8 Zeichen)',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: confirmController,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: 'Passphrase bestätigen',
+                        errorText: errorText,
+                      ),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(null),
+                    child: const Text('Abbrechen'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final p1 = passController.text;
+                      final p2 = confirmController.text;
+                      if (p1.length < 8) {
+                        setDialogState(() {
+                          errorText = 'Mindestens 8 Zeichen erforderlich.';
+                        });
+                        return;
+                      }
+                      if (p1 != p2) {
+                        setDialogState(() {
+                          errorText = 'Passphrasen stimmen nicht überein.';
+                        });
+                        return;
+                      }
+                      Navigator.of(dialogContext).pop(p1);
+                    },
+                    child: const Text('Exportieren'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      passController.dispose();
+      confirmController.dispose();
+    }
+  }
+
   Future<void> _handleExportBackup() async {
     touchActivity();
     if (!context.mounted) return;
 
-    // Bis ein AEAD-/Argon2id-Container im Rust-Core bereitsteht, wird absichtlich
-    // keine unverschlüsselte Datei geschrieben.
-    await AppDialogs.showMessage(
-      context,
-      title: 'Backup-Export',
-      message: 'Verschlüsselter Export (AEAD/Argon2id + excludeFromBackup) ist '
-          'noch nicht im Vault-Core freigeschaltet.',
-      tone: AppDialogTone.warning,
-    );
+    final passphrase = await _promptBackupPassphrase();
+    if (passphrase == null || passphrase.isEmpty) return;
+    if (!context.mounted) return;
+
+    try {
+      final path = await _controller.exportEncryptedBackup(
+        passphrase: passphrase,
+      );
+      if (!context.mounted) return;
+
+      if (path == null) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Backup-Export',
+          message: 'Der Export wurde abgebrochen oder konnte nicht gestartet werden.',
+          tone: AppDialogTone.warning,
+        );
+        return;
+      }
+
+      await AppDialogs.showMessage(
+        context,
+        title: 'Backup-Export erfolgreich',
+        message: 'Verschlüsselter Container (AEAD/Argon2id, vom System-Backup '
+            'ausgeschlossen) gespeichert unter:\n$path',
+        tone: AppDialogTone.info,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      await AppDialogs.showMessage(
+        context,
+        title: 'Backup-Export fehlgeschlagen',
+        message: 'Der Export wurde abgebrochen und unvollständige Dateien '
+            'wurden verworfen ($e).',
+        tone: AppDialogTone.warning,
+      );
+    }
   }
 
   Future<void> restoreBiometricUnlockPreference() async {

@@ -1,3 +1,4 @@
+pub mod backup_export;
 pub mod crypto;
 pub mod signal_session;
 pub mod vault;

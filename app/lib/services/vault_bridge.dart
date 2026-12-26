@@ -91,6 +91,31 @@ abstract class VaultController {
       false;
 }
 
+typedef _BackupExportAllocNative = Int32 Function(
+  Pointer<Uint8> passphrasePtr,
+  IntPtr passphraseLen,
+  Pointer<Uint8> payloadPtr,
+  IntPtr payloadLen,
+  Pointer<Pointer<Uint8>> outPtr,
+  Pointer<IntPtr> outLen,
+);
+typedef _BackupExportAllocDart = int Function(
+  Pointer<Uint8> passphrasePtr,
+  int passphraseLen,
+  Pointer<Uint8> payloadPtr,
+  int payloadLen,
+  Pointer<Pointer<Uint8>> outPtr,
+  Pointer<IntPtr> outLen,
+);
+typedef _BackupFreeNative = Void Function(
+  Pointer<Uint8> ptr,
+  IntPtr len,
+);
+typedef _BackupFreeDart = void Function(
+  Pointer<Uint8> ptr,
+  int len,
+);
+
 typedef _VaultInitNative = Int32 Function(
   Pointer<Utf8> baseDir,
   Pointer<Utf8> realPin,
@@ -328,8 +353,85 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
   @override
   Future<String?> exportEncryptedBackup({
     required String passphrase,
-  }) async =>
-      null;
+  }) async {
+    if (passphrase.isEmpty) return null;
+
+    final lib = _openLibrary();
+    final allocFn = lib.lookupFunction<_BackupExportAllocNative, _BackupExportAllocDart>(
+      'shadowspeak_backup_export_alloc',
+    );
+    final freeFn = lib.lookupFunction<_BackupFreeNative, _BackupFreeDart>(
+      'shadowspeak_backup_free',
+    );
+
+    final vaultDir = customVaultDir ?? await _vaultDir();
+    final backupDir = Directory(p.join(vaultDir, 'backups'));
+    await backupDir.create(recursive: true);
+    await PrivacyBridge.excludeFromBackup(backupDir.path);
+
+    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
+    final outFile = File(p.join(backupDir.path, 'shadowspeak-backup-$stamp.epkb'));
+
+    final payloadBytes = utf8.encode(jsonEncode({
+      'format': 'shadowspeak-vault-backup-v1',
+      'exportedAtUtc': DateTime.now().toUtc().toIso8601String(),
+      'vaultDir': vaultDir,
+    }));
+    final passBytes = utf8.encode(passphrase);
+
+    final passPtr = calloc<Uint8>(passBytes.length);
+    final payloadPtr = calloc<Uint8>(payloadBytes.length);
+    final outPtr = calloc<Pointer<Uint8>>();
+    final outLen = calloc<IntPtr>();
+
+    var wroteFile = false;
+    try {
+      passPtr.asTypedList(passBytes.length).setAll(0, passBytes);
+      payloadPtr.asTypedList(payloadBytes.length).setAll(0, payloadBytes);
+      outPtr.value = nullptr;
+      outLen.value = 0;
+
+      final rc = allocFn(
+        passPtr,
+        passBytes.length,
+        payloadPtr,
+        payloadBytes.length,
+        outPtr,
+        outLen,
+      );
+      if (rc != 0 || outPtr.value == nullptr || outLen.value <= 0) {
+        throw StateError('shadowspeak_backup_export_alloc fehlgeschlagen (rc=$rc)');
+      }
+
+      final sealedPtr = outPtr.value;
+      final sealedLen = outLen.value;
+      final sealedBytes = Uint8List.fromList(sealedPtr.asTypedList(sealedLen));
+      freeFn(sealedPtr, sealedLen);
+      outPtr.value = nullptr;
+      outLen.value = 0;
+
+      await outFile.writeAsBytes(sealedBytes, flush: true);
+      wroteFile = true;
+      await PrivacyBridge.excludeFromBackup(outFile.path);
+      return outFile.path;
+    } catch (_) {
+      if (outPtr.value != nullptr && outLen.value > 0) {
+        freeFn(outPtr.value, outLen.value);
+      }
+      if (wroteFile && await outFile.exists()) {
+        try {
+          await outFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      passPtr.asTypedList(passBytes.length).fillRange(0, passBytes.length, 0);
+      calloc.free(passPtr);
+      calloc.free(payloadPtr);
+      calloc.free(outPtr);
+      calloc.free(outLen);
+    }
+  }
 
   _VaultRekeyDart? _tryLookupRekey() {
     final lib = _lib;

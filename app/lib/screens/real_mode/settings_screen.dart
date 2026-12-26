@@ -45,6 +45,7 @@ class SettingsScreen extends StatelessWidget {
   final VoidCallback onChangePin;
   final VoidCallback onPanicWipe;
   final VoidCallback onExportBackup;
+  final VoidCallback onImportBackup;
   final VoidCallback onClearDebugLogs;
 
   const SettingsScreen({
@@ -79,6 +80,7 @@ class SettingsScreen extends StatelessWidget {
     this.onChangePin = _noopVoid,
     this.onPanicWipe = _noopVoid,
     this.onExportBackup = _noopVoid,
+    this.onImportBackup = _noopVoid,
     this.onClearDebugLogs = _noopVoid,
   });
 
@@ -442,6 +444,25 @@ class SettingsScreen extends StatelessWidget {
             onTap: busy ? null : onExportBackup,
           ),
         ),
+          const SizedBox(height: 10),
+          _SettingsCard(
+            child: ListTile(
+              leading: const Icon(
+                Icons.restore_outlined,
+                color: _kAccentOrangeBright,
+              ),
+              title: const Text(
+                'Verschlüsseltes Backup importieren',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text('EPKB-Container entschlüsseln und prüfen'),
+              trailing: const Icon(
+                Icons.chevron_right_rounded,
+                color: _kAccentOrangeBright,
+              ),
+              onTap: busy ? null : onImportBackup,
+            ),
+          ),
         const SizedBox(height: 10),
         _SettingsCard(
           child: ListTile(

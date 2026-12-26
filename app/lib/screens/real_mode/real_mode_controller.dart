@@ -1752,6 +1752,220 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<String?> _promptImportPassphrase() async {
+    final passController = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Backup-Passphrase eingeben'),
+          content: TextField(
+            controller: passController,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Passphrase',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(passController.text),
+              child: const Text('Entschlüsseln'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      passController.dispose();
+    }
+  }
+
+  Future<File?> _pickBackupContainerFile() async {
+    final candidates = <FileSystemEntity>[];
+    Directory? backupsDir;
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      backupsDir = Directory('${supportDir.path}/shadowspeak_vault/backups');
+    } catch (_) {
+      backupsDir = null;
+    }
+    if (backupsDir != null) {
+      if (await backupsDir.exists()) {
+        await for (final entity in backupsDir.list()) {
+          if (entity is File && entity.path.endsWith('.epkb')) {
+            candidates.add(entity);
+          }
+        }
+      }
+    }
+    candidates.sort((a, b) => b.path.compareTo(a.path));
+
+    if (!context.mounted) return null;
+    final pathController = TextEditingController(
+      text: candidates.isNotEmpty ? candidates.first.path : '',
+    );
+    try {
+      final selectedPath = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('EPKB-Backup auswählen'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (candidates.isNotEmpty) ...[
+                  const Text(
+                    'Gefundene Container:',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      itemBuilder: (_, i) {
+                        final filePath = candidates[i].path;
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            filePath.split('/').last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            filePath,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop(filePath),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: pathController,
+                  decoration: const InputDecoration(
+                    labelText: 'Pfad zur .epkb-Datei',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(pathController.text.trim()),
+              child: const Text('Auswählen'),
+            ),
+          ],
+        ),
+      );
+      if (selectedPath == null || selectedPath.isEmpty) return null;
+      return File(selectedPath);
+    } finally {
+      pathController.dispose();
+    }
+  }
+
+  Future<void> _handleImportBackup() async {
+    touchActivity();
+    if (!context.mounted) return;
+
+    final file = await _pickBackupContainerFile();
+    if (file == null) return;
+    if (!context.mounted) return;
+
+    final passphrase = await _promptImportPassphrase();
+    if (passphrase == null || passphrase.isEmpty) return;
+    if (!context.mounted) return;
+
+    try {
+      if (!await file.exists()) {
+        if (!context.mounted) return;
+        await AppDialogs.showMessage(
+          context,
+          title: 'Backup-Import',
+          message: 'Die ausgewählte Datei existiert nicht.',
+          tone: AppDialogTone.warning,
+        );
+        return;
+      }
+
+      final containerBytes = await file.readAsBytes();
+      if (containerBytes.isEmpty) {
+        if (!context.mounted) return;
+        await AppDialogs.showMessage(
+          context,
+          title: 'Backup-Import',
+          message: 'Die ausgewählte Backup-Datei ist leer.',
+          tone: AppDialogTone.warning,
+        );
+        return;
+      }
+
+      final plainBytes = await _controller.importEncryptedBackup(
+        passphrase: passphrase,
+        containerBytes: containerBytes,
+      );
+      if (!context.mounted) return;
+
+      if (plainBytes == null || plainBytes.isEmpty) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Backup-Import fehlgeschlagen',
+          message: 'Passphrase ungültig oder Container beschädigt.',
+          tone: AppDialogTone.warning,
+        );
+        return;
+      }
+
+      final decoded = jsonDecode(utf8.decode(plainBytes));
+      final format = decoded is Map<String, dynamic> ? decoded['format'] : null;
+      if (format != 'shadowspeak-vault-backup-v1') {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Unbekanntes Backup-Format',
+          message: 'Erwartet wurde shadowspeak-vault-backup-v1, erhalten: $format.',
+          tone: AppDialogTone.warning,
+        );
+        return;
+      }
+
+      final exportedAt = decoded['exportedAtUtc'] ?? 'unbekannt';
+      await AppDialogs.showMessage(
+        context,
+        title: 'Backup erfolgreich entschlüsselt',
+        message: 'Format: $format\nExportiert (UTC): $exportedAt\n'
+            'Payload-Größe: ${plainBytes.length} Bytes.',
+        tone: AppDialogTone.info,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      await AppDialogs.showMessage(
+        context,
+        title: 'Backup-Import fehlgeschlagen',
+        message: 'Der Container konnte nicht verarbeitet werden ($e).',
+        tone: AppDialogTone.warning,
+      );
+    }
+  }
+
+
   Future<void> restoreBiometricUnlockPreference() async {
     final saved = await _biometricPrefs.readBiometricUnlockEnabled();
     if (!saved) {
@@ -1975,6 +2189,9 @@ class RealModeController extends ChangeNotifier {
       onExportBackup: () {
         unawaited(_handleExportBackup());
       },
+        onImportBackup: () {
+          unawaited(_handleImportBackup());
+        },
       onPanicWipe: triggerPanicMode,
       onClearDebugLogs: _clearDebugLogs,
     );
@@ -2197,5 +2414,7 @@ class _ChangePinDialogState extends State<_ChangePinDialog> {
         ),
       ],
     );
-  }
 }
+
+  }
+

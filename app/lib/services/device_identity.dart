@@ -100,7 +100,6 @@ class DeviceIdentity {
         } catch (_) {}
       }
     } else {
-      // EPOKA_HARDENING_PATCH_V2
       final overrideLib = Platform.environment['EPOKA_FFI_LIB'];
       final paths = <String>[
         if (overrideLib != null && overrideLib.trim().isNotEmpty)

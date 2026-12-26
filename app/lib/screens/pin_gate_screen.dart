@@ -216,7 +216,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                     child: Text(
-                      'Schön, dass du da bist. INK ist verschlüsselt, '
+                      'Schön, dass du da bist. Epoka ist verschlüsselt, '
                       'minimalistisch und ohne Ballast – du behältst die '
                       'Kontrolle über deine Daten.',
                       style: textTheme.bodyMedium?.copyWith(

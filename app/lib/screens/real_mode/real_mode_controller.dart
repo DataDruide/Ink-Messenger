@@ -1656,7 +1656,7 @@ class RealModeController extends ChangeNotifier {
     }
 
     final ok = await _biometricAuth.authenticate(
-      reason: 'Biometrische Entsperrung für INK aktivieren',
+      reason: 'Biometrische Entsperrung für Epoka aktivieren',
     );
     biometricUnlock = ok;
     notifyListeners();

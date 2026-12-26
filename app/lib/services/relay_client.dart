@@ -955,7 +955,7 @@ DynamicLibrary _openLibrary(String probeSymbol) {
   }
   if (loaded == null) {
     throw StateError(
-      'Native Verschlüsselungsbibliothek für INK nicht gefunden.',
+      'Native Verschlüsselungsbibliothek für Epoka nicht gefunden.',
     );
   }
   return loaded;

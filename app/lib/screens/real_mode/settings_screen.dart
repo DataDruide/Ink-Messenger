@@ -629,13 +629,13 @@ class SettingsScreen extends StatelessWidget {
   void _showAbout(BuildContext context) {
     showAboutDialog(
       context: context,
-      applicationName: 'INK Messenger',
+      applicationName: 'Epoka',
       applicationVersion: '1.0.0',
       applicationLegalese: 'Ende-zu-Ende-verschlüsselt · Kein Tracking',
       children: const [
         SizedBox(height: 12),
         Text(
-          'INK ist ein privater Messenger mit lokalem Vault, '
+          'Epoka ist ein privater Messenger mit lokalem Vault, '
           'Epoch-Rotation und Decoy-Modus. Es werden keine Metadaten '
           'an Dritte gesendet.',
         ),

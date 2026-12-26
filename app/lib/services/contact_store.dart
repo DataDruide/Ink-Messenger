@@ -106,12 +106,13 @@ typedef _IdentityVerifyDart = int Function(
 // Native crypto façade
 // ---------------------------------------------------------------------------
 
-class _ContactCrypto {
+class VaultCrypto {
   static const int _publicKeyLen = 32;
   static const int _signatureLen = 64;
   static const int _maxPlaintextLen = 1 << 20; // 1 MiB hard ceiling
   static const int _encryptOverhead = 28; // nonce + tag
-  static const String _aad = 'shadowspeak-contact-store-v1';
+  static const String contactStoreAad = 'shadowspeak-contact-store-v1';
+  static const String groupStoreAad = 'shadowspeak-group-store-v1';
 
   static DynamicLibrary? _library;
   static _ContactEncryptDart? _encrypt;
@@ -152,15 +153,14 @@ class _ContactCrypto {
       }
     } else {
       final candidates = <String>[
+        p.normalize(p.join(Directory.current.path,
+            "../target/debug/deps/libshadowspeak_core.dylib")),
+        p.normalize(p.join(Directory.current.path,
+            "../target/debug/libshadowspeak_core.dylib")),
+        p.normalize(p.join(Directory.current.path,
+            "target/debug/deps/libshadowspeak_core.dylib")),
         p.normalize(p.join(
-          Directory.current.path,
-          '../target/debug/libshadowspeak_core.dylib',
-        )),
-        p.normalize(p.join(
-          Directory.current.path,
-          'target/debug/libshadowspeak_core.dylib',
-        )),
-        '/Users/marcelzimmermann/shadowspeak/target/debug/libshadowspeak_core.dylib',
+            Directory.current.path, "target/debug/libshadowspeak_core.dylib")),
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
@@ -202,6 +202,7 @@ class _ContactCrypto {
   static Uint8List encrypt({
     required String pin,
     required String context,
+    String aad = contactStoreAad,
     required Uint8List plaintext,
   }) {
     _validatePin(pin);
@@ -213,6 +214,7 @@ class _ContactCrypto {
       encrypt: true,
       pin: pin,
       context: context,
+      aad: aad,
       input: plaintext,
     );
   }
@@ -220,6 +222,7 @@ class _ContactCrypto {
   static Uint8List decrypt({
     required String pin,
     required String context,
+    String aad = contactStoreAad,
     required Uint8List ciphertext,
   }) {
     _validatePin(pin);
@@ -231,6 +234,7 @@ class _ContactCrypto {
       encrypt: false,
       pin: pin,
       context: context,
+      aad: aad,
       input: ciphertext,
     );
   }
@@ -349,6 +353,7 @@ class _ContactCrypto {
     required bool encrypt,
     required String pin,
     required String context,
+    required String aad,
     required Uint8List input,
   }) {
     final transform = encrypt ? _encrypt! : _decrypt!;
@@ -356,7 +361,7 @@ class _ContactCrypto {
     final pinUtf8Length = utf8.encode(pin).length + 1;
     final secretPtr = pin.toNativeUtf8(allocator: calloc);
     final contextPtr = context.toNativeUtf8(allocator: calloc);
-    final aadPtr = _aad.toNativeUtf8(allocator: calloc);
+    final aadPtr = aad.toNativeUtf8(allocator: calloc);
     final inputPtr =
         input.isEmpty ? calloc<Uint8>(1) : calloc<Uint8>(input.length);
     final outputCapacity =
@@ -552,7 +557,7 @@ class ContactInvite {
       ),
     );
 
-    final valid = _ContactCrypto.verify(
+    final valid = VaultCrypto.verify(
       publicKey: Uint8List.fromList(_hexToBytes(identityPublicKey)),
       signature: Uint8List.fromList(_hexToBytes(identitySignature)),
       message: message,
@@ -763,7 +768,7 @@ class ContactStore {
       if (file.existsSync()) {
         try {
           final encrypted = await file.readAsBytes();
-          final plain = _ContactCrypto.decrypt(
+          final plain = VaultCrypto.decrypt(
             pin: vaultPin!,
             context: _cryptoContext,
             ciphertext: Uint8List.fromList(encrypted),
@@ -827,7 +832,7 @@ class ContactStore {
     });
 
     if (vaultPin != null && vaultPin!.isNotEmpty) {
-      final encrypted = _ContactCrypto.encrypt(
+      final encrypted = VaultCrypto.encrypt(
         pin: vaultPin!,
         context: _cryptoContext,
         plaintext: Uint8List.fromList(utf8.encode(payload)),
@@ -874,7 +879,7 @@ class ContactStore {
 
     final cleanAlias = alias.trim().isEmpty ? 'ShadowPeer' : alias.trim();
 
-    final publicKey = _ContactCrypto.publicKey(
+    final publicKey = VaultCrypto.publicKey(
       pin: identityPin,
       context: _cryptoContext,
     );
@@ -897,7 +902,7 @@ class ContactStore {
         'channel_invite': activeChannelInvite,
     });
 
-    final signature = _ContactCrypto.sign(
+    final signature = VaultCrypto.sign(
       pin: identityPin,
       context: _cryptoContext,
       message: Uint8List.fromList(utf8.encode(corePayload)),

@@ -140,10 +140,7 @@ impl SecureVault {
             VaultStatus::V2 => {
                 let blob = Zeroizing::new(fs::read(&self.v2_file)?);
                 match unlock_v2_blob(&blob, pin_attempt)? {
-                    UnlockOutcome::DecoyTriggered => {
-                        self.crypto_shred()?;
-                        Ok(UnlockOutcome::DecoyTriggered)
-                    }
+                    UnlockOutcome::DecoyTriggered => Ok(UnlockOutcome::DecoyTriggered),
                     real => Ok(real),
                 }
             }
@@ -156,7 +153,6 @@ impl SecureVault {
         let metadata = self.read_legacy_metadata()?;
 
         if verify_pin(pin_attempt, &metadata.fake_hash) {
-            self.crypto_shred()?;
             return Ok(UnlockOutcome::DecoyTriggered);
         }
 
@@ -311,21 +307,48 @@ impl SecureVault {
     }
 
     pub fn crypto_shred(&self) -> Result<(), VaultError> {
-        shred_file(&self.v2_file)?;
-        shred_file(&self.vault_file)?;
-        shred_file(&self.meta_file)?;
+        let mut first_error: Option<VaultError> = None;
 
-        // Vault liegt unter ApplicationSupport/shadowspeak_vault.
-        // ContactStore speichert dagegen direkt unter ApplicationSupport/real_mode.
-        if let Some(support_dir) = self.vault_file.parent().and_then(Path::parent) {
-            let contacts_dir = support_dir.join("real_mode");
-            shred_file(&contacts_dir.join("contacts.json"))?;
-            shred_file(&contacts_dir.join("contacts.enc"))?;
-            shred_file(&contacts_dir.join("contacts.json.tmp"))?;
-            shred_file(&contacts_dir.join("contacts.enc.tmp"))?;
+        // Jede bekannte Vault-Datei unabhängig bearbeiten.
+        for path in [&self.v2_file, &self.vault_file, &self.meta_file] {
+            if let Err(error) = shred_file(path) {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
         }
 
-        Ok(())
+        // ContactStore und GroupStore speichern Real-Mode-Daten unterhalb des Vault-Verzeichnisses.
+        if let Some(vault_dir) = self.vault_file.parent() {
+            let contacts_dir = vault_dir.join("real_mode");
+
+            for path in [
+                contacts_dir.join("contacts.json"),
+                contacts_dir.join("contacts.enc"),
+                contacts_dir.join("contacts.json.tmp"),
+                contacts_dir.join("contacts.enc.tmp"),
+                contacts_dir.join("groups.enc"),
+                contacts_dir.join("groups.enc.tmp"),
+            ] {
+                if let Err(error) = shred_file(&path) {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+
+            // Auch bei einem Fehler weitere bekannte Temp-Dateien bearbeiten.
+            if let Err(error) = shred_vault_temp_files(vault_dir) {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub fn enforce_inactivity_kill(
@@ -546,6 +569,76 @@ fn derive_pin_wrapping_key(pin: &str, pin_hash_context: &str) -> Result<SessionK
     Ok(SessionKey(*okm))
 }
 
+fn shred_vault_temp_files(base_dir: &Path) -> Result<(), VaultError> {
+    const PREFIXES: [&str; 3] = [
+        ".shadow_vault.bin.",
+        ".shadow_auth.meta.",
+        ".shadow_vault.v2.",
+    ];
+
+    let entries = match fs::read_dir(base_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+
+    let mut candidates = Vec::new();
+    let mut first_error: Option<VaultError> = None;
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error.into());
+                }
+                continue;
+            }
+        };
+
+        match entry.file_type() {
+            Ok(file_type) if file_type.is_file() => {}
+            Ok(_) => continue,
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error.into());
+                }
+                continue;
+            }
+        }
+
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+
+        let matches_pattern = PREFIXES.iter().any(|prefix| {
+            name.strip_prefix(prefix)
+                .and_then(|suffix| suffix.strip_suffix(".tmp"))
+                .is_some_and(|suffix| {
+                    suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        });
+
+        if matches_pattern {
+            candidates.push(entry.path());
+        }
+    }
+
+    for path in candidates {
+        if let Err(error) = shred_file(&path) {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+    }
+
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 fn shred_file(path: &Path) -> Result<(), VaultError> {
     if !path.exists() {
         return Ok(());
@@ -668,6 +761,170 @@ mod vault_tests {
     use super::*;
 
     #[test]
+    fn crypto_shred_removes_vault_and_real_mode_contacts() {
+        let dir = std::env::temp_dir().join(format!(
+            "shadowspeak_crypto_shred_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+
+        let vault = SecureVault::new(&dir);
+        vault.init("1234", "999999", b"geheimer-payload").unwrap();
+
+        let contacts_dir = dir.join("real_mode");
+        fs::create_dir_all(&contacts_dir).unwrap();
+
+        let contact_files = [
+            contacts_dir.join("contacts.json"),
+            contacts_dir.join("contacts.enc"),
+            contacts_dir.join("contacts.json.tmp"),
+            contacts_dir.join("contacts.enc.tmp"),
+        ];
+
+        for file in &contact_files {
+            fs::write(file, b"sensitive-contact-data").unwrap();
+        }
+
+        let suffix = "0123456789abcdef0123456789abcdef";
+        let temp_files = [
+            dir.join(format!(".shadow_vault.bin.{suffix}.tmp")),
+            dir.join(format!(".shadow_auth.meta.{suffix}.tmp")),
+            dir.join(format!(".shadow_vault.v2.{suffix}.tmp")),
+        ];
+
+        for file in &temp_files {
+            fs::write(file, b"sensitive-temporary-vault-data").unwrap();
+        }
+
+        // Ähnlich aussehende, aber ungültige oder fremde Dateien bleiben erhalten.
+        let unrelated_file = dir.join(".shadow_vault.bin.not-a-valid-suffix.tmp");
+        let unrelated_other_file = dir.join("unrelated.data");
+        fs::write(&unrelated_file, b"keep").unwrap();
+        fs::write(&unrelated_other_file, b"keep").unwrap();
+
+        vault
+            .crypto_shred()
+            .expect("Panic-Wipe muss erfolgreich sein");
+
+        assert!(!vault.exists(), "Vault-Dateien müssen gelöscht sein");
+
+        for file in &contact_files {
+            assert!(
+                !file.exists(),
+                "Datei wurde nicht gelöscht: {}",
+                file.display()
+            );
+        }
+
+        for file in &temp_files {
+            assert!(
+                !file.exists(),
+                "Temporäre Vault-Datei wurde nicht gelöscht: {}",
+                file.display()
+            );
+        }
+
+        assert!(
+            unrelated_file.exists(),
+            "Ungültige Dateinamen dürfen nicht gelöscht werden"
+        );
+        assert!(
+            unrelated_other_file.exists(),
+            "Fremde Dateien dürfen nicht gelöscht werden"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crypto_shred_continues_after_contact_deletion_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "shadowspeak_crypto_shred_continue_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+
+        let vault = SecureVault::new(&dir);
+        vault.init("1234", "999999", b"geheimer-payload").unwrap();
+
+        let contacts_dir = dir.join("real_mode");
+        fs::create_dir_all(&contacts_dir).unwrap();
+
+        fs::write(contacts_dir.join("contacts.json"), b"contact-data").unwrap();
+        fs::write(
+            contacts_dir.join("contacts.json.tmp"),
+            b"temporary-contact-data",
+        )
+        .unwrap();
+        fs::write(
+            contacts_dir.join("contacts.enc.tmp"),
+            b"temporary-encrypted-data",
+        )
+        .unwrap();
+        fs::write(contacts_dir.join("groups.enc"), b"encrypted-group-metadata").unwrap();
+        fs::write(
+            contacts_dir.join("groups.enc.tmp"),
+            b"temporary-encrypted-group-metadata",
+        )
+        .unwrap();
+
+        // Erzwingt einen Fehler beim zweiten Kontakt-Löschversuch.
+        fs::create_dir(contacts_dir.join("contacts.enc")).unwrap();
+
+        let orphan_temp = dir.join(".shadow_vault.bin.0123456789abcdef0123456789abcdef.tmp");
+        fs::write(&orphan_temp, b"orphaned-vault-data").unwrap();
+
+        assert!(
+            vault.crypto_shred().is_err(),
+            "Panic-Wipe muss den Kontakt-Löschfehler melden"
+        );
+
+        assert!(!vault.v2_file.exists(), "V2-Vault wurde nicht gelöscht");
+        assert!(
+            !vault.vault_file.exists(),
+            "Legacy-Vault wurde nicht gelöscht"
+        );
+        assert!(
+            !vault.meta_file.exists(),
+            "Vault-Metadaten wurden nicht gelöscht"
+        );
+
+        assert!(
+            !contacts_dir.join("contacts.json.tmp").exists(),
+            "Nachfolgende Kontaktdatei wurde nicht gelöscht"
+        );
+        assert!(
+            !contacts_dir.join("contacts.enc.tmp").exists(),
+            "Nachfolgende verschlüsselte Kontaktdatei wurde nicht gelöscht"
+        );
+        assert!(
+            !contacts_dir.join("groups.enc").exists(),
+            "Verschlüsselte Gruppen-Metadaten wurden nicht gelöscht"
+        );
+        assert!(
+            !contacts_dir.join("groups.enc.tmp").exists(),
+            "Temporäre Gruppen-Metadaten wurden nicht gelöscht"
+        );
+        assert!(
+            !orphan_temp.exists(),
+            "Temporäre Vault-Datei wurde nicht gelöscht"
+        );
+
+        assert!(
+            contacts_dir.join("contacts.enc").is_dir(),
+            "Fehler-Fixture wurde unerwartet verändert"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn vault_init_rejects_duplicate_initialization_with_already_initialized() {
         let dir = std::env::temp_dir().join(format!(
             "shadowspeak_vault_dup_{}_{}",
@@ -725,14 +982,23 @@ mod rekey_tests {
     }
 
     #[test]
-    fn rekey_rejects_decoy_pin_and_shreds() {
+    fn rekey_rejects_decoy_pin_without_shredding() {
         let dir = temp_vault_dir("decoy");
         let vault = SecureVault::new(&dir);
         vault.init("1234", "9999", b"geheimer-payload").unwrap();
 
         let err = vault.rekey_real_pin("9999", "5678", "9999").unwrap_err();
         assert!(matches!(err, VaultError::InvalidPin));
-        assert!(!vault.exists());
+        assert!(vault.exists(), "Decoy-PIN darf den Vault nicht löschen.");
+
+        match vault.unlock("1234").unwrap() {
+            UnlockOutcome::UnlockedReal(data) => {
+                assert_eq!(data.as_slice(), b"geheimer-payload");
+            }
+            UnlockOutcome::DecoyTriggered => {
+                panic!("Echter PIN wurde fälschlich als Decoy erkannt.");
+            }
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

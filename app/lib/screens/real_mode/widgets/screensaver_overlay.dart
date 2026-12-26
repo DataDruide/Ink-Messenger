@@ -134,7 +134,8 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
   }
 
   double? _eval(String raw) {
-    final s = raw.replaceAll('×', '*').replaceAll('÷', '/').replaceAll(',', '.');
+    final s =
+        raw.replaceAll('×', '*').replaceAll('÷', '/').replaceAll(',', '.');
     final tokens = <String>[];
     final buf = StringBuffer();
     for (final ch in s.split('')) {
@@ -263,24 +264,19 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                       ? 'Wähle einen 6- bis 12-stelligen Zahlencode. Nach ${widget.inactivityThresholdSecs}s Inaktivität wird er abgefragt.'
                                       : 'Gib denselben Code erneut ein, um Tippfehler auszuschließen.',
                         ),
-
                         if (!widget.isLoading && !widget.hasLoadError) ...[
                           const SizedBox(height: 12),
                           _StepIndicator(step: _step),
                           const SizedBox(height: 12),
-
                           _CalculatorDisplay(
                             controller: _activeController,
                             error: _calcError,
                             label: _step == 0 ? 'Neuer Code' : 'Bestätigung',
-                            helper: _step == 0
-                                ? _step0Hint()
-                                : _step1Hint(),
+                            helper: _step == 0 ? _step0Hint() : _step1Hint(),
                             helperOk: _step == 0 ? _step0Valid : _step1Valid,
                             obscure: true,
                           ),
                           const SizedBox(height: 12),
-
                           _CalculatorKeypad(
                             onKey: _onKey,
                             primaryLabel: _step == 0 ? 'Weiter' : 'Speichern',
@@ -292,17 +288,16 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                 : (_canSave ? _save : null),
                             isBusy: widget.isSaving,
                           ),
-
                           if (_step == 1) ...[
                             const SizedBox(height: 8),
                             TextButton.icon(
                               onPressed: _backStep,
-                              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                              icon: const Icon(Icons.arrow_back_rounded,
+                                  size: 18),
                               label: const Text('Code ändern'),
                             ),
                           ],
                         ],
-
                         if (widget.error != null ||
                             widget.loadError != null) ...[
                           const SizedBox(height: 12),
@@ -312,9 +307,7 @@ class _ScreenSaverSetupOverlayState extends State<ScreenSaverSetupOverlay> {
                                 : widget.error!,
                           ),
                         ],
-
                         if (widget.isLoading) const _LoadingBox(),
-
                         if (widget.hasLoadError) ...[
                           const SizedBox(height: 12),
                           SizedBox(
@@ -520,7 +513,8 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay>
   }
 
   double? _eval(String raw) {
-    final s = raw.replaceAll('×', '*').replaceAll('÷', '/').replaceAll(',', '.');
+    final s =
+        raw.replaceAll('×', '*').replaceAll('÷', '/').replaceAll(',', '.');
     final tokens = <String>[];
     final buf = StringBuffer();
     for (final ch in s.split('')) {
@@ -647,8 +641,8 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay>
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13,
-                              color:
-                                  MysticPalette.parchment.withValues(alpha: 0.7),
+                              color: MysticPalette.parchment
+                                  .withValues(alpha: 0.7),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -657,7 +651,8 @@ class _ScreenSaverUnlockOverlayState extends State<ScreenSaverUnlockOverlay>
                             animation: _shake,
                             builder: (context, child) {
                               final t = _shake.value;
-                              final dx = math.sin(t * math.pi * 6) * (1 - t) * 10;
+                              final dx =
+                                  math.sin(t * math.pi * 6) * (1 - t) * 10;
                               return Transform.translate(
                                 offset: Offset(dx, 0),
                                 child: child,
@@ -867,9 +862,8 @@ class _CalculatorDisplay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = controller.text;
-    final display = text.isEmpty
-        ? '0'
-        : (obscure ? '•' * math.min(text.length, 16) : text);
+    final display =
+        text.isEmpty ? '0' : (obscure ? '•' * math.min(text.length, 16) : text);
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
@@ -1025,8 +1019,7 @@ class _CalculatorKeypad extends StatelessWidget {
                       width: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2.4,
-                        valueColor:
-                            AlwaysStoppedAnimation<Color>(Colors.black),
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.black),
                       ),
                     )
                   : Icon(primaryIcon, size: 20),

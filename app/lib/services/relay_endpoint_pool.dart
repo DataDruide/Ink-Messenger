@@ -76,9 +76,8 @@ class RelayEndpointPool {
     final exp = state.failures - 1;
     final factor = exp >= 10 ? 1024 : (1 << exp);
     final rawMs = baseCooldown.inMilliseconds * factor;
-    final cappedMs = rawMs > maxCooldown.inMilliseconds
-        ? maxCooldown.inMilliseconds
-        : rawMs;
+    final cappedMs =
+        rawMs > maxCooldown.inMilliseconds ? maxCooldown.inMilliseconds : rawMs;
     state.cooldownUntil = now.add(Duration(milliseconds: cappedMs));
   }
 }

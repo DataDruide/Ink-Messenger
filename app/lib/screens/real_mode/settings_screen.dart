@@ -28,7 +28,6 @@ class SettingsScreen extends StatelessWidget {
   final bool typingIndicators;
   final bool hideOnlineStatus;
   final bool minimizeMetadata;
-  final bool decoyPinEnabled;
 
   final ValueChanged<bool> onRotateOnSendChanged;
   final ValueChanged<bool> onShowTechnicalDetailsChanged;
@@ -41,7 +40,6 @@ class SettingsScreen extends StatelessWidget {
   final ValueChanged<bool> onTypingIndicatorsChanged;
   final ValueChanged<bool> onHideOnlineStatusChanged;
   final ValueChanged<bool> onMinimizeMetadataChanged;
-  final ValueChanged<bool> onDecoyPinEnabledChanged;
 
   final VoidCallback onLockVault;
   final VoidCallback onChangePin;
@@ -68,7 +66,6 @@ class SettingsScreen extends StatelessWidget {
     this.typingIndicators = false,
     this.hideOnlineStatus = true,
     this.minimizeMetadata = true,
-    this.decoyPinEnabled = false,
     this.onSelfDestructChanged = _noopInt,
     this.onScreensaverTimeoutChanged = _noopInt,
     this.onBiometricUnlockChanged = _noopBool,
@@ -78,7 +75,6 @@ class SettingsScreen extends StatelessWidget {
     this.onTypingIndicatorsChanged = _noopBool,
     this.onHideOnlineStatusChanged = _noopBool,
     this.onMinimizeMetadataChanged = _noopBool,
-    this.onDecoyPinEnabledChanged = _noopBool,
     required this.onLockVault,
     this.onChangePin = _noopVoid,
     this.onPanicWipe = _noopVoid,
@@ -183,21 +179,18 @@ class SettingsScreen extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         _SettingsCard(
-          child: SwitchListTile(
-            secondary: const Icon(
+          child: ListTile(
+            leading: const Icon(
               Icons.theater_comedy_outlined,
               color: _kAccentOrangeBright,
             ),
-            activeTrackColor: _kAccentOrange,
             title: const Text(
-              'Decoy-PIN aktiv',
+              'Decoy-PIN',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
             subtitle: const Text(
-              'Fake-PIN öffnet Tarnmodus und löscht den echten Vault',
+              'Der separate Decoy-PIN öffnet den Tarnmodus, ohne den echten Vault zu löschen.',
             ),
-            value: decoyPinEnabled,
-            onChanged: busy ? null : onDecoyPinEnabledChanged,
           ),
         ),
         const SizedBox(height: 18),

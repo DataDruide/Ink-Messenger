@@ -1,100 +1,177 @@
 # ShadowSpeak
 
-ShadowSpeak ist ein experimenteller Messenger-Prototyp mit lokalem Vault,
-kurzlebigen Relay-Kanaelen und einem Rust-Kryptografie-Core. Das Projekt
-untersucht datensparsame Kommunikation und trennt bewusst Client, Kryptografie
-und Relay.
+**Ein experimenteller Messenger-Prototyp mit lokalem Tresor, kurzlebigem Relay und einem eigenständigen Rust-Kryptografie-Core.**
 
-> **Status:** Forschungs- und Entwicklungsprototyp, nicht unabhaengig auditiert
-und nicht fuer den Schutz produktiver oder lebenswichtiger Kommunikation
-freigegeben. Die vorhandenen Kryptografiebausteine sind noch nicht zu einem
-vollstaendig authentisierten Hybrid-Handshake im Live-Invite-Ablauf verbunden.
-Details stehen im [Threat Model](docs/THREAT_MODEL.md).
+ShadowSpeak ist ein Forschungs- und Entwicklungsprojekt für private digitale Kommunikation. Die Anwendung verbindet eine Flutter-Oberfläche mit nativen Plattformfunktionen, einem Rust-Core und einem separaten Relay-Server.
 
-## Projektstruktur
+Das Projekt untersucht eine Architektur, bei der lokale Datenhaltung, kryptografische Funktionen und Nachrichtenweiterleitung voneinander getrennt sind.
 
-| Pfad | Inhalt |
+> **Projektstatus:** ShadowSpeak ist ein experimenteller Entwicklungsprototyp. Es liegt kein unabhängiges Sicherheits- oder Kryptografie-Audit vor. Die Anwendung ist nicht für den Schutz produktiver, lebenswichtiger oder besonders sensibler Kommunikation freigegeben.
+
+## Projektüberblick
+
+ShadowSpeak besteht aus mehreren technischen Komponenten:
+
+| Komponente | Aufgabe |
 |---|---|
-| [`app/`](app/README.md) | Flutter-App, Vault-Oberflaeche, Kontakte und Relay-Client |
-| [`crates/shadowspeak-core/`](crates/shadowspeak-core/README.md) | Rust-Kryptografie, Vault und native FFI |
-| [`crates/shadowspeak-relay/`](crates/shadowspeak-relay/README.md) | HTTP/WebSocket-Relay mit kurzlebigem RAM-Zustand |
-| [`tests-integration/`](tests-integration/README.md) | Integrationstests fuer Core und Relay |
-| [`docs/`](docs/ARCHITECTURE.md) | Architektur, Entwicklung, Kryptografie, Datenschutz und Bedrohungsmodell |
-| [`scripts/run_demo.sh`](scripts/run_demo.sh) | Lokaler Relay- und macOS-Demo-Start |
+| `app/` | Flutter-Anwendung, Tresor-Oberfläche, Kontakte und Relay-Client |
+| `crates/shadowspeak-core/` | Rust-Kryptografie, Tresorfunktionen und native FFI-Schnittstelle |
+| `crates/shadowspeak-relay/` | HTTP- und WebSocket-Relay für kurzlebige Kanäle |
+| `crates/shadowspeak-backend/` | Backend-Funktionen |
+| `crates/shadowspeak-network/` | Netzwerkbezogene Entwicklungsfunktionen |
+| `tests-integration/` | Integrationstests |
+| `docs/` | Architektur, Kryptografie, Datenschutz und Bedrohungsmodell |
 
 ## Funktionen im Prototyp
 
-- Flutter-Oberflaeche mit Dashboard, Chat, Kontakten und Einstellungen im
-  Real-Modus sowie separater Decoy-Ansicht.
-- Rust-Core mit X25519, ML-KEM-1024, HKDF-SHA3-256,
-  ChaCha20-Poly1305, Ed25519-Signaturen und Key-Rotation.
-- Lokaler PIN-Vault mit getrenntem Real-/Fake-PIN-Pfad und
-  Inaktivitaetspruefung.
-- Kontakt-Einladungen mit Signaturpruefung; Kontakte koennen im Real-Modus
-  verschluesselt gespeichert werden.
-- Relay-Kanaele mit TTL, Authentisierung per Join-Secret, Limits und
-  WebSocket-Frame-Weiterleitung.
-- Plattformbruecke fuer Backup-Ausschluss, Clipboard-Bereinigung,
-  Screenshot-Schutz auf Android und Identitaetsspeicherung in Keychain bzw.
-  Android Keystore.
+### Lokaler Tresor
 
-Diese Liste beschreibt implementierte Bausteine, nicht eine unabhaengige
-Sicherheitszertifizierung oder eine Garantie fuer vollstaendige Ende-zu-Ende-
-Authentisierung. Siehe [Kryptografie-Spezifikation](docs/CRYPTO_SPEC.md) und
-[Datenschutz & Datenlebenszyklus](docs/PRIVACY.md).
+Der Rust-Core enthält eine lokale Tresorimplementierung mit getrennten Real- und Fake-PIN-Pfaden.
 
-## Voraussetzungen
+Zum dokumentierten Funktionsumfang gehören:
 
-- Rust stable und Cargo
-- Flutter/Dart gemaess [`app/pubspec.yaml`](app/pubspec.yaml)
-- Android Studio/Android SDK und NDK fuer Android
-- Xcode und CocoaPods fuer iOS
+- PIN-basierter Zugang.
+- Getrennte Real- und Decoy-Pfade.
+- Verschlüsselte Tresor-Nutzdaten.
+- PIN-Verifikation mit Argon2.
+- Schlüssel- und Geheimnisbereinigung unter anderem mit Zeroize.
+- Ein ausdrücklich ausgelöster Panic-Wipe als separater Löschpfad.
 
-Native Builds benoetigen ausserdem eine fuer das Zielsystem gebaute
-`shadowspeak-core`-Bibliothek. Die Plattformhinweise stehen in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Der Decoy-PIN löscht keine Daten. Destruktive Löschung erfolgt getrennt und ausdrücklich über Panic-Wipe. Auch dieser Löschpfad garantiert keine physische Entfernung auf Flash-Speichern, Snapshots oder Backups. PIN-Metadaten und Schlüsselverwaltung besitzen bekannte Einschränkungen, die im Threat Model beschrieben werden.
 
-## Tests und statische Pruefungen
+### Kontakte
 
-```sh
-cargo test --workspace
-cd app
+Die Flutter-Anwendung enthält eine lokale Kontaktverwaltung.
+
+Im regulären Real-Modus werden Kontaktdaten verschlüsselt gespeichert. Die derzeit dokumentierte Schlüsselableitung des Kontakt-Stores verwendet HKDF direkt aus Vault-PIN und Kontext. Sie verwendet dafür keinen speicherintensiven PIN-KDF.
+
+Ein Entwicklungs- und Testpfad ohne PIN kann Klartextdateien verwenden. Dieser Fallback ist nicht für sensible Kontaktdaten vorgesehen.
+
+Die lokale Speicherung eines Kontakts ist nicht gleichbedeutend mit einer vollständigen Authentisierung der späteren Chat-Verbindung.
+
+### Chat und Relay
+
+ShadowSpeak enthält einen Relay-Client und einen eigenständigen Relay-Server auf Basis von Rust, Axum und Tokio.
+
+Der Relay unterstützt:
+
+- Erstellen kurzlebiger Kanäle.
+- WebSocket-Verbindungen.
+- Authentisierung beim Beitritt über ein Join-Secret.
+- Zeitlich begrenzte Kanäle.
+- Begrenzungen für Kanäle, Verbindungen und Frames.
+- Weiterleitung binärer Frames zwischen verbundenen Clients.
+- Manuelles Schließen und automatisches Ablaufen von Kanälen.
+
+Der Relay hält Kanalzustand und Frame-Warteschlangen im Arbeitsspeicher des laufenden Prozesses. Er ist nicht als dauerhafter Chatverlaufsspeicher ausgelegt.
+
+Die Kanal-Erstellung selbst ist nicht authentisiert. Das Join-Secret ist ein Bearer-Geheimnis: Wer es besitzt, kann grundsätzlich versuchen, dem betreffenden Kanal beizutreten.
+
+**Netzwerkhinweis:** Der Relay-Prozess stellt selbst keine TLS-Verschlüsselung bereit. Für den öffentlichen Betrieb ist eine vorgeschaltete TLS- und Netzwerkschutzkonfiguration erforderlich. Eine entsprechende Self-Hosting-Vorlage befindet sich unter `deploy/relay/`.
+
+### Kryptografie im Rust-Core
+
+Das Crate `shadowspeak-core` enthält unter anderem folgende kryptografische Bausteine:
+
+| Zweck | Im Core vorhandener Baustein |
+|---|---|
+| Klassischer Schlüsselaustausch | X25519 |
+| Post-Quantum-Key-Encapsulation | ML-KEM-1024 |
+| Schlüsselableitung | HKDF-SHA3-256 |
+| Authentifizierte Verschlüsselung | ChaCha20-Poly1305 |
+| Kontakt-Invite-Signaturen | Ed25519 |
+| PIN-Hashing | Argon2 |
+
+Diese Tabelle beschreibt vorhandene Implementierungen im Rust-Core. Der aktive Flutter-Live-Chat verwendet libsignal mit Signal-PQXDH und Kyber-Prekeys. Nachrichten werden als Signal-PreKey- beziehungsweise Whisper-Ciphertext übertragen. Der separate X25519/ML-KEM-Hybrid-KEM-Baustein des Rust-Core ist nicht das Handshake-Protokoll des Live-Chats. Die Integration ist nicht unabhängig auditiert.
+
+### Plattformintegration
+
+Die Anwendung besitzt native Integrationspunkte für Android und iOS.
+
+Dazu gehören unter anderem:
+
+- Android-Screenshot-Schutz über `FLAG_SECURE`.
+- Native Clipboard-Bereinigung.
+- Plattformspezifische Speicherung eines Identitäts-Seeds.
+- iOS-Keychain-Integration.
+- Ein iOS-Hintergrund-Cover.
+- Funktionen zum Ausschluss bestimmter App-Daten von Backups.
+
+Die tatsächliche Wirksamkeit hängt von Betriebssystem, Geräteverhalten und erfolgreicher Ausführung der nativen Funktionen ab. Fehler einzelner Privacy-Bridge-Aufrufe werden teilweise als No-op behandelt. Deshalb kann die App nicht für jede Maßnahme eine erfolgreiche Aktivierung garantieren.
+
+## Gruppenkommunikation
+
+ShadowSpeak enthält Gruppenmodelle und eine lokale Speicherung von Gruppenmetadaten. Die Gruppenoberfläche kann Gruppen vorbereiten und verwalten.
+
+Für die eigentliche Gruppenkommunikation wird eine MLS-basierte Architektur untersucht. Ein isolierter Post-Quantum-MLS-Prototyp ist nicht mit einer vollständig integrierten Gruppenkommunikation in der Flutter-Anwendung gleichzusetzen.
+
+**Gruppennachrichten sind derzeit nicht als vollständiger MLS-Kommunikationsablauf in der App freigegeben.**
+
+## Technische Sicherheitsgrenzen
+
+ShadowSpeak macht derzeit ausdrücklich keine folgenden Zusagen:
+
+- Keine garantierte Anonymität.
+- Keine unabhängig geprüfte Ende-zu-Ende-Sicherheitsgarantie für den gesamten Live-Chat.
+- Keine nachgewiesene Post-Quantum-Sicherheit der gesamten Anwendung.
+- Keine Garantie gegen forensische Wiederherstellung gelöschter Daten.
+- Keine Garantie gegen kompromittierte Betriebssysteme oder Endgeräte.
+- Keine vollständige Absicherung gegen Metadatenanalyse.
+- Keine unabhängige Sicherheitszertifizierung.
+
+Die Trennung von Relay, Client und Rust-Core ist eine Architekturentscheidung. Sie allein beweist weder die Sicherheit aller Datenflüsse noch die korrekte Integration sämtlicher kryptografischer Bausteine.
+
+Weitere technische Details und bekannte Einschränkungen stehen in:
+
+- [Threat Model](docs/THREAT_MODEL.md)
+- [Kryptografie-Spezifikation](docs/CRYPTO_SPEC.md)
+- [Datenschutz und Datenlebenszyklus](docs/PRIVACY.md)
+
+## Entwicklung und Tests
+
+ShadowSpeak verwendet Flutter und Dart für die Anwendung sowie Rust für kryptografische und serverseitige Komponenten.
+
+### Rust
+
+Im Repository-Root:
+
+```bash
+cargo fmt --all -- --check
+cargo test --workspace --locked
+```
+
+### Flutter
+
+Im Verzeichnis `app/`:
+
+```bash
 flutter pub get
-flutter analyze
-flutter test
+flutter analyze --no-pub
+flutter test --no-pub --concurrency=1
 ```
 
-Die Tests sind nachvollziehbare Regressionstests, kein formaler Beweis fuer
-Kryptografie oder Produktionssicherheit. Die Testabdeckung ist in
-[docs/PROOF_PACK.md](docs/PROOF_PACK.md) beschrieben.
+Ein erfolgreicher Testlauf belegt ausschließlich die jeweils ausgeführten Testfälle und Codepfade. Er ersetzt weder ein unabhängiges Sicherheits-Audit noch Tests auf allen unterstützten Plattformen und Produktionskonfigurationen.
 
-## Lokaler Relay
+### Native Builds
 
-Der Relay-Prozess bindet standardmaessig nur an `127.0.0.1:8080`:
+Ein Host-Build des Rust-Cores erzeugt nicht automatisch eine für Android oder iOS geeignete Bibliothek. Für mobile Plattformen sind passende Rust-Targets und plattformspezifische Build- und Link-Konfigurationen erforderlich.
 
-```sh
-cargo run -p shadowspeak-relay
-```
+Details stehen in der [Entwicklungsanleitung](docs/DEVELOPMENT.md).
 
-Android-Emulatoren verwenden standardmaessig `10.0.2.2:8080`; andere Clients
-verwenden `127.0.0.1:8080`. Fuer echte Geraete muss die Relay-Adresse explizit
-auf einen erreichbaren Server gesetzt werden. Der Relay stellt selbst kein
-TLS bereit und darf nicht ungeschuetzt in ein oeffentliches Netz exponiert
-werden. Siehe [Relay-Dokumentation](crates/shadowspeak-relay/README.md).
+## Weiterführende Dokumentation
 
-## Sicherheits- und Privatsphaerenhinweise
+- [Architektur](docs/ARCHITECTURE.md)
+- [Kryptografie-Spezifikation](docs/CRYPTO_SPEC.md)
+- [Threat Model](docs/THREAT_MODEL.md)
+- [Datenschutz und Datenlebenszyklus](docs/PRIVACY.md)
+- [Entwicklungsanleitung](docs/DEVELOPMENT.md)
+- [Test- und Nachweisübersicht](docs/PROOF_PACK.md)
+- [Bedienungsanleitung](docs/USER_GUIDE.md)
 
-- Netzwerk- und Betriebssystem-Metadaten wie IP-Adresse, Verbindungszeitpunkt,
-  Datenmenge und Geraetezustand werden durch den Prototyp nicht unsichtbar.
-- Der Live-Chat leitet seinen AEAD-Schluessel derzeit aus dem Join-Secret und
-  der Kanal-ID ab. Der separate X25519/ML-KEM-Handshake ist im FFI und in
-  Tests vorhanden, wird aber im Chat-Invite-Ablauf nicht ausgehandelt.
-- Das Ueberschreiben und Loeschen von Dateien ist auf Flash-Speichern,
-  Copy-on-Write-Dateisystemen, Snapshots und Backups keine garantierte
-  physische Datenvernichtung.
-- Fake-PIN/Decoy-Modus ist keine nachgewiesene plausible Abstreitbarkeit.
-- Standardmaessig werden keine Cloud-Dienste oder Analytics eingerichtet;
-  Infrastruktur, Betriebssystem und Netzwerk koennen trotzdem Metadaten
-  verarbeiten.
+## Projektphilosophie
 
-Weitere Details und Restrisiken: [Threat Model](docs/THREAT_MODEL.md).
+ShadowSpeak verfolgt einen überprüfbaren Entwicklungsansatz: Sicherheitsfunktionen sollen nicht nur behauptet, sondern durch nachvollziehbaren Code, reproduzierbare Tests und transparente Dokumentation belegt werden.
+
+Der Anspruch ist nicht, bereits heute perfekte Sicherheit zu versprechen. Ziel ist eine Architektur, deren Funktionen, Grenzen und offene Entwicklungsarbeiten sichtbar bleiben.
+
+**ShadowSpeak – Privacy by Design als überprüfbares Entwicklungsziel.**

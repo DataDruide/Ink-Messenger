@@ -14,27 +14,38 @@ freigegebener sicherer Messenger; nur nicht-sensible Testdaten verwenden.
 
 ## Real-Modus und Decoy
 
-Der Real-PIN oeffnet die Real-Ansicht. Der Fake-PIN loest den implementierten
-Decoy-Pfad aus, der Dateien best-effort ueberschreibt und entfernt.
-Dies ist keine Garantie gegen forensische Wiederherstellung und keine
-nachgewiesene plausible Abstreitbarkeit. Die PIN-Metadaten und lokale
-Speichergrenzen sind im [Threat Model](THREAT_MODEL.md) beschrieben.
+Der Real-PIN öffnet die Real-Ansicht. Der Fake-/Decoy-PIN löst ausschließlich
+den Decoy-Pfad aus und öffnet den Tarnmodus. Er löscht weder den Vault noch
+Kontakte, Gruppen, Identitäts-Seed oder Bildschirmschoner-Verifier.
+
+Destruktive Löschung ist ein davon getrennter, ausdrücklich zu bestätigender
+Panic-Wipe. Auch dieser bietet keine Garantie gegen forensische
+Wiederherstellung oder plausible Abstreitbarkeit.
+
+Die PIN-Metadaten und lokalen Speichergrenzen sind im
+[Threat Model](THREAT_MODEL.md) beschrieben.
 
 ## Chat-Invite
 
-1. Im Real-Modus einen Kanal starten; der Client erstellt standardmaessig
-   einen Kanal mit 30 Sekunden TTL.
-2. Das Invite kopieren und dem zweiten Testgeraet uebermitteln.
-3. Das zweite Geraet muss denselben Relay erreichen und kann das Invite
-   innerhalb der TTL verwenden.
-4. Das Invite enthaelt ein Join-Secret. Wer es erhaelt, kann dem Kanal
-   beitreten. Die App plant die Zwischenablage nach 30 Sekunden zu leeren;
-   diese Bereinigung ist best-effort.
+1. Im Real-Modus einen Kanal starten. Die tatsächliche TTL richtet sich nach
+   der Client- und Relay-Konfiguration.
+2. Das Invite kopieren und dem zweiten Testgerät übermitteln.
+3. Das zweite Gerät muss denselben Relay erreichen und das Invite innerhalb
+   der Kanal-TTL verwenden.
+4. Die App plant die Bereinigung der Zwischenablage nach dem Kopieren.
+   Diese Bereinigung ist best-effort.
 
-Der aktuelle Live-Chat verwendet keinen integrierten Hybrid-Handshake. Die
-angezeigten Kontakt-Fingerprints oder Signaturen sind keine automatische
-Authentisierung des spaeteren Relay-Chats. Siehe
-[Kryptografie-Spezifikation](CRYPTO_SPEC.md).
+Das Invite enthält das Relay-Join-Secret sowie das öffentliche Signal-Bundle
+und den dazugehörigen Signal-Identitätsschlüssel. Das Join-Secret dient nur
+zum Beitritt am Relay; es ist nicht der Schlüssel für die
+Nachrichtenverschlüsselung.
+
+Die Sitzungseinrichtung verwendet libsignal mit Signal-PQXDH und
+Kyber-Prekeys. Die Gegenstellenidentität wird mit dem im Invite enthaltenen
+Signal-Schlüssel verglichen. Das ersetzt keine unabhängige Verifikation
+einer realen Person oder eines Kontakts außerhalb des Invites.
+
+Siehe [Kryptografie-Spezifikation](CRYPTO_SPEC.md).
 
 ## Kontakte
 

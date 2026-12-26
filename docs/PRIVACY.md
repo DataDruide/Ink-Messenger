@@ -44,16 +44,25 @@ der Server-Standard ist 900 Sekunden, der Client erstellt standardmaessig
 30-Sekunden-Kanaele.
 
 Der Relay sieht mindestens IP-/Verbindungsmetadaten, Kanal-ID,
-Zeitpunkte, Frame-Groessen und Verbindungsaktivitaet. Der Join-Secret wird
-im WebSocket-Subprotocol-Header uebertragen; bei unverschluesseltem `ws://`
-ist er auf dem Transport nicht geschuetzt. Die Standardkonfiguration ist
-nur fuer lokale Entwicklung gedacht.
+Zeitpunkte, Frame-Groessen und Verbindungsaktivitaet. Das Join-Secret
+wird beim WebSocket-Aufbau im HTTP-Header `x-shadow-secret` uebertragen;
+das WebSocket-Subprotocol lautet `shadow-v1`. Bei unverschluesseltem
+`ws://` ist auch dieser Header auf dem Transport nicht geschuetzt.
+Die Standardkonfiguration ist nur fuer lokale Entwicklung gedacht.
+
+Der Flutter-Live-Chat verwendet libsignal mit Signal-PQXDH und
+Kyber-Prekeys. Anwendungsdaten werden als Signal-PreKey- beziehungsweise
+Whisper-Ciphertext uebertragen. Das Relay-Join-Secret ist nur fuer den
+Kanalzugriff bestimmt und kein Schluessel zur Nachrichtenverschluesselung.
 
 ## Einladungen und Zwischenablage
 
-Ein Chat-Invite enthaelt Kanal-ID, Join-Secret und TTL. Es ist ein
-Bearer-Geheimnis: Wer es kopiert oder ausliest, kann waehrend der Laufzeit
-beitreten. Nach dem Kopieren plant die App einen Clipboard-Cleanup nach
+Ein Chat-Invite enthaelt Relay-Origin, Kanal-ID, Join-Secret, TTL,
+ein oeffentliches Signal-Bundle und den zugehoerigen Signal-
+Identitaetsschluessel. Es ist ein Bearer-Geheimnis: Wer das vollstaendige
+Invite kopiert oder ausliest, kann waehrend der Laufzeit versuchen,
+dem Kanal beizutreten. Das Join-Secret authentisiert nicht automatisch
+eine reale Person oder eine unabhaengig verifizierte Kontaktidentitaet. Nach dem Kopieren plant die App einen Clipboard-Cleanup nach
 30 Sekunden. Das ist best-effort und kein Schutz gegen Clipboard-Historie,
 Systemdienste, andere Apps oder manuelles Kopieren.
 

@@ -10,7 +10,8 @@ Kontakte und den Client fuer kurzlebige Relay-Kanaele bereit.
   im Real-Modus sowie die Decoy-Ansicht
 - `lib/services/vault_bridge.dart`: FFI-Bruecke zum Rust-Vault
 - `lib/services/relay_client.dart`: Kanal-Invites, WebSocket-Frames,
-  AEAD-Ver-/Entschluesselung und optionale Session-Ratchet-Bausteine
+  Signal-PQXDH-Sitzungseinrichtung, Signal-Nachrichtenverschluesselung
+  und Sitzungsverwaltung
 - `lib/services/contact_store.dart`: signierte Kontakt-Invites und lokaler
   Kontaktbestand
 - `lib/services/privacy_bridge.dart`: native iOS-/Android-Privacy-Funktionen
@@ -50,7 +51,11 @@ iOS normale Screenshots nicht generell verhindern.
 
 ## Bekannte Grenzen
 
-Der Hybrid-Handshake ist noch nicht mit dem Live-Invite-/Chat-Protokoll
-verbunden. Ohne explizit gesetzten Hybrid-Session-Key verwendet der Relay-
-Client den aus Join-Secret und Kanal-ID abgeleiteten AEAD-Schluessel. Siehe
+Der Flutter-Live-Chat verwendet libsignal mit Signal-PQXDH und
+Kyber-Prekeys. Anwendungsnachrichten werden als Signal-PreKey- bzw.
+Whisper-Ciphertext uebertragen. Das Relay-Join-Secret dient nur dem
+Kanalzugriff und ist kein Nachrichtenverschluesselungsschluessel.
+
+Der separate X25519/ML-KEM-1024-Hybrid-KEM im Rust-Core ist nicht das
+Handshake-Protokoll des Live-Chats. Siehe
 [Kryptografie-Spezifikation](../docs/CRYPTO_SPEC.md).

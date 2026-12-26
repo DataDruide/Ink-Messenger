@@ -14,9 +14,11 @@ cargo test -p tests-integration
 - Real-/Fake-PIN-Verhalten und Vault-Dateioperationen in einem Temp-Verzeichnis
 - Lokaler Axum-/WebSocket-Relay, falsches Secret, Frame-Weiterleitung und TTL
 
-Der Hybrid-Handshake wird in diesen Tests direkt ueber Core-APIs ausgefuehrt.
-Das ist kein Ende-zu-Ende-Test des Flutter-Invite-/Chat-Protokolls; der
-Live-Client ist derzeit nicht an diesen Handshake angeschlossen. Tests sind
-kein Sicherheits-Audit und belegen keine Produktionssicherheit.
+Der Hybrid-KEM-Test verwendet Rust-Core-APIs direkt. Er ist kein
+Ende-zu-Ende-Test des Flutter-Invite-/Chat-Protokolls. Der Flutter-
+Live-Client besitzt einen separaten Signal-Handshake mit libsignal,
+Signal-PQXDH und Kyber-Prekeys; dieser wird durch diese Rust-Integrationstests
+nicht getestet. Die Tests sind kein Sicherheits-Audit und belegen keine
+Produktionssicherheit.
 
 Weitere Details stehen in [PROOF_PACK.md](../docs/PROOF_PACK.md).

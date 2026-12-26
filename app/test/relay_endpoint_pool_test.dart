@@ -24,12 +24,14 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => RelayEndpointPool(origins: ['https://user:pass@relay.example.org']),
+        () =>
+            RelayEndpointPool(origins: ['https://user:pass@relay.example.org']),
         throwsArgumentError,
       );
     });
 
-    test('moves failed origin to cooldown and falls back to earliest expiry', () {
+    test('moves failed origin to cooldown and falls back to earliest expiry',
+        () {
       final pool = RelayEndpointPool(
         origins: [
           'https://relay-a.example.org',
@@ -46,7 +48,8 @@ void main() {
         ['https://relay-b.example.org', 'https://relay-a.example.org'],
       );
 
-      pool.recordFailure('https://relay-b.example.org', t0.add(const Duration(seconds: 2)));
+      pool.recordFailure(
+          'https://relay-b.example.org', t0.add(const Duration(seconds: 2)));
       expect(
         pool.orderedCandidates(t0.add(const Duration(seconds: 3))),
         ['https://relay-a.example.org', 'https://relay-b.example.org'],

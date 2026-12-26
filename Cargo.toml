@@ -1,8 +1,20 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/libsignal"]
 members = [
     "crates/shadowspeak-core",
     "crates/shadowspeak-relay",
+    "crates/shadowspeak-network",
     "crates/shadowspeak-backend",
     "tests-integration",
 ]
+
+# Lokale, auditierbare Zeroization-Patches
+[patch.crates-io]
+libcrux-ml-kem = { path = "vendor/libcrux-ml-kem" }
+
+[patch."https://github.com/signalapp/libsignal"]
+libsignal-protocol = { path = "vendor/libsignal/rust/protocol" }
+
+[patch."https://github.com/signalapp/SparsePostQuantumRatchet.git"]
+spqr = { path = "vendor/spqr" }

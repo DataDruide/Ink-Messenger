@@ -236,6 +236,37 @@ class MainActivity : FlutterActivity() {
                         result.error("keystore_error", error.message, null)
                     }
                 }
+                "deleteBackendSecureStorage" -> {
+                    try {
+                        val prefs = getSharedPreferences(
+                            "shadowspeak_secure",
+                            Context.MODE_PRIVATE,
+                        )
+                        val removed = prefs.edit()
+                            .remove("backend_tokens")
+                            .remove("backend_refresh_pending")
+                            .commit()
+
+                        if (!removed) {
+                            result.error(
+                                "storage_error",
+                                "Could not remove backend secure data",
+                                null,
+                            )
+                            return@setMethodCallHandler
+                        }
+
+                        val keyStore = KeyStore.getInstance("AndroidKeyStore")
+                        keyStore.load(null)
+                        if (keyStore.containsAlias("shadowspeak_backend_tokens_key")) {
+                            keyStore.deleteEntry("shadowspeak_backend_tokens_key")
+                        }
+
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("keystore_error", error.message, null)
+                    }
+                }
                 "storeScreenSaverVerifier" -> {
                     val verifier = call.argument<String>("verifier")
                     if (verifier.isNullOrEmpty()) {

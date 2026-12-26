@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:async/async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadowspeak_app/services/relay_client.dart';
 
@@ -96,8 +97,8 @@ void main() {
     SignalEndpoint? guestEndpoint;
     EphemeralChannelSession? hostSession;
     EphemeralChannelSession? guestSession;
-    DecodedRelayFrame? hostReceivedFrame;
-    DecodedRelayFrame? guestReceivedFrame;
+    final hostReceivedFrames = <DecodedRelayFrame>[];
+    final guestReceivedFrames = <DecodedRelayFrame>[];
 
     try {
       hostEndpoint = SignalProtocol.create(
@@ -110,12 +111,22 @@ void main() {
       guestEndpoint.pinPeerIdentity(hostEndpoint.identity);
 
       final hostRelay = RelayClient(baseUrl: 'http://127.0.0.1:${relay.port}');
+      final guestIdentityBefore = Uint8List.fromList(guestEndpoint.identity);
+
       hostSession = await hostRelay.createChannel(
         ttlSeconds: 45,
         identitySeed:
             base64Encode(List<int>.generate(32, (i) => (i + 0x11) & 0xFF)),
         expectedPeerIdentity: guestEndpoint.identity,
       );
+
+      expect(
+        guestEndpoint.identity,
+        orderedEquals(guestIdentityBefore),
+        reason:
+            'createChannel darf den fremden Identitätspuffer nicht übernehmen.',
+      );
+      guestIdentityBefore.fillRange(0, guestIdentityBefore.length, 0);
 
       final guestRelay = RelayClient(baseUrl: 'http://127.0.0.1:${relay.port}');
       guestSession = guestRelay.joinFromInvite(
@@ -136,39 +147,62 @@ void main() {
       expect(guest.isReady, isTrue);
       expect(hostSession.canShareInvite, isFalse);
 
-      final hostReceive = host.incomingFrames
-          .where((frame) => frame.payloadAsText == 'guest message')
-          .first
-          .timeout(const Duration(seconds: 5));
-      await guest
-          .sendEncryptedFrame(Uint8List.fromList(utf8.encode('guest message')));
-      hostReceivedFrame = await hostReceive;
-      expect(hostReceivedFrame.payloadAsText, 'guest message');
+      final hostFrames = StreamQueue<DecodedRelayFrame>(host.incomingFrames);
+      final guestFrames = StreamQueue<DecodedRelayFrame>(guest.incomingFrames);
 
-      final guestReceive = guest.incomingFrames
-          .where((frame) => frame.payloadAsText == 'host reply')
-          .first
-          .timeout(const Duration(seconds: 5));
-      await host
-          .sendEncryptedFrame(Uint8List.fromList(utf8.encode('host reply')));
-      guestReceivedFrame = await guestReceive;
-      expect(guestReceivedFrame.payloadAsText, 'host reply');
+      for (final message in const [
+        'guest message 1',
+        'guest message 2',
+        'guest message 3',
+        'guest message 4',
+      ]) {
+        await guest.sendEncryptedFrame(
+          Uint8List.fromList(utf8.encode(message)),
+        );
+
+        final frame = await hostFrames.next.timeout(
+          const Duration(seconds: 5),
+        );
+        hostReceivedFrames.add(frame);
+        expect(frame.payloadAsText, message);
+      }
+
+      for (final message in const [
+        'host reply 1',
+        'host reply 2',
+        'host reply 3',
+        'host reply 4',
+      ]) {
+        await host.sendEncryptedFrame(
+          Uint8List.fromList(utf8.encode(message)),
+        );
+
+        final frame = await guestFrames.next.timeout(
+          const Duration(seconds: 5),
+        );
+        guestReceivedFrames.add(frame);
+        expect(frame.payloadAsText, message);
+      }
+
+      expect(hostReceivedFrames, hasLength(4));
+      expect(guestReceivedFrames, hasLength(4));
     } finally {
       await host?.close();
       await guest?.close();
 
-      if (hostReceivedFrame != null) {
+      for (final frame in hostReceivedFrames) {
         expect(
-          hostReceivedFrame.payload.every((byte) => byte == 0),
+          frame.payload.every((byte) => byte == 0),
           isTrue,
-          reason: 'Host-Frame muss beim Session-Ende gelöscht werden.',
+          reason: 'Jeder Host-Frame muss beim Session-Ende gelöscht werden.',
         );
       }
-      if (guestReceivedFrame != null) {
+
+      for (final frame in guestReceivedFrames) {
         expect(
-          guestReceivedFrame.payload.every((byte) => byte == 0),
+          frame.payload.every((byte) => byte == 0),
           isTrue,
-          reason: 'Guest-Frame muss beim Session-Ende gelöscht werden.',
+          reason: 'Jeder Guest-Frame muss beim Session-Ende gelöscht werden.',
         );
       }
 
@@ -204,6 +238,7 @@ void main() {
       final hostRelay = RelayClient(
         baseUrl: 'http://127.0.0.1:${relay.port}',
       );
+      final guestIdentityBefore = Uint8List.fromList(guestEndpoint.identity);
       hostSession = await hostRelay.createChannel(
         ttlSeconds: 45,
         identitySeed: base64Encode(
@@ -211,6 +246,14 @@ void main() {
         ),
         expectedPeerIdentity: guestEndpoint.identity,
       );
+
+      expect(
+        guestEndpoint.identity,
+        orderedEquals(guestIdentityBefore),
+        reason:
+            'createChannel darf den fremden Identitätspuffer nicht verändern.',
+      );
+      guestIdentityBefore.fillRange(0, guestIdentityBefore.length, 0);
 
       final guestRelay = RelayClient(
         baseUrl: 'http://127.0.0.1:${relay.port}',
@@ -285,11 +328,20 @@ void main() {
       guestEndpoint.pinPeerIdentity(hostEndpoint.identity);
 
       final hostRelay = RelayClient(baseUrl: 'http://127.0.0.1:${relay.port}');
+      final guestIdentityBefore = Uint8List.fromList(guestEndpoint.identity);
       hostSession = await hostRelay.createChannel(
         ttlSeconds: 45,
         identitySeed: hostSeed,
         expectedPeerIdentity: guestEndpoint.identity,
       );
+
+      expect(
+        guestEndpoint.identity,
+        orderedEquals(guestIdentityBefore),
+        reason:
+            'createChannel darf den fremden Identitätspuffer nicht verändern.',
+      );
+      guestIdentityBefore.fillRange(0, guestIdentityBefore.length, 0);
 
       final guestRelay = RelayClient(baseUrl: 'http://127.0.0.1:${relay.port}');
       guestSession = guestRelay.joinFromInvite(

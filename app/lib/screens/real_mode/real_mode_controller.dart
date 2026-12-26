@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../models/conversation_models.dart';
 import '../../services/contact_store.dart';
+import '../../services/group_store.dart';
 import '../../services/privacy_bridge.dart';
 import '../../services/relay_client.dart';
 import '../../services/vault_bridge.dart';
@@ -29,6 +32,7 @@ class RealModeController extends ChangeNotifier {
 
   late final RelayClient _relay;
   late final ContactStore _contactStore;
+  late final GroupStore _groupStore;
   final BackendAuthClient _backendAuth = BackendAuthClient();
   late final VaultController _controller;
 
@@ -61,7 +65,6 @@ class RealModeController extends ChangeNotifier {
   bool typingIndicators = false;
   bool hideOnlineStatus = true;
   bool minimizeMetadata = true;
-  bool decoyPinEnabled = false;
   final ScreenProtectionService _screenProtection = ScreenProtectionService();
   final BiometricAuthService _biometricAuth = BiometricAuthService();
   int selectedSection = 0;
@@ -72,6 +75,8 @@ class RealModeController extends ChangeNotifier {
   bool isSavingScreenSaver = false;
   bool isVerifyingScreenSaver = false;
   bool contactsReady = false;
+  bool groupsReady = false;
+  String? groupStoreError;
   bool backendRegistrationInProgress = false;
   String backendRegistrationStatus = 'Noch nicht registriert';
   bool _disposed = false;
@@ -83,12 +88,16 @@ class RealModeController extends ChangeNotifier {
       {required this.widget, required this.onLock, required this.context}) {
     _controller = (widget as dynamic).controller ?? VaultBridge();
     _relay = (widget as dynamic).relayClient ?? RelayClient();
-    _contactStore = (widget as dynamic).contactStore ??
-        ContactStore(vaultPin: (widget as dynamic).realPin);
+    final realPin = (widget as dynamic).realPin as String?;
+    _contactStore =
+        (widget as dynamic).contactStore ?? ContactStore(vaultPin: realPin);
+    _groupStore =
+        (widget as dynamic).groupStore ?? GroupStore(vaultPin: realPin);
     unawaited(_bootstrap());
   }
 
   ContactStore get contactStore => _contactStore;
+  GroupStore get groupStore => _groupStore;
   bool get hasSession => _encryptedSession != null;
   bool get isReady => _encryptedSession?.isReady ?? false;
   List<ChatMessage> get feedItems => _feedItems.toList(growable: false);
@@ -136,6 +145,11 @@ class RealModeController extends ChangeNotifier {
     try {
       await _initRealContacts();
     } catch (_) {}
+
+    // Gruppenmetadaten unabhängig vom 1:1-Chat initialisieren.
+    // Ein Fehler hier darf den normalen Messenger nicht blockieren.
+    await _initGroupStore();
+
     await loadScreenSaverVerifier();
   }
 
@@ -185,6 +199,30 @@ class RealModeController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  Future<void> _initGroupStore() async {
+    if (_disposed || !contactsReady) {
+      _groupStore.lock();
+      groupsReady = false;
+      return;
+    }
+
+    try {
+      await _groupStore.unlockForRealMode();
+      if (_disposed) {
+        _groupStore.lock();
+        return;
+      }
+      groupsReady = true;
+      groupStoreError = null;
+    } catch (_) {
+      _groupStore.lock();
+      groupsReady = false;
+      groupStoreError = 'Gruppenspeicher konnte nicht sicher geöffnet werden.';
+    }
+
+    if (!_disposed) notifyListeners();
+  }
+
   void syncScreenProtectionOnResume() {
     unawaited(_screenProtection.setSecureMode(screenshotProtection));
   }
@@ -192,6 +230,8 @@ class RealModeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _groupStore.lock();
+    groupsReady = false;
     _backendAuth.dispose();
     unawaited(
       PrivacyBridge.setSecureMode(false).catchError((Object error) {
@@ -202,6 +242,18 @@ class RealModeController extends ChangeNotifier {
     );
     _screenSaverTimer?.cancel();
     _frameSub?.cancel();
+    if (_controller is VaultV3LifecycleController) {
+      unawaited(
+        (_controller as VaultV3LifecycleController)
+            .invalidateV3Sessions()
+            .catchError((Object error) {
+          if (kDebugMode) {
+            debugPrint(
+                'V3-Sessions beim Beenden nicht invalidiert: <redacted>');
+          }
+        }),
+      );
+    }
     final activeSession = _encryptedSession;
     _encryptedSession = null;
     if (activeSession != null) {
@@ -218,6 +270,80 @@ class RealModeController extends ChangeNotifier {
   void touchActivity() {
     if (isScreenSaverVisible || isLocked) return;
     _scheduleScreenSaver();
+  }
+
+  Future<void> createGroupConversation({
+    required String name,
+    required List<String> memberContactIds,
+  }) async {
+    if (_disposed || !groupsReady || !_groupStore.isUnlocked) {
+      return;
+    }
+
+    final cleanName = name.trim();
+    final selectedIds = memberContactIds.toSet();
+
+    if (cleanName.isEmpty || cleanName.length > 48) {
+      return;
+    }
+
+    final verifiedIds = _contactStore.contacts
+        .where(isSignalVerifiedContact)
+        .map((contact) => contact.id)
+        .toSet();
+
+    if (selectedIds.length < 2 || !verifiedIds.containsAll(selectedIds)) {
+      if (!_disposed && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Eine Gruppe benötigt mindestens zwei aktuell verifizierte Kontakte.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    final random = math.Random.secure();
+    final id = List<int>.generate(16, (_) => random.nextInt(256))
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+
+    final group = GroupConversation(
+      id: id,
+      name: cleanName,
+      memberContactIds: selectedIds.toList(growable: false),
+      createdAtUnixSecs: now,
+      updatedAtUnixSecs: now,
+      mlsEpoch: 0,
+      lifecycle: GroupLifecycle.awaitingMls,
+    );
+
+    try {
+      await _groupStore.addOrUpdate(group);
+      if (_disposed) return;
+
+      notifyListeners();
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Gruppe "$cleanName" lokal gespeichert. MLS steht noch aus.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (!_disposed && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gruppe konnte nicht sicher gespeichert werden.'),
+          ),
+        );
+      }
+    }
   }
 
   void setSection(int index) {
@@ -400,6 +526,7 @@ class RealModeController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     EphemeralChannelSession? session;
+    final peerIdentity = _signalBytes(contact);
     try {
       if (kDebugMode) {
         debugPrint('[openChannel] Rufe createChannel auf...');
@@ -407,7 +534,7 @@ class RealModeController extends ChangeNotifier {
       session = await _relay.createChannel(
         ttlSeconds: 900,
         identitySeed: seed,
-        expectedPeerIdentity: _signalBytes(contact),
+        expectedPeerIdentity: peerIdentity,
       );
 
       if (_disposed) {
@@ -457,6 +584,7 @@ class RealModeController extends ChangeNotifier {
         );
       }
     } finally {
+      peerIdentity.fillRange(0, peerIdentity.length, 0);
       if (!_disposed) {
         busy = false;
         notifyListeners();
@@ -756,6 +884,39 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<bool> _confirmInviteRelay(String origin) async {
+    if (_disposed || !context.mounted) return false;
+
+    final displayedOrigin = origin;
+    return await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Unbekanntes Relay bestätigen'),
+            content: Text(
+              'Diese Einladung verwendet folgendes Relay:\n\n'
+              '$displayedOrigin\n\n'
+              'Der Relay-Betreiber kann deine IP-Adresse sowie '
+              'Verbindungszeitpunkte und Verkehrsdaten erkennen und '
+              'die Verbindung blockieren. Die Ende-zu-Ende-verschlüsselten '
+              'Nachrichteninhalte kann er dadurch nicht lesen.\n\n'
+              'Möchtest du diesem Relay für diesen Beitritt vertrauen?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Abbrechen'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Relay bestätigen & beitreten'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> joinWithInvitePayload(String payload,
       {VaultContact? contact}) async {
     touchActivity();
@@ -780,11 +941,40 @@ class RealModeController extends ChangeNotifier {
       }
       return;
     }
+    // Relay-Origin vor der Sitzungserzeugung validieren und ausdrücklich
+    // bestätigen lassen. Bis zur Zustimmung findet kein Netzwerkzugriff statt.
+    try {
+      final relayOrigin = RelayClient.inviteRelayOrigin(
+        payload,
+        baseUrl: _relay.baseUrl,
+      );
+      final confirmed = await _confirmInviteRelay(relayOrigin);
+      if (!confirmed || _disposed || !context.mounted) return;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Einladung ungültig: $e')),
+        );
+      }
+      return;
+    }
+
     busy = true;
     notifyListeners();
     try {
-      final session = _relay.joinFromInvite(payload,
-          identitySeed: seed, expectedPeerIdentity: _signalBytes(target));
+      final peerIdentity = _signalBytes(target);
+      late final EphemeralChannelSession session;
+      try {
+        session = _relay.joinFromInvite(
+          payload,
+          identitySeed: seed,
+          expectedPeerIdentity: peerIdentity,
+        );
+      } finally {
+        // joinFromInvite/fromInvitePayload erstellt eine eigene Kopie.
+        peerIdentity.fillRange(0, peerIdentity.length, 0);
+      }
+
       await _attachSession(session);
       selectedSection = 1;
     } catch (e) {
@@ -1141,9 +1331,56 @@ class RealModeController extends ChangeNotifier {
   Future<void> lockRealMode() async {
     unawaited(_screenProtection.clearClipboard());
     isLocked = true;
-    await _shutdownSession();
-    _contactStore.lock();
+
+    Object? shutdownError;
+    Object? v3InvalidationError;
+
+    try {
+      await _shutdownSession();
+    } catch (error) {
+      shutdownError = error;
+    }
+
+    if (_controller is VaultV3LifecycleController) {
+      try {
+        await (_controller as VaultV3LifecycleController)
+            .invalidateV3Sessions();
+      } catch (error) {
+        v3InvalidationError = error;
+      }
+    }
+
+    try {
+      _groupStore.lock();
+      groupsReady = false;
+    } catch (error) {
+      shutdownError ??= error;
+    }
+
+    try {
+      _contactStore.lock();
+    } catch (error) {
+      shutdownError ??= error;
+    }
+
     onLock();
+
+    if ((shutdownError != null || v3InvalidationError != null) &&
+        context.mounted) {
+      await AppDialogs.showMessage(
+        context,
+        title: 'Sperren: Sicherheitswarnung',
+        message: v3InvalidationError != null
+            ? 'Die App wurde gesperrt, aber die V3-Sessions konnten nicht '
+                'sicher invalidiert werden. Schlüssel könnten noch im '
+                'Speicher liegen. Beende die App vollständig. '
+                'Technischer Fehler: $v3InvalidationError'
+            : 'Die App wurde gesperrt, aber das Herunterfahren der Sitzung '
+                'war nicht vollständig erfolgreich. '
+                'Technischer Fehler: $shutdownError',
+        tone: AppDialogTone.error,
+      );
+    }
   }
 
   Future<void> triggerPanicMode() async {
@@ -1157,6 +1394,13 @@ class RealModeController extends ChangeNotifier {
       await _shutdownSession();
     } catch (error) {
       shutdownError = error;
+    }
+
+    try {
+      _groupStore.lock();
+      groupsReady = false;
+    } catch (error) {
+      shutdownError ??= error;
     }
 
     try {
@@ -1552,7 +1796,6 @@ class RealModeController extends ChangeNotifier {
       typingIndicators: typingIndicators,
       hideOnlineStatus: hideOnlineStatus,
       minimizeMetadata: minimizeMetadata,
-      decoyPinEnabled: decoyPinEnabled,
       onRotateOnSendChanged: updateEpochRotation,
       onShowTechnicalDetailsChanged: (v) {
         showTechnicalDetails = v;
@@ -1593,10 +1836,6 @@ class RealModeController extends ChangeNotifier {
       },
       onMinimizeMetadataChanged: (v) {
         minimizeMetadata = v;
-        notifyListeners();
-      },
-      onDecoyPinEnabledChanged: (v) {
-        decoyPinEnabled = v;
         notifyListeners();
       },
       onLockVault: lockRealMode,

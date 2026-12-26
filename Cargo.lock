@@ -1640,8 +1640,6 @@ dependencies = [
 [[package]]
 name = "libcrux-ml-kem"
 version = "0.0.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d8160f7d64fd2716b4fd05cc886a042f8dcda18d9206c0d506e2c67bdf97daa"
 dependencies = [
  "hax-lib 0.3.7",
  "libcrux-intrinsics",
@@ -1649,6 +1647,7 @@ dependencies = [
  "libcrux-secrets",
  "libcrux-sha3",
  "libcrux-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -1734,7 +1733,6 @@ dependencies = [
 [[package]]
 name = "libsignal-core"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?rev=ed4fb2a9f2d5b531db2bc16ecf047533aad185f1#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "curve25519-dalek 5.1.0",
  "derive_more",
@@ -1753,7 +1751,6 @@ dependencies = [
 [[package]]
 name = "libsignal-debug"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?rev=ed4fb2a9f2d5b531db2bc16ecf047533aad185f1#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "cfg-if",
 ]
@@ -1761,7 +1758,6 @@ dependencies = [
 [[package]]
 name = "libsignal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?rev=ed4fb2a9f2d5b531db2bc16ecf047533aad185f1#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -1795,6 +1791,7 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "zerocopy",
+ "zeroize",
 ]
 
 [[package]]
@@ -2881,6 +2878,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "shadowspeak-network"
+version = "0.1.0"
+
+[[package]]
 name = "shadowspeak-relay"
 version = "0.1.0"
 dependencies = [
@@ -2920,7 +2921,6 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "signal-crypto"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?rev=ed4fb2a9f2d5b531db2bc16ecf047533aad185f1#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "cbc",
@@ -3034,7 +3034,6 @@ dependencies = [
 [[package]]
 name = "spqr"
 version = "1.7.0"
-source = "git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.7.0#3a69df8f01179fce970693f072b710a8ab8dc6c2"
 dependencies = [
  "cpufeatures 0.3.2",
  "hax-lib 0.5.0",
@@ -3050,6 +3049,7 @@ dependencies = [
  "sha2 0.11.3",
  "sorted-vec",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

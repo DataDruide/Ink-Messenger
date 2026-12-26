@@ -26,11 +26,14 @@ plattformspezifische Linker. Siehe
 
 ## Sicherheitsgrenzen
 
-Der Hybrid-KEM ist ein Core-Baustein, aber derzeit nicht in den normalen
-Flutter-Invite-/Chat-Ablauf integriert. Der Live-Chat leitet seinen
-Schluessel aus Join-Secret und Kanal-ID ab. Der Vault-Meta-Schluessel wird
-aktuell in derselben Metadatendatei gespeichert, deren PIN-Hashes er
-verschluesselt. Details:
+Der X25519/ML-KEM-1024-Hybrid-KEM ist ein eigenstaendiger Core-Baustein.
+Er ist nicht das Handshake-Protokoll des Flutter-Live-Chats. Dieser
+verwendet libsignal mit Signal-PQXDH und Kyber-Prekeys. Das Relay-
+Join-Secret dient ausschliesslich dem Relay-Kanalzugriff und leitet
+keinen Chat-Schluessel ab.
+
+Der Vault-Meta-Schluessel wird aktuell in derselben Metadatendatei
+gespeichert, deren PIN-Hashes er verschluesselt. Details:
 [Kryptografie-Spezifikation](../../docs/CRYPTO_SPEC.md) und
 [Threat Model](../../docs/THREAT_MODEL.md).
 

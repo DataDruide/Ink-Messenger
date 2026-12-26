@@ -199,9 +199,7 @@ class _ContactsPanelState extends State<ContactsPanel> {
           Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: widget.busy
-                  ? null
-                  : () => _showEditAliasDialog(context),
+              onTap: widget.busy ? null : () => _showEditAliasDialog(context),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Column(
@@ -588,9 +586,8 @@ class _ContactsPanelState extends State<ContactsPanel> {
       label: '${c.alias}, ${verified ? "verifiziert" : "nicht verifiziert"}',
       child: Dismissible(
         key: ValueKey('dismiss-${c.safetyCode}'),
-        direction: widget.busy
-            ? DismissDirection.none
-            : DismissDirection.endToStart,
+        direction:
+            widget.busy ? DismissDirection.none : DismissDirection.endToStart,
         background: Container(
           alignment: Alignment.centerRight,
           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -684,10 +681,8 @@ class _ContactsPanelState extends State<ContactsPanel> {
                             : MysticPalette.slateNight,
                         border: Border.all(
                           color: verified
-                              ? MysticPalette.astralCyan
-                                  .withValues(alpha: 0.45)
-                              : MysticPalette.emberGold
-                                  .withValues(alpha: 0.35),
+                              ? MysticPalette.astralCyan.withValues(alpha: 0.45)
+                              : MysticPalette.emberGold.withValues(alpha: 0.35),
                         ),
                       ),
                       child: Icon(
@@ -921,9 +916,7 @@ class _ContactsPanelState extends State<ContactsPanel> {
               const Divider(height: 1),
               ListTile(
                 leading: Icon(
-                  verified
-                      ? Icons.chat_bubble_outline
-                      : Icons.link_off,
+                  verified ? Icons.chat_bubble_outline : Icons.link_off,
                 ),
                 title: Text(
                   verified ? 'Chat öffnen' : 'Schlüssel fehlt',

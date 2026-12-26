@@ -210,8 +210,7 @@ class DashboardPanel extends StatelessWidget {
                 ),
                 _CheckRow(
                   label: 'Alle Kontakte verifiziert',
-                  ok: contacts.isNotEmpty &&
-                      verifiedCount == contacts.length,
+                  ok: contacts.isNotEmpty && verifiedCount == contacts.length,
                 ),
                 _CheckRow(
                   label: 'Rotation aktiv',
@@ -276,8 +275,7 @@ class DashboardPanel extends StatelessWidget {
                                 size: 18,
                                 color: MysticPalette.emberGold,
                               ),
-                              onPressed:
-                                  busy ? null : () => onOpenChat(c),
+                              onPressed: busy ? null : () => onOpenChat(c),
                             )
                           : null,
                     );
@@ -289,8 +287,7 @@ class DashboardPanel extends StatelessWidget {
                         '+${contacts.length - 3} weitere',
                         style: TextStyle(
                           fontSize: 12,
-                          color: MysticPalette.parchment
-                              .withValues(alpha: 0.6),
+                          color: MysticPalette.parchment.withValues(alpha: 0.6),
                         ),
                       ),
                     ),
@@ -659,9 +656,7 @@ class _CheckRow extends StatelessWidget {
           Icon(
             ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
             size: 18,
-            color: ok
-                ? const Color(0xFF4CAF50)
-                : MysticPalette.crimsonRune,
+            color: ok ? const Color(0xFF4CAF50) : MysticPalette.crimsonRune,
           ),
           const SizedBox(width: 8),
           Expanded(

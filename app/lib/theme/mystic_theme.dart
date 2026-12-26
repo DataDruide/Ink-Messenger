@@ -1,25 +1,26 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// Dungeon-/Horror-Palette: kalt, blutig, unheimlich.
+/// Pitch-Palette für ShadowSpeak: kaltes Dunkelgrün, Graphit & ruhige Akzente.
 class MatrixPalette {
-  // Tiefschwarze Hintergründe mit Violett-/Blutstich
-  static const abyss = Color(0xFF050203); // fast schwarz, rotstichig
-  static const obsidian = Color(0xFF0B0608); // dunkles Blut
-  static const slateNight = Color(0xFF150A0F); // dunkler Purpur
-  static const arcaneIndigo = Color(0xFF1E0A16); // violett-schwarz
+  // Tiefschwarze Hintergründe mit minimalem Tannen-/Graphitstich
+  static const abyss = Color(0xFF060D0A); // App-Grund / Vault-Hintergrund
+  static const obsidian = Color(0xFF0C1713); // Cards, Bubbles, Dialoge
+  static const slateNight = Color(0xFF13221C); // Input-Felder, PIN-Tasten
+  static const arcaneIndigo = Color(0xFF172922); // Erhöhte Flächen / Hover
 
-  // Akzentfarben: blutrot + kaltes Stahlblau
-  static const emberGold = Color(0xFFB3122A); // blutrot (Hauptakzent)
-  static const astralCyan = Color(0xFF7FD6FF); // kaltes Stahlblau
-  static const parchment = Color(0xFFE8D9D3); // fahles Beige
-  static const mist = Color(0xFF8A7A7F); // grau-violett
-  static const crimsonRune = Color(0xFFFF1744); // grelles Blutrot (Gefahr)
+  // Akzentfarben: Smaragd-/Tannengrün + gedämpftes Salbei-Grau
+  static const emberGold = Color(0xFF2E8B63); // Hauptakzent (Buttons / Active)
+  static const astralCyan = Color(0xFF7EC8A6); // Sekundärakzent (Labels / Links)
+  static const parchment = Color(0xFFD6E0DA); // Haupttext
+  static const mist = Color(0xFF7E9188); // Sekundärtext / Inaktive Icons
+  static const crimsonRune = Color(0xFFD96B52); // Warnung / Fehler (gedämpft)
 
-  // Zusätzliche Horror-Töne
-  static const toxicGreen = Color(0xFF3FFF9A); // giftgrün (Erfolg)
-  static const boneWhite = Color(0xFFF3EDE8); // Knochenweiß
-  static const ghostViolet = Color(0xFF8A4FFF); // Geisterviolett
+  // Zusätzliche Status-Töne
+  static const toxicGreen = Color(0xFF4AD696); // Verschlüsselt / Aktiv
+  static const boneWhite = Color(0xFFF0F5F2); // Kontrastreicher Text
+  static const ghostViolet = Color(0xFF4B7A67); // Tertiärer Sicherheits-Ton
+  static const wipeAmber = Color(0xFFB58938); // Panic-Wipe / Hinweis-Kachel
 }
 
 class MysticPalette {
@@ -35,17 +36,18 @@ class MysticPalette {
   static const toxicGreen = MatrixPalette.toxicGreen;
   static const boneWhite = MatrixPalette.boneWhite;
   static const ghostViolet = MatrixPalette.ghostViolet;
+  static const wipeAmber = MatrixPalette.wipeAmber;
 }
 
-const Color _kBlood = Color(0xFFB3122A);
-const Color _kSteel = Color(0xFF7FD6FF);
+const Color _kPitchEmerald = Color(0xFF1E5640);
+const Color _kPitchSage = Color(0xFF8EB8A4);
 
 ThemeData buildMatrixDarkTheme() {
   const colorScheme = ColorScheme.dark(
-    primary: MatrixPalette.emberGold, // blutrot
+    primary: MatrixPalette.emberGold,
     onPrimary: MatrixPalette.boneWhite,
-    secondary: MatrixPalette.astralCyan, // stahlblau
-    onSecondary: Color(0xFF001018),
+    secondary: MatrixPalette.astralCyan,
+    onSecondary: Color(0xFF05140E),
     tertiary: MatrixPalette.ghostViolet,
     onTertiary: MatrixPalette.boneWhite,
     surface: MatrixPalette.obsidian,
@@ -60,41 +62,29 @@ ThemeData buildMatrixDarkTheme() {
   final bodySize = isApplePlatform ? 16.5 : 15.5;
 
   final textTheme = TextTheme(
-    displayLarge: TextStyle(
+    displayLarge: const TextStyle(
       fontSize: 38,
-      fontWeight: FontWeight.w900,
+      fontWeight: FontWeight.w800,
       color: MatrixPalette.boneWhite,
-      letterSpacing: 2.5,
-      shadows: [
-        Shadow(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.55),
-          blurRadius: 14,
-        ),
-      ],
+      letterSpacing: 1.8,
     ),
     headlineSmall: TextStyle(
       fontSize: isApplePlatform ? 22 : 24,
-      fontWeight: FontWeight.w800,
+      fontWeight: FontWeight.w700,
       color: MatrixPalette.boneWhite,
-      letterSpacing: 0.8,
-      shadows: [
-        Shadow(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.35),
-          blurRadius: 8,
-        ),
-      ],
+      letterSpacing: 0.5,
     ),
     titleLarge: TextStyle(
       fontSize: titleSize,
-      fontWeight: FontWeight.w800,
+      fontWeight: FontWeight.w700,
       color: MatrixPalette.boneWhite,
-      letterSpacing: 0.6,
+      letterSpacing: 0.4,
     ),
     titleMedium: TextStyle(
       fontSize: isApplePlatform ? 17 : 16,
-      fontWeight: FontWeight.w700,
+      fontWeight: FontWeight.w600,
       color: MatrixPalette.parchment,
-      letterSpacing: 0.3,
+      letterSpacing: 0.2,
     ),
     bodyLarge: TextStyle(
       fontSize: bodySize,
@@ -114,9 +104,9 @@ ThemeData buildMatrixDarkTheme() {
     ),
     labelLarge: TextStyle(
       fontSize: isApplePlatform ? 16 : 14,
-      fontWeight: FontWeight.w800,
+      fontWeight: FontWeight.w700,
       color: MatrixPalette.boneWhite,
-      letterSpacing: 0.8,
+      letterSpacing: 0.6,
     ),
   );
 
@@ -135,21 +125,15 @@ ThemeData buildMatrixDarkTheme() {
       centerTitle: false,
       shape: Border(
         bottom: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.35),
+          color: MatrixPalette.toxicGreen.withValues(alpha: 0.16),
           width: 1,
         ),
       ),
       titleTextStyle: TextStyle(
         color: MatrixPalette.boneWhite,
         fontSize: titleSize,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 0.6,
-        shadows: [
-          Shadow(
-            color: MatrixPalette.emberGold.withValues(alpha: 0.4),
-            blurRadius: 8,
-          ),
-        ],
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.4,
       ),
     ),
 
@@ -158,9 +142,9 @@ ThemeData buildMatrixDarkTheme() {
       elevation: 0,
       shadowColor: Colors.black,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.28),
+          color: MatrixPalette.mist.withValues(alpha: 0.22),
         ),
       ),
     ),
@@ -171,79 +155,65 @@ ThemeData buildMatrixDarkTheme() {
       labelStyle: const TextStyle(
         color: MatrixPalette.astralCyan,
         fontWeight: FontWeight.w600,
-        letterSpacing: 0.4,
+        letterSpacing: 0.3,
       ),
       hintStyle: TextStyle(
-        color: MatrixPalette.mist.withValues(alpha: 0.6),
+        color: MatrixPalette.mist.withValues(alpha: 0.65),
       ),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.35),
+          color: MatrixPalette.mist.withValues(alpha: 0.25),
         ),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.28),
+          color: MatrixPalette.mist.withValues(alpha: 0.20),
         ),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(
-          color: MatrixPalette.emberGold,
-          width: 1.8,
+          color: MatrixPalette.toxicGreen,
+          width: 1.5,
         ),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(
           color: MatrixPalette.crimsonRune.withValues(alpha: 0.8),
         ),
       ),
       focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(
           color: MatrixPalette.crimsonRune,
-          width: 1.8,
+          width: 1.6,
         ),
       ),
     ),
 
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: _kBlood,
+        backgroundColor: _kPitchEmerald,
         foregroundColor: MatrixPalette.boneWhite,
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.8,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
         ),
         elevation: 0,
-        shadowColor: _kBlood,
       ),
     ),
 
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: _kBlood,
+        backgroundColor: _kPitchEmerald,
         foregroundColor: MatrixPalette.boneWhite,
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.8,
-        ),
-      ),
-    ),
-
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: _kBlood,
-        side: const BorderSide(color: _kBlood, width: 1.2),
-        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(
           fontWeight: FontWeight.w700,
           letterSpacing: 0.6,
@@ -251,12 +221,28 @@ ThemeData buildMatrixDarkTheme() {
       ),
     ),
 
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: MatrixPalette.astralCyan,
+        side: BorderSide(
+          color: MatrixPalette.mist.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        textStyle: const TextStyle(
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
+        ),
+      ),
+    ),
+
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: _kSteel,
+        foregroundColor: _kPitchSage,
         textStyle: const TextStyle(
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3,
         ),
       ),
     ),
@@ -264,14 +250,14 @@ ThemeData buildMatrixDarkTheme() {
     navigationBarTheme: NavigationBarThemeData(
       height: isApplePlatform ? 78 : 72,
       backgroundColor: MatrixPalette.abyss,
-      indicatorColor: MatrixPalette.emberGold.withValues(alpha: 0.22),
+      indicatorColor: MatrixPalette.toxicGreen.withValues(alpha: 0.16),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
           fontSize: isApplePlatform ? 11 : 12,
           fontWeight: states.contains(WidgetState.selected)
-              ? FontWeight.w800
+              ? FontWeight.w700
               : FontWeight.w500,
-          letterSpacing: 0.4,
+          letterSpacing: 0.3,
           color: states.contains(WidgetState.selected)
               ? MatrixPalette.boneWhite
               : MatrixPalette.mist,
@@ -281,18 +267,16 @@ ThemeData buildMatrixDarkTheme() {
         (states) => IconThemeData(
           size: isApplePlatform ? 23 : 24,
           color: states.contains(WidgetState.selected)
-              ? MatrixPalette.emberGold
+              ? MatrixPalette.toxicGreen
               : MatrixPalette.mist,
         ),
       ),
     ),
 
-    // Fortschritt/Spinner blutig
     progressIndicatorTheme: const ProgressIndicatorThemeData(
-      color: MatrixPalette.emberGold,
+      color: MatrixPalette.toxicGreen,
     ),
 
-    // Snackbars düster
     snackBarTheme: SnackBarThemeData(
       backgroundColor: MatrixPalette.obsidian,
       contentTextStyle: const TextStyle(
@@ -302,45 +286,41 @@ ThemeData buildMatrixDarkTheme() {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.4),
+          color: MatrixPalette.toxicGreen.withValues(alpha: 0.32),
         ),
       ),
     ),
 
-    // Dialoge dunkel
     dialogTheme: DialogThemeData(
       backgroundColor: MatrixPalette.obsidian,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(
-          color: MatrixPalette.emberGold.withValues(alpha: 0.4),
+          color: MatrixPalette.mist.withValues(alpha: 0.28),
         ),
       ),
     ),
 
-    // Switch blutig
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? MatrixPalette.emberGold
+            ? MatrixPalette.toxicGreen
             : MatrixPalette.mist,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? MatrixPalette.emberGold.withValues(alpha: 0.4)
+            ? MatrixPalette.toxicGreen.withValues(alpha: 0.35)
             : MatrixPalette.slateNight,
       ),
     ),
 
-    // Divider
     dividerTheme: DividerThemeData(
-      color: MatrixPalette.emberGold.withValues(alpha: 0.18),
+      color: MatrixPalette.mist.withValues(alpha: 0.18),
       thickness: 1,
     ),
 
-    // IconTheme
     iconTheme: const IconThemeData(
-      color: MatrixPalette.boneWhite,
+      color: MatrixPalette.parchment,
     ),
   );
 }

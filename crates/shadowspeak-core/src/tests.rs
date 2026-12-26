@@ -43,7 +43,7 @@ fn proof_hybrid_handshake_and_key_rotation() {
 }
 
 #[test]
-fn proof_real_pin_unlocks_and_fake_pin_shreds() {
+fn proof_real_pin_unlocks_and_fake_pin_preserves_vault() {
     let dir = temp_dir("pin_flow");
     let vault = SecureVault::new(&dir);
 
@@ -66,7 +66,16 @@ fn proof_real_pin_unlocks_and_fake_pin_shreds() {
 
     let decoy = vault.unlock("9999").unwrap();
     assert!(matches!(decoy, UnlockOutcome::DecoyTriggered));
-    assert!(!vault.exists());
+    assert!(vault.exists(), "Decoy-PIN darf den Vault nicht löschen.");
+
+    match vault.unlock("1234").unwrap() {
+        UnlockOutcome::UnlockedReal(payload) => {
+            assert_eq!(payload.as_slice(), b"geheime-session-daten");
+        }
+        UnlockOutcome::DecoyTriggered => {
+            panic!("Echter PIN wurde nach Decoy-Erkennung nicht akzeptiert.");
+        }
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -204,7 +213,23 @@ fn vault_legacy_migration_preserves_payload_and_contacts() {
 
     let fake_result = vault.unlock("9999").unwrap();
     assert!(matches!(fake_result, UnlockOutcome::DecoyTriggered));
-    assert!(!vault.exists());
+    assert!(
+        vault.exists(),
+        "Decoy-PIN darf den migrierten Vault nicht löschen."
+    );
+    assert!(
+        contacts_file.exists(),
+        "Kontaktdaten müssen erhalten bleiben."
+    );
+
+    match vault.unlock("1234").unwrap() {
+        UnlockOutcome::UnlockedReal(payload) => {
+            assert_eq!(payload.as_slice(), expected_payload);
+        }
+        UnlockOutcome::DecoyTriggered => {
+            panic!("Echter PIN wurde nach Decoy-Erkennung nicht akzeptiert.");
+        }
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

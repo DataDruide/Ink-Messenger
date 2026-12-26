@@ -1,6 +1,9 @@
 pub mod crypto;
 pub mod signal_session;
 pub mod vault;
+pub mod vault_v3;
+mod vault_v3_session;
+pub mod vault_v3_store;
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
@@ -1007,6 +1010,367 @@ pub unsafe extern "C" fn shadowspeak_session_ratchet(
     1
 }
 
+// -----------------------------------------------------------------------------
+// ShadowSpeak Vault V3 – FFI
+// 1 = Erfolg, 2 = bereits vorhanden bzw. Decoy, 0 = Fehler.
+
+const MAX_V3_FFI_DATA_BYTES: usize = 16 * 1024 * 1024;
+const V3_HANDLE_BYTES: usize = 16;
+
+/// Erstellt einen V3-Vault, ohne einen vorhandenen Vault zu überschreiben.
+///
+/// # Safety
+/// C-Strings müssen gültig und nullterminiert sein. payload muss
+/// payload_len lesbare Bytes enthalten, sofern payload_len > 0 ist.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_vault_init(
+    base_dir: *const c_char,
+    real_pin: *const c_char,
+    decoy_pin: *const c_char,
+    payload: *const u8,
+    payload_len: u32,
+) -> i32 {
+    if base_dir.is_null()
+        || real_pin.is_null()
+        || decoy_pin.is_null()
+        || payload_len as usize > MAX_V3_FFI_DATA_BYTES
+        || (payload_len > 0 && payload.is_null())
+    {
+        return 0;
+    }
+
+    let Ok(dir) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+    let Ok(real) = (unsafe { CStr::from_ptr(real_pin) }).to_str() else {
+        return 0;
+    };
+    let Ok(decoy) = (unsafe { CStr::from_ptr(decoy_pin) }).to_str() else {
+        return 0;
+    };
+
+    let payload = if payload_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(payload, payload_len as usize) }
+    };
+
+    let real = Zeroizing::new(real.to_owned());
+    let decoy = Zeroizing::new(decoy.to_owned());
+
+    let Ok(blob) = vault_v3::build_v3_blob(&real, &decoy, payload) else {
+        return 0;
+    };
+
+    let store = vault_v3_store::VaultV3Store::new(Path::new(dir));
+    match store.save_new(&blob) {
+        Ok(()) => 1,
+        Err(vault_v3_store::VaultV3StoreError::Io(error))
+            if error.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            2
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Echter Unlock liefert einen zufälligen 16-Byte-Session-Handle.
+/// Decoy liefert 2 und lässt den Handle auf null.
+///
+/// # Safety
+/// base_dir und pin müssen gültige C-Strings sein. handle_output muss
+/// mindestens 16 beschreibbare Bytes enthalten.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_vault_unlock(
+    base_dir: *const c_char,
+    pin: *const c_char,
+    handle_output: *mut u8,
+    handle_capacity: u32,
+) -> i32 {
+    if !handle_output.is_null() && handle_capacity >= V3_HANDLE_BYTES as u32 {
+        unsafe { std::ptr::write_bytes(handle_output, 0, V3_HANDLE_BYTES) };
+    }
+
+    if base_dir.is_null()
+        || pin.is_null()
+        || handle_output.is_null()
+        || handle_capacity < V3_HANDLE_BYTES as u32
+    {
+        return 0;
+    }
+
+    let Ok(dir) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+    let Ok(pin) = (unsafe { CStr::from_ptr(pin) }).to_str() else {
+        return 0;
+    };
+    let pin = Zeroizing::new(pin.to_owned());
+
+    let store = vault_v3_store::VaultV3Store::new(Path::new(dir));
+    let Ok(blob) = store.load() else {
+        return 0;
+    };
+
+    match vault_v3::unlock_v3_material(&blob, &pin) {
+        Ok(vault_v3::VaultV3SessionUnlock::Real(material)) => {
+            let Ok(handle) = vault_v3_session::register(material) else {
+                return 0;
+            };
+            unsafe {
+                std::ptr::copy_nonoverlapping(handle.as_ptr(), handle_output, V3_HANDLE_BYTES);
+            }
+            1
+        }
+        Ok(vault_v3::VaultV3SessionUnlock::DecoyTriggered) => 2,
+        Err(_) => 0,
+    }
+}
+
+/// Prüft den Zustand des V3-Vaults.
+/// Rückgabe: 0 = nicht vorhanden, 1 = gültig vorhanden, 2 = beschädigt/Fehler.
+///
+/// # Safety
+/// base_dir muss ein gültiger, nullterminierter C-String sein.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_vault_status(base_dir: *const c_char) -> i32 {
+    if base_dir.is_null() {
+        return 2;
+    }
+
+    let Ok(dir) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 2;
+    };
+
+    let store = vault_v3_store::VaultV3Store::new(Path::new(dir));
+
+    match store.status() {
+        vault_v3_store::VaultV3StoreStatus::None => 0,
+        vault_v3_store::VaultV3StoreStatus::Present => 1,
+        vault_v3_store::VaultV3StoreStatus::Corrupt => 2,
+    }
+}
+
+/// Entfernt ausschließlich die V3-Vault-Datei.
+/// Aktive Sessions müssen vor dem Aufruf separat invalidiert werden.
+///
+/// # Safety
+/// base_dir muss ein gültiger, nullterminierter C-String sein.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_vault_remove(base_dir: *const c_char) -> i32 {
+    if base_dir.is_null() {
+        return 0;
+    }
+
+    let Ok(dir) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let store = vault_v3_store::VaultV3Store::new(Path::new(dir));
+
+    match store.remove() {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
+/// Liest den entschlüsselten Payload einer aktiven V3-Session.
+/// Rückgabe: 1 = Erfolg, 0 = Fehler, -1 = Ausgabepuffer zu klein.
+///
+/// # Safety
+/// handle zeigt auf 16 lesbare Bytes, output auf output_capacity
+/// beschreibbare Bytes und output_len auf einen beschreibbaren u32.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_session_read_payload(
+    handle: *const u8,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0 };
+    }
+    if handle.is_null() || output.is_null() || output_len.is_null() {
+        return 0;
+    }
+
+    let mut session_handle = [0u8; V3_HANDLE_BYTES];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), V3_HANDLE_BYTES);
+    }
+
+    let Ok(payload) = vault_v3_session::read_payload(&session_handle) else {
+        return 0;
+    };
+
+    if payload.len() > output_capacity as usize {
+        return -1;
+    }
+
+    if !payload.is_empty() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), output, payload.len());
+        }
+    }
+
+    unsafe { *output_len = payload.len() as u32 };
+    1
+}
+
+/// Verschlüsselt Daten mit dem Contacts- oder Groups-Schlüssel.
+/// domain: 1 = Contacts, 2 = Groups.
+///
+/// # Safety
+/// handle zeigt auf 16 lesbare Bytes; plaintext auf plaintext_len lesbare
+/// Bytes; output auf output_capacity beschreibbare Bytes; output_len auf u32.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_session_encrypt(
+    handle: *const u8,
+    domain: u32,
+    plaintext: *const u8,
+    plaintext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0 };
+    }
+
+    if handle.is_null()
+        || output.is_null()
+        || output_len.is_null()
+        || plaintext_len as usize > MAX_V3_FFI_DATA_BYTES
+        || (plaintext_len > 0 && plaintext.is_null())
+    {
+        return 0;
+    }
+
+    let domain = match domain {
+        1 => vault_v3_session::VaultV3DataDomain::Contacts,
+        2 => vault_v3_session::VaultV3DataDomain::Groups,
+        _ => return 0,
+    };
+
+    let mut session_handle = [0u8; V3_HANDLE_BYTES];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), V3_HANDLE_BYTES);
+    }
+
+    let plaintext = if plaintext_len == 0 {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(plaintext, plaintext_len as usize) }
+    };
+
+    let Ok(mut encrypted) = vault_v3_session::encrypt(&session_handle, domain, plaintext) else {
+        return 0;
+    };
+
+    if encrypted.len() > output_capacity as usize {
+        encrypted.zeroize();
+        return -1;
+    }
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(encrypted.as_ptr(), output, encrypted.len());
+        *output_len = encrypted.len() as u32;
+    }
+
+    encrypted.zeroize();
+    1
+}
+
+/// Entschlüsselt Contacts- oder Groups-Daten.
+/// domain: 1 = Contacts, 2 = Groups.
+///
+/// # Safety
+/// handle zeigt auf 16 lesbare Bytes; encrypted auf encrypted_len lesbare
+/// Bytes; output auf output_capacity beschreibbare Bytes; output_len auf u32.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_session_decrypt(
+    handle: *const u8,
+    domain: u32,
+    encrypted: *const u8,
+    encrypted_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0 };
+    }
+
+    if handle.is_null()
+        || encrypted.is_null()
+        || output.is_null()
+        || output_len.is_null()
+        || encrypted_len as usize > MAX_V3_FFI_DATA_BYTES + 28
+    {
+        return 0;
+    }
+
+    let domain = match domain {
+        1 => vault_v3_session::VaultV3DataDomain::Contacts,
+        2 => vault_v3_session::VaultV3DataDomain::Groups,
+        _ => return 0,
+    };
+
+    let mut session_handle = [0u8; V3_HANDLE_BYTES];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), V3_HANDLE_BYTES);
+    }
+
+    let encrypted = unsafe { slice::from_raw_parts(encrypted, encrypted_len as usize) };
+
+    let Ok(plaintext) = vault_v3_session::decrypt(&session_handle, domain, encrypted) else {
+        return 0;
+    };
+
+    if plaintext.len() > output_capacity as usize {
+        return -1;
+    }
+
+    if !plaintext.is_empty() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(plaintext.as_ptr(), output, plaintext.len());
+        }
+    }
+
+    unsafe { *output_len = plaintext.len() as u32 };
+    1
+}
+
+/// Schließt eine einzelne V3-Session.
+///
+/// # Safety
+/// handle zeigt auf 16 lesbare Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_session_close(handle: *const u8) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+
+    let mut session_handle = [0u8; V3_HANDLE_BYTES];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), V3_HANDLE_BYTES);
+    }
+
+    match vault_v3_session::close(&session_handle) {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
+/// Invalidiert alle aktiven V3-Sessions, z. B. beim Sperren oder Beenden.
+#[no_mangle]
+pub extern "C" fn shadowspeak_v3_sessions_invalidate_all() -> i32 {
+    match vault_v3_session::invalidate_all() {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1185,6 +1549,225 @@ mod tests {
             -1
         );
         assert_eq!(output_len, 0);
+    }
+
+    #[test]
+    fn v3_ffi_full_lifecycle_preserves_vault_and_invalidates_sessions() {
+        use std::ffi::CString;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let _ = shadowspeak_v3_sessions_invalidate_all();
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let base_dir = std::env::temp_dir().join(format!(
+            "shadowspeak-v3-ffi-{}-{unique}",
+            std::process::id()
+        ));
+
+        fs::create_dir_all(&base_dir).unwrap();
+
+        let dir = CString::new(base_dir.to_str().unwrap()).unwrap();
+        let real_pin = CString::new("real-1234").unwrap();
+        let decoy_pin = CString::new("decoy-9876").unwrap();
+        let wrong_pin = CString::new("wrong-0000").unwrap();
+
+        let payload = b"V3 FFI lifecycle integration payload";
+
+        let init = unsafe {
+            shadowspeak_v3_vault_init(
+                dir.as_ptr(),
+                real_pin.as_ptr(),
+                decoy_pin.as_ptr(),
+                payload.as_ptr(),
+                payload.len() as u32,
+            )
+        };
+        assert_eq!(init, 1, "V3 init muss erfolgreich sein");
+
+        let vault_path = base_dir.join("shadow_vault.v3");
+        assert!(vault_path.is_file());
+
+        let original_blob = fs::read(&vault_path).unwrap();
+
+        // Ein zweiter Init-Aufruf darf den bestehenden Vault nicht ersetzen.
+        let second_init = unsafe {
+            shadowspeak_v3_vault_init(
+                dir.as_ptr(),
+                real_pin.as_ptr(),
+                decoy_pin.as_ptr(),
+                b"replacement".as_ptr(),
+                b"replacement".len() as u32,
+            )
+        };
+        assert_eq!(second_init, 2);
+        assert_eq!(fs::read(&vault_path).unwrap(), original_blob);
+
+        // Decoy-PIN: kein Session-Handle und keine Dateiveränderung.
+        let mut decoy_handle = [0xAAu8; 16];
+        let decoy_result = unsafe {
+            shadowspeak_v3_vault_unlock(
+                dir.as_ptr(),
+                decoy_pin.as_ptr(),
+                decoy_handle.as_mut_ptr(),
+                decoy_handle.len() as u32,
+            )
+        };
+
+        assert_eq!(decoy_result, 2);
+        assert_eq!(decoy_handle, [0u8; 16]);
+        assert_eq!(fs::read(&vault_path).unwrap(), original_blob);
+
+        // Falscher PIN darf keine Session erzeugen.
+        let mut wrong_handle = [0xAAu8; 16];
+        let wrong_result = unsafe {
+            shadowspeak_v3_vault_unlock(
+                dir.as_ptr(),
+                wrong_pin.as_ptr(),
+                wrong_handle.as_mut_ptr(),
+                wrong_handle.len() as u32,
+            )
+        };
+
+        assert_eq!(wrong_result, 0);
+        assert_eq!(wrong_handle, [0u8; 16]);
+
+        // Real-PIN muss weiterhin funktionieren.
+        let mut handle = [0u8; 16];
+        let unlock_result = unsafe {
+            shadowspeak_v3_vault_unlock(
+                dir.as_ptr(),
+                real_pin.as_ptr(),
+                handle.as_mut_ptr(),
+                handle.len() as u32,
+            )
+        };
+
+        assert_eq!(unlock_result, 1);
+        assert_ne!(handle, [0u8; 16]);
+
+        // Payload über die FFI lesen.
+        let mut read_buffer = [0u8; 128];
+        let mut read_len = 0u32;
+
+        let read_result = unsafe {
+            shadowspeak_v3_session_read_payload(
+                handle.as_ptr(),
+                read_buffer.as_mut_ptr(),
+                read_buffer.len() as u32,
+                &mut read_len,
+            )
+        };
+
+        assert_eq!(read_result, 1);
+        assert_eq!(&read_buffer[..read_len as usize], payload);
+
+        // Contacts-Daten verschlüsseln und wieder entschlüsseln.
+        let plaintext = b"encrypted contacts data";
+        let mut encrypted = [0u8; 128];
+        let mut encrypted_len = 0u32;
+
+        let encrypt_result = unsafe {
+            shadowspeak_v3_session_encrypt(
+                handle.as_ptr(),
+                1,
+                plaintext.as_ptr(),
+                plaintext.len() as u32,
+                encrypted.as_mut_ptr(),
+                encrypted.len() as u32,
+                &mut encrypted_len,
+            )
+        };
+
+        assert_eq!(encrypt_result, 1);
+        assert!(encrypted_len > plaintext.len() as u32);
+
+        let mut decrypted = [0u8; 128];
+        let mut decrypted_len = 0u32;
+
+        let decrypt_result = unsafe {
+            shadowspeak_v3_session_decrypt(
+                handle.as_ptr(),
+                1,
+                encrypted.as_ptr(),
+                encrypted_len,
+                decrypted.as_mut_ptr(),
+                decrypted.len() as u32,
+                &mut decrypted_len,
+            )
+        };
+
+        assert_eq!(decrypt_result, 1);
+        assert_eq!(&decrypted[..decrypted_len as usize], plaintext);
+
+        // Der Groups-Domain darf nicht mit Contacts-Daten entschlüsseln.
+        let wrong_domain_result = unsafe {
+            shadowspeak_v3_session_decrypt(
+                handle.as_ptr(),
+                2,
+                encrypted.as_ptr(),
+                encrypted_len,
+                decrypted.as_mut_ptr(),
+                decrypted.len() as u32,
+                &mut decrypted_len,
+            )
+        };
+
+        assert_eq!(wrong_domain_result, 0);
+
+        // Einzelne Session schließen.
+        assert_eq!(unsafe { shadowspeak_v3_session_close(handle.as_ptr()) }, 1);
+
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_session_read_payload(
+                    handle.as_ptr(),
+                    read_buffer.as_mut_ptr(),
+                    read_buffer.len() as u32,
+                    &mut read_len,
+                )
+            },
+            0
+        );
+
+        // Neue Session öffnen und global invalidieren.
+        let mut second_handle = [0u8; 16];
+
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_vault_unlock(
+                    dir.as_ptr(),
+                    real_pin.as_ptr(),
+                    second_handle.as_mut_ptr(),
+                    second_handle.len() as u32,
+                )
+            },
+            1
+        );
+
+        assert_eq!(shadowspeak_v3_sessions_invalidate_all(), 1);
+
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_session_read_payload(
+                    second_handle.as_ptr(),
+                    read_buffer.as_mut_ptr(),
+                    read_buffer.len() as u32,
+                    &mut read_len,
+                )
+            },
+            0
+        );
+
+        // Decoy und Session-Invalidierung dürfen den Vault nicht löschen.
+        assert!(vault_path.is_file());
+        assert_eq!(fs::read(&vault_path).unwrap(), original_blob);
+
+        fs::remove_dir_all(&base_dir).unwrap();
     }
 }
 

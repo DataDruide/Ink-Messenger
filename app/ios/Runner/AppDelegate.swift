@@ -254,6 +254,29 @@ import Security
         result(keychainError(error))
       }
 
+    case "deleteBackendSecureStorage":
+      var firstError: Error?
+
+      do {
+        try deleteKeychainValue(account: backendTokensAccount)
+      } catch {
+        firstError = error
+      }
+
+      do {
+        try deleteKeychainValue(account: backendRefreshPendingAccount)
+      } catch {
+        if firstError == nil {
+          firstError = error
+        }
+      }
+
+      if let error = firstError {
+        result(keychainError(error))
+      } else {
+        result(true)
+      }
+
     case "storeScreenSaverVerifier":
       guard let args = call.arguments as? [String: Any],
             let verifier = args["verifier"] as? String,

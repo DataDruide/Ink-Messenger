@@ -17,23 +17,23 @@ gelten auch dann, wenn einzelne Bausteine starke Standardverfahren verwenden.
 
 ## Systemgrenzen und Datenfluss
 
-1. Die Flutter-App erstellt bzw. liest Vault- und Kontaktdateien im lokalen
-   App-Speicher. Native iOS-/Android-Schnittstellen verwalten einen
-   Identitaets-Seed und Privacy-Funktionen.
-2. Ein Chat-Invite der Version 2 enthaelt Kanal-ID, Relay-Join-Secret, TTL,
-   ein Hybrid-Public-Bundle und ein zufaelliges 32-Byte-Bearer-Geheimnis.
-   Das Bearer-Geheimnis bleibt im kopierten Invite und wird nicht in
-   WebSocket-Frames oder Relay-Headern uebertragen. Das Relay-Join-Secret
-   wird beim WebSocket-Handshake im `Sec-WebSocket-Protocol`-Header
-   uebertragen.
-3. Der Relay haelt Kanalzustand und weitergeleitete Binaerframes im
-   Prozessspeicher. Die Clients handeln X25519/ML-KEM-1024-Schluessel ueber
-   Binary-Control-Frames aus, binden das Ergebnis zusammen mit dem
-   Invite-Bearer-Geheimnis an Kanal und Handshake-ID und bestaetigen den
-   Schluessel per AEAD, bevor Chat-Frames angenommen werden. Das Relay
-   beendet keine Client-seitige AEAD-Verschluesselung.
-4. Betriebssystem, Netzwerk, DNS, Server-Host, Reverse-Proxy und physischer
-   Zugriff liegen ausserhalb der Kontrolle der Flutter-App.
+1. Die Flutter-App erstellt beziehungsweise liest Vault- und Kontaktdateien
+   im lokalen App-Speicher. Native iOS-/Android-Schnittstellen verwalten
+   einen Identitäts-Seed und Privacy-Funktionen.
+2. Das Chat-Invite enthält Relay-Origin, Kanal-ID, Relay-Join-Secret, TTL,
+   öffentliches Signal-Bundle und Signal-Identitätsschlüssel. Das
+   Relay-Join-Secret wird beim WebSocket-Handshake zur Kanalzulassung
+   verwendet. Es ist kein Schlüssel zur Nachrichtenverschlüsselung.
+3. Der Flutter-Live-Chat richtet mit libsignal eine Signal-Sitzung über
+   Signal-PQXDH und Kyber-Prekeys ein. Die Gegenstellenidentität wird gegen
+   den im Invite enthaltenen Signal-Schlüssel geprüft. Anwendungsdaten
+   werden als Signal-PreKey- beziehungsweise Whisper-Ciphertext übertragen.
+   Der Relay leitet binäre Frames weiter und beendet die Client-seitige
+   Nachrichtenverschlüsselung nicht.
+4. Der separate X25519/ML-KEM-1024-Hybrid-KEM-Baustein im Rust-Core ist
+   nicht das Handshake-Protokoll des Flutter-Live-Chats.
+5. Betriebssystem, Netzwerk, DNS, Server-Host, Reverse-Proxy und physischer
+   Zugriff liegen außerhalb der Kontrolle der Flutter-App.
 
 ## Angreifer und Annahmen
 
@@ -45,58 +45,70 @@ Schadsoftware, externe Kameraaufnahmen oder erzwungene Offenlegung.
 
 ## Implementierte Kontrollen
 
-- AEAD mit ChaCha20-Poly1305, zufaelligen 12-Byte-Nonces und AAD.
-- Eingebundener X25519/ML-KEM-1024-Handshake im Chat-Invite-/Relay-Ablauf.
-- Drei AEAD-Key-Confirmation-Nachrichten vor Freigabe von Chat-Frames.
-- Invite-Version 2; alte Version-1-Invites und der fruehere
-  Join-Secret-Schluessel-Fallback werden abgelehnt.
-- Ephemerer Hybrid-Private-Key und Invite-Bearer-Geheimnis werden nach
-  erfolgreicher Bestaetigung aus dem Sitzungsspeicher entfernt.
-- Relay-TTL (5 bis 3600 Sekunden, Standard 900), maximal 1024 Kanaele,
+- Signal-Sitzungseinrichtung im Flutter-Live-Chat über libsignal,
+  Signal-PQXDH und Kyber-Prekeys.
+- Vergleich der Gegenstellenidentität mit dem im Invite enthaltenen
+  Signal-Identitätsschlüssel.
+- Signal-PreKey- und Whisper-Ciphertext für verschlüsselte Anwendungsframes.
+- Relay-TTL (5 bis 3600 Sekunden, Standard 900), maximal 1024 Kanäle,
   8 Verbindungen/Kanal, 64 KiB pro Frame und 256 Frames je 10 Sekunden/Kanal.
-- Relay-Join-Secret-Pruefung und Ablaufkontrolle.
-- Android `FLAG_SECURE` im Real-Modus und App-Backup-Regeln.
+- Relay-Join-Secret-Prüfung und Ablaufkontrolle.
+- Android \`FLAG_SECURE\` im Real-Modus und App-Backup-Regeln.
 - iOS Privacy-Cover beim Wechsel in den Hintergrund und Keychain-Eintrag
-  mit `WhenUnlockedThisDeviceOnly`.
+  mit \`WhenUnlockedThisDeviceOnly\`.
 - Bildschirmschoner-Sperre im Vordergrund nach 120 Sekunden ohne
-  Nutzereingabe; das separate Passwort wird mit Argon2 verifiziert und nur
-  als Verifier im Android-Keystore-verschluesselten Speicher bzw. in der
-  iOS-Keychain abgelegt.
-- Clipboard-Cleanup-Timer nach dem Kopieren eines Chat-Invites (30 Sekunden).
+  Nutzereingabe; das separate Passwort wird mit Argon2 verifiziert und
+  als Verifier im geschützten Plattform-Speicher abgelegt.
+- Clipboard-Cleanup nach dem Kopieren eines Chat-Invites; die Bereinigung
+  ist best-effort.
+- Temporäre native FFI-Puffer und ausgewählte Flutter-Nachrichtenpuffer
+  werden gezielt geleert.
 
-Diese Kontrollen reduzieren bestimmte Risiken, sind aber keine Garantie gegen
-Kompromittierung, alle Betriebssystem-Backups oder Metadatenbeobachtung. Die
-bestehenden Best-Effort-Methoden der Flutter-Privacy-Bridge behandeln fehlende
-Plugins und Plattformfehler als No-op. Die neuen Bildschirmschoner-
-Verifier-Operationen melden solche Fehler hingegen und sperren den Real-Modus
-bis zur erfolgreichen Wiederherstellung.
+Signal-Sitzungen und die zugehörigen Stores werden flüchtig im
+Arbeitsspeicher gehalten und beim Sitzungsabbau freigegeben. Die verwendete
+libsignal-Version implementiert für bestimmte Schlüsseltypen explizites
+Zeroizing beim Drop, darunter PreKey-, SignedPreKey- und bestimmte
+Ratchet-Schlüsselmaterialien. Für IdentityKeyPair und SessionRecord wurde
+keine entsprechende eigene Drop-/Zeroize-Implementierung festgestellt.
+Eine vollständige physische Überschreibung sämtlicher Schlüsselkopien und
+Sitzungsdaten im Prozessspeicher kann daher nicht garantiert werden.
 
-Der Bildschirmschoner verdeckt den Real-Modus, loescht dessen Vault aber nicht.
+Diese Kontrollen reduzieren bestimmte Risiken, sind aber keine Garantie
+gegen Kompromittierung, alle Betriebssystem-Backups oder Metadatenbeobachtung.
+Die Best-Effort-Methoden der Flutter-Privacy-Bridge können fehlende Plugins
+und Plattformfehler teilweise als No-op behandeln. Die
+Bildschirmschoner-Verifier-Operationen melden solche Fehler hingegen und
+sperren den Real-Modus bis zur erfolgreichen Wiederherstellung.
+
+Der Bildschirmschoner verdeckt den Real-Modus, löscht dessen Vault aber nicht.
 Beim Wechsel in den Hintergrund greift weiterhin die separate Real-PIN-Sperre.
-Manuelles und Decoy-Crypto-Shredding bleiben davon unberuehrt.
-Der Bildschirmschoner ist eine App-Sperre und schuetzt nicht gegen ein
-kompromittiertes Betriebssystem, Speicherzugriff oder Prozess-Dumps.
+Der ausdrücklich ausgelöste Panic-Wipe bleibt davon unberührt; der Decoy-Pfad
+löscht keine Daten. Der Bildschirmschoner ist eine App-Sperre und schützt
+nicht gegen ein kompromittiertes Betriebssystem, Speicherzugriff oder
+Prozess-Dumps.
 
 ## Wesentliche offene Risiken
 
-### Invite-Bearer ist keine Personenidentitaet
+### Invite und Signal-Identität
 
-Der Handshake bestaetigt, dass beide Seiten das ausserhalb des Relays
-geteilte, zufaellige Invite-Bearer-Geheimnis besitzen. Zusammen mit dem
-hybriden KEM-Ergebnis wird daraus der Sitzungsschluessel abgeleitet. Ein
-Relay, das nur Kanal-ID und Relay-Join-Secret sieht, kann damit keine
-gueltige Key-Confirmation erzeugen. Das ist keine Bindung an einen
-verifizierten Kontakt oder eine reale Person: Jeder, der das vollstaendige
-Invite erhaelt, kann beitreten und sich als eingeladene Gegenstelle
-ausgeben. Ein kompromittiertes Clipboard, ein weitergeleitetes Invite oder
-ein kompromittiertes Endgeraet kann dieses Bearer-Geheimnis offenlegen.
+Das Invite enthält einen Signal-Identitätsschlüssel und ein öffentliches
+Signal-Bundle. Der Client vergleicht die Gegenstellenidentität mit dem
+Schlüssel aus dem Invite. Das bindet die Sitzung an den im Invite
+transportierten Schlüssel, aber nicht an eine unabhängig verifizierte
+reale Person. Jeder, der ein vollständiges Invite erhält, kann versuchen,
+sich als eingeladene Gegenstelle anzumelden. Weiterleitung,
+Clipboard-Kompromittierung oder Endgerätekompromittierung können
+Invite-Daten offenlegen.
 
-Der Relay kann Nachrichten blockieren, verzoegern oder Handshake-Versuche
-verbrauchen und damit weiterhin Denial-of-Service verursachen. Der
-Handshake beweist keine unabhaengig verifizierte Ed25519-Identitaet und ist
-nicht unabhaengig auditiert. Deshalb werden weder vollstaendige
-Peer-Authentisierung noch Forward Secrecy oder Post-Compromise Security
-zugesichert.
+Der Live-Pfad verwendet libsignal mit Signal-PQXDH und Kyber-Prekeys.
+Der separate X25519/ML-KEM-1024-Hybrid-KEM-Baustein im Rust-Core ist
+nicht das Handshake-Protokoll des Flutter-Live-Chats. Die gesamte
+Anwendung und Protokollintegration sind nicht unabhängig auditiert.
+Daraus wird keine vollständige Post-Quantum-Sicherheitsgarantie
+für die Anwendung abgeleitet.
+
+Der Relay kann Nachrichten blockieren, verzögern oder Verbindungen
+stören und damit weiterhin Denial-of-Service verursachen.
 
 ### Lokaler Vault und PIN-Metadaten
 
@@ -139,13 +151,16 @@ ein Privacy-Cover betrifft nur die App-Ansicht im Hintergrund.
 
 ## Nicht zugesicherte Eigenschaften
 
-- Authentisierung einer realen oder bereits verifizierten Peer-Identitaet
-- Post-Quantum-Schutz des Live-Chat-Schluessels
-- Forward Secrecy oder Post-Compromise Security des Live-Chats
-- Null Metadaten, Anonymitaet oder Unsichtbarkeit gegen Netzwerkbeobachter
-- Garantierte Loeschung oder Anti-Forensik
-- Sicherheit auf kompromittierten oder entsperrten Endgeraeten
-- Produktionsreife, Zertifizierung oder unabhaengiger Audit
+- Authentisierung einer realen oder unabhängig verifizierten Peer-Identität.
+- Unabhängig auditierte Post-Quantum-Sicherheit der gesamten
+  Live-Kommunikation und Anwendung.
+- Unabhängig nachgewiesene Forward Secrecy oder Post-Compromise Security
+  für die konkrete App-Integration.
+- Null Metadaten, Anonymität oder Unsichtbarkeit gegen Netzwerkbeobachter.
+- Garantierte Löschung oder Anti-Forensik.
+- Vollständige Bereinigung sämtlicher Schlüsselkopien aus dem Prozessspeicher.
+- Sicherheit auf kompromittierten oder entsperrten Endgeräten.
+- Produktionsreife, Zertifizierung oder unabhängiger Audit.
 
 ## Voraussetzungen vor einem produktiven Einsatz
 

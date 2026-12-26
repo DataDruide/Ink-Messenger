@@ -223,9 +223,8 @@ class _DecoyModeScreenState extends State<DecoyModeScreen> {
   Future<void> _editNote(_DecoyNoteItem item) async {
     final titleCtrl = TextEditingController(text: item.title);
     final subtitleCtrl = TextEditingController(text: item.subtitle);
-    String category = _categories.contains(item.category)
-        ? item.category
-        : _categories.first;
+    String category =
+        _categories.contains(item.category) ? item.category : _categories.first;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -494,7 +493,8 @@ class _DecoyModeScreenState extends State<DecoyModeScreen> {
                     onSubmitted: (_) => _addNote(),
                     onTapOutside: (_) => _detailFocus.unfocus(),
                     decoration: const InputDecoration(
-                      hintText: 'Optionale Ergänzung (z. B. Punkte oder Uhrzeit)',
+                      hintText:
+                          'Optionale Ergänzung (z. B. Punkte oder Uhrzeit)',
                       isDense: true,
                     ),
                   ),
@@ -672,8 +672,7 @@ class _DecoyModeScreenState extends State<DecoyModeScreen> {
                                     ),
                                   ),
                                   title: AnimatedDefaultTextStyle(
-                                    duration:
-                                        const Duration(milliseconds: 180),
+                                    duration: const Duration(milliseconds: 180),
                                     style: theme.textTheme.bodyLarge!.copyWith(
                                       decoration: item.done
                                           ? TextDecoration.lineThrough
@@ -707,8 +706,8 @@ class _DecoyModeScreenState extends State<DecoyModeScreen> {
                                             _relativeTime(item.updatedAt),
                                             style: theme.textTheme.labelSmall
                                                 ?.copyWith(
-                                              color: theme.colorScheme
-                                                  .onSurfaceVariant,
+                                              color: theme
+                                                  .colorScheme.onSurfaceVariant,
                                             ),
                                           ),
                                         ],

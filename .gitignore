@@ -11,3 +11,15 @@ deploy/relay/.env
 *.bak*
 *.before-*
 *.integration-backup
+
+# Build-Artefakte innerhalb vendorisierter Rust-Projekte
+/vendor/**/target/
+
+# Build-Artefakte des isolierten MLS-Forschungsprototyps
+/research/openmls-prototype/target/
+
+# Backup- und Pre-Audit-Dateien
+*.backup-*
+*.pre-audit-*
+*.rs.backup
+/vendor/

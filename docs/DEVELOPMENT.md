@@ -99,8 +99,11 @@ bereitgestellt oder unabhaengig geprueft.
 
 ## Release-Hinweise
 
-Die App-ID ist derzeit `com.example.app`; Produktionssignierung,
-Distributionskonfiguration und unabhaengige Release-Pruefung sind nicht
-abgeschlossen. Vor einer Verteilung sind diese Einstellungen sowie
-Schluesselverwaltung, TLS, Protokollintegration und Sicherheitsreview
-erforderlich.
+Die derzeitigen Bundle-/Application-IDs unterscheiden sich je Plattform:
+Android verwendet `com.example.app`, iOS `com.example.shadowspeakApp`
+und macOS `com.example.app`. Diese Werte sind noch keine konsistente,
+finale Produktidentitaet. Produktionssignierung, Distributionskonfiguration
+und unabhaengige Release-Pruefung sind nicht abgeschlossen. Vor einer
+Verteilung muessen die IDs bewusst festgelegt und die Signierung,
+Schluesselverwaltung, TLS-Konfiguration, Protokollintegration und ein
+unabhaengiges Sicherheitsreview abgeschlossen werden.

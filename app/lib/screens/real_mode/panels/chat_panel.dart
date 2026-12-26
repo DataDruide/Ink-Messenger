@@ -2,6 +2,8 @@ import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../models/conversation_models.dart';
+import '../../../services/contact_store.dart';
 import '../../../theme/mystic_theme.dart';
 import '../../../widgets/app_dialogs.dart';
 import '../chat_helpers.dart';
@@ -24,6 +26,14 @@ class ChatPanel extends StatelessWidget {
   final void Function(bool) onToggleRotation;
   final VoidCallback onCloseChannel;
   final List<ChatMessage> feedItems;
+  final List<VaultContact> contacts;
+  final bool Function(VaultContact) isVerifiedContact;
+  final ValueChanged<VaultContact> onOpenContactChat;
+  final List<GroupConversation> groups;
+  final bool groupsReady;
+  final String? groupStoreError;
+  final Future<void> Function(String name, List<String> memberIds)
+      onCreateGroup;
 
   const ChatPanel({
     super.key,
@@ -39,6 +49,13 @@ class ChatPanel extends StatelessWidget {
     required this.onToggleRotation,
     required this.onCloseChannel,
     required this.feedItems,
+    required this.contacts,
+    required this.isVerifiedContact,
+    required this.onOpenContactChat,
+    required this.groups,
+    required this.groupsReady,
+    required this.groupStoreError,
+    required this.onCreateGroup,
   });
 
   @override
@@ -251,6 +268,8 @@ class ChatPanel extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 20),
+                _buildConversationShortcuts(context),
                 const SizedBox(height: 22),
                 SizedBox(
                   width: double.infinity,
@@ -307,6 +326,514 @@ class ChatPanel extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  // -----------------------------------------------------------------
+  // GESPRÄCHSEINSTIEGE
+  // -----------------------------------------------------------------
+  Widget _buildConversationShortcuts(BuildContext context) {
+    final verifiedContacts = contacts.where(isVerifiedContact).toList()
+      ..sort((a, b) => a.alias.toLowerCase().compareTo(b.alias.toLowerCase()));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.forum_outlined,
+              size: 18,
+              color: MysticPalette.astralCyan,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Unterhaltungen',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (verifiedContacts.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: MysticPalette.obsidian,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: MysticPalette.slateNight,
+              ),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  color: MysticPalette.mist,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Noch keine verifizierten Kontakte. '
+                    'Füge zuerst einen Kontakt hinzu und bestätige seinen Schlüssel.',
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          ...verifiedContacts.map(
+            (contact) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: MysticPalette.obsidian,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: busy ? null : () => onOpenContactChat(contact),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: MysticPalette.astralCyan.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 20,
+                          backgroundColor: MysticPalette.slateNight,
+                          child: Icon(
+                            Icons.verified_user_rounded,
+                            color: MysticPalette.astralCyan,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                contact.alias,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              const Text(
+                                'Verifizierter Kontakt',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: MysticPalette.mist,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          color: MysticPalette.astralCyan,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 8),
+        _buildGroupsSection(context, verifiedContacts),
+      ],
+    );
+  }
+
+  Widget _buildGroupsSection(
+    BuildContext context,
+    List<VaultContact> verifiedContacts,
+  ) {
+    final sortedGroups = [...groups]
+      ..sort((a, b) => b.updatedAtUnixSecs.compareTo(a.updatedAtUnixSecs));
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: MysticPalette.obsidian.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: MysticPalette.emberGold.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.groups_2_outlined,
+                color: MysticPalette.emberGold,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Gruppen',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              Text(
+                '${sortedGroups.length}',
+                style: const TextStyle(
+                  color: MysticPalette.mist,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            groupStoreError ??
+                (groupsReady
+                    ? 'Gruppen werden lokal verschlüsselt gespeichert. '
+                        'MLS-Nachrichten sind noch nicht freigeschaltet.'
+                    : 'Der verschlüsselte Gruppenspeicher ist noch nicht verfügbar.'),
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: MysticPalette.mist,
+            ),
+          ),
+          if (sortedGroups.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            ...sortedGroups.map(
+              (group) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: MysticPalette.slateNight.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _showGroupDetails(context, group),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          const CircleAvatar(
+                            radius: 19,
+                            backgroundColor: MysticPalette.obsidian,
+                            child: Icon(
+                              Icons.groups_rounded,
+                              color: MysticPalette.emberGold,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  group.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${group.memberContactIds.length + 1} Mitglieder · MLS ausstehend',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: MysticPalette.mist,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: MysticPalette.emberGold,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: !groupsReady || busy || verifiedContacts.length < 2
+                ? null
+                : () => _showCreateGroupDialog(context, verifiedContacts),
+            icon: const Icon(Icons.group_add_outlined),
+            label: const Text('Gruppe vorbereiten'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _brightOrange,
+              side: BorderSide(
+                color: _primaryOrange.withValues(alpha: 0.65),
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+          if (verifiedContacts.length < 2)
+            const Padding(
+              padding: EdgeInsets.only(top: 7),
+              child: Text(
+                'Für eine Gruppe benötigst du mindestens zwei verifizierte Kontakte.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: MysticPalette.mist,
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          const Row(
+            children: [
+              Icon(
+                Icons.lock_clock_outlined,
+                size: 14,
+                color: MysticPalette.emberGold,
+              ),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Gruppennachrichten bleiben bis zur vollständigen MLS-Integration gesperrt.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: MysticPalette.emberGold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showCreateGroupDialog(
+    BuildContext context,
+    List<VaultContact> verifiedContacts,
+  ) async {
+    final nameController = TextEditingController();
+    final selectedIds = <String>{};
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final canCreate =
+              nameController.text.trim().isNotEmpty && selectedIds.length >= 2;
+
+          return AlertDialog(
+            backgroundColor: MysticPalette.obsidian,
+            title: const Text('Gruppe vorbereiten'),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Gruppenname',
+                      style: TextStyle(
+                        color: MysticPalette.mist,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    TextField(
+                      controller: nameController,
+                      maxLength: 48,
+                      autofocus: true,
+                      onChanged: (_) => setDialogState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'z. B. Projektteam',
+                        counterText: '',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Verifizierte Mitglieder auswählen',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    ...verifiedContacts.map(
+                      (contact) => CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: selectedIds.contains(contact.id),
+                        activeColor: _primaryOrange,
+                        title: Text(contact.alias),
+                        subtitle: const Text('Schlüssel verifiziert'),
+                        onChanged: (selected) {
+                          setDialogState(() {
+                            if (selected == true) {
+                              selectedIds.add(contact.id);
+                            } else {
+                              selectedIds.remove(contact.id);
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${selectedIds.length} von mindestens 2 Mitgliedern ausgewählt',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: MysticPalette.mist,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Abbrechen'),
+              ),
+              FilledButton(
+                onPressed: canCreate
+                    ? () {
+                        final name = nameController.text.trim();
+                        final ids = selectedIds.toList(growable: false);
+                        Navigator.pop(dialogContext);
+                        onCreateGroup(name, ids);
+                      }
+                    : null,
+                child: const Text('Gruppe speichern'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    nameController.dispose();
+  }
+
+  void _showGroupDetails(
+    BuildContext context,
+    GroupConversation group,
+  ) {
+    final members = group.memberContactIds.map((id) {
+      for (final contact in contacts) {
+        if (contact.id == id) return contact.alias;
+      }
+      return 'Unbekannter Kontakt';
+    }).toList();
+
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: MysticPalette.obsidian,
+        title: Row(
+          children: [
+            const Icon(
+              Icons.groups_rounded,
+              color: MysticPalette.emberGold,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                group.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Mitglieder',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              ...members.map(
+                (name) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_user_outlined,
+                        size: 17,
+                        color: MysticPalette.astralCyan,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(child: Text(name)),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 24),
+              const Row(
+                children: [
+                  Icon(
+                    Icons.lock_clock_outlined,
+                    color: MysticPalette.emberGold,
+                    size: 18,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'MLS noch nicht aktiviert',
+                      style: TextStyle(
+                        color: MysticPalette.emberGold,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Text(
+                'Epoch: ${group.mlsEpoch}\n'
+                'Status: ${group.lifecycle.name}\n\n'
+                'Diese Gruppe ist lokal gespeichert. '
+                'Es werden noch keine Gruppennachrichten übertragen.',
+                style: const TextStyle(
+                  color: MysticPalette.mist,
+                  fontSize: 12,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Schließen'),
+          ),
+        ],
       ),
     );
   }

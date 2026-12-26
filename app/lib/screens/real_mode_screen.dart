@@ -1,6 +1,6 @@
-
 import 'package:flutter/material.dart';
 import '../services/contact_store.dart';
+import '../services/group_store.dart';
 import '../services/relay_client.dart';
 import '../services/vault_bridge.dart';
 import '../theme/mystic_theme.dart';
@@ -17,6 +17,7 @@ class RealModeScreen extends StatefulWidget {
   final String? realPin;
   final RelayClient? relayClient;
   final ContactStore? contactStore;
+  final GroupStore? groupStore;
   final int inactivityThresholdSecs;
 
   const RealModeScreen({
@@ -26,6 +27,7 @@ class RealModeScreen extends StatefulWidget {
     this.realPin,
     this.relayClient,
     this.contactStore,
+    this.groupStore,
     this.inactivityThresholdSecs = 120,
   });
 
@@ -40,7 +42,8 @@ class _RealModeScreenState extends State<RealModeScreen>
   @override
   void initState() {
     super.initState();
-    _ctrl = RealModeController(widget: widget, onLock: widget.onLock, context: context);
+    _ctrl = RealModeController(
+        widget: widget, onLock: widget.onLock, context: context);
     WidgetsBinding.instance.addObserver(this);
     _ctrl.addListener(_onCtrlChanged);
   }
@@ -48,7 +51,6 @@ class _RealModeScreenState extends State<RealModeScreen>
   void _onCtrlChanged() {
     if (mounted) setState(() {});
   }
-
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -75,7 +77,10 @@ class _RealModeScreenState extends State<RealModeScreen>
         onPointerMove: (_) => _ctrl.touchActivity(),
         onPointerSignal: (_) => _ctrl.touchActivity(),
         child: Focus(
-          onKeyEvent: (_, event) { _ctrl.recordKeyboardActivity(event); return KeyEventResult.ignored; },
+          onKeyEvent: (_, event) {
+            _ctrl.recordKeyboardActivity(event);
+            return KeyEventResult.ignored;
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -105,10 +110,12 @@ class _RealModeScreenState extends State<RealModeScreen>
                           hasSession: _ctrl.hasSession,
                           contacts: _ctrl.contactStore.contacts,
                           verifiedCount: _ctrl.verifiedCount,
-                          inactivityThresholdSecs: widget.inactivityThresholdSecs,
+                          inactivityThresholdSecs:
+                              widget.inactivityThresholdSecs,
                           rotateOnSend: _ctrl.rotateOnSend,
                           busy: _ctrl.busy,
-                          onOpenChat: (contact) => _ctrl.openChannel(forContactId: contact.id),
+                          onOpenChat: (contact) =>
+                              _ctrl.openChannel(forContactId: contact.id),
                         ),
                       ),
                       ChatPanel(
@@ -124,6 +131,18 @@ class _RealModeScreenState extends State<RealModeScreen>
                         onToggleRotation: _ctrl.updateEpochRotation,
                         onCloseChannel: _ctrl.confirmCloseActiveChannel,
                         feedItems: _ctrl.feedItems,
+                        contacts: _ctrl.contactStore.contacts,
+                        isVerifiedContact: _ctrl.isSignalVerifiedContact,
+                        onOpenContactChat: (contact) =>
+                            _ctrl.openChannel(forContactId: contact.id),
+                        groups: _ctrl.groupStore.groups,
+                        groupsReady: _ctrl.groupsReady,
+                        groupStoreError: _ctrl.groupStoreError,
+                        onCreateGroup: (name, memberIds) =>
+                            _ctrl.createGroupConversation(
+                          name: name,
+                          memberContactIds: memberIds,
+                        ),
                       ),
                       Padding(
                         padding: const EdgeInsets.all(16),
@@ -137,8 +156,11 @@ class _RealModeScreenState extends State<RealModeScreen>
                           onShowAddContactSheet: _ctrl.showAddContactSheet,
                           onUpdateVerification: _ctrl.updateContactVerification,
                           onRemoveContact: _ctrl.confirmRemoveContact,
-                          onOpenChat: (c) => _ctrl.openChannel(forContactId: c.id),
-                          onJoinChat: (c) => _ctrl.joinWithInvitePayload(c.lastChannelInvite!, contact: c),
+                          onOpenChat: (c) =>
+                              _ctrl.openChannel(forContactId: c.id),
+                          onJoinChat: (c) => _ctrl.joinWithInvitePayload(
+                              c.lastChannelInvite!,
+                              contact: c),
                           onShowInviteDialog: _ctrl.showInviteContactDialog,
                           isVerified: _ctrl.isSignalVerifiedContact,
                         ),
@@ -153,9 +175,15 @@ class _RealModeScreenState extends State<RealModeScreen>
                 bottomNavigationBar: NavigationBar(
                   selectedIndex: _ctrl.selectedSection,
                   labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                  onDestinationSelected: (i) { _ctrl.touchActivity(); _ctrl.setSection(i); },
+                  onDestinationSelected: (i) {
+                    _ctrl.touchActivity();
+                    _ctrl.setSection(i);
+                  },
                   destinations: [
-                    const NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard_rounded), label: 'Dashboard'),
+                    const NavigationDestination(
+                        icon: Icon(Icons.dashboard_outlined),
+                        selectedIcon: Icon(Icons.dashboard_rounded),
+                        label: 'Dashboard'),
                     NavigationDestination(
                       icon: const Icon(Icons.chat_bubble_outline_rounded),
                       selectedIcon: const Icon(Icons.chat_bubble_rounded),
@@ -164,9 +192,13 @@ class _RealModeScreenState extends State<RealModeScreen>
                     NavigationDestination(
                       icon: const Icon(Icons.people_outline_rounded),
                       selectedIcon: const Icon(Icons.people_rounded),
-                      label: 'Kontakte${_ctrl.contactStore.contacts.isNotEmpty ? ' (${_ctrl.contactStore.contacts.length})' : ''}',
+                      label:
+                          'Kontakte${_ctrl.contactStore.contacts.isNotEmpty ? ' (${_ctrl.contactStore.contacts.length})' : ''}',
                     ),
-                    const NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings_rounded), label: 'Einstellungen'),
+                    const NavigationDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings_rounded),
+                        label: 'Einstellungen'),
                   ],
                 ),
               ),
@@ -175,7 +207,8 @@ class _RealModeScreenState extends State<RealModeScreen>
                   isLoading: _ctrl.isLoadingVerifier,
                   hasLoadError: _ctrl.screenSaverLoadError != null,
                   passwordController: _ctrl.screenSaverPasswordController,
-                  confirmationController: _ctrl.screenSaverConfirmationController,
+                  confirmationController:
+                      _ctrl.screenSaverConfirmationController,
                   isSaving: _ctrl.isSavingScreenSaver,
                   error: _ctrl.screenSaverError,
                   loadError: _ctrl.screenSaverLoadError,

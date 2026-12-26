@@ -316,7 +316,7 @@ void main() {
   // -------------------------------------------------------------------------
 
   testWidgets(
-      'Vault setup, password screensaver, real mode and fake pin decoy shred',
+      'Vault setup, password screensaver, real mode and fake pin decoy preserves vault',
       (tester) async {
     final controller = FakeVaultController();
     const privacyChannel = MethodChannel('shadowspeak/privacy');
@@ -349,17 +349,20 @@ void main() {
 
     await tester.pumpWidget(ShadowSpeakApp(controller: controller));
     await tester.pump(const Duration(milliseconds: 900));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
-    expect(find.text('Willkommen'), findsOneWidget);
+    expect(find.text('Dein privater Raum'), findsOneWidget);
     expect(find.byKey(const Key('onboarding-logo')), findsOneWidget);
 
     await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     await tester.tap(find.text('Los geht\'s'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
 
     expect(find.text('Tresor einrichten'), findsOneWidget);
 
@@ -475,6 +478,23 @@ void main() {
     await tester.tap(find.text('Chat').last);
     await tester.pumpAndSettle();
     expect(find.text('Dein sicherer Raum'), findsOneWidget);
+
+    // Neue Chat-Übersicht und vorbereiteter Gruppenchat.
+    expect(find.text('Unterhaltungen'), findsOneWidget);
+    expect(find.text('Gruppen'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Gruppennachrichten bleiben bis zur vollständigen MLS-Integration gesperrt.',
+      ),
+      findsOneWidget,
+      reason:
+          'Gruppennachrichten dürfen vor der MLS-Integration nicht verfügbar sein.',
+    );
+    expect(
+      find.textContaining('Noch keine verifizierten Kontakte'),
+      findsOneWidget,
+    );
+
     expect(find.byTooltip('Menü öffnen'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Menü öffnen'));

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../services/privacy_bridge.dart';
 import '../services/vault_bridge.dart';
 import '../theme/mystic_theme.dart';
 import 'decoy_mode_screen.dart';
@@ -182,7 +181,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Willkommen bei INK',
+                                'Willkommen bei Epoka',
                                 style: textTheme.titleLarge?.copyWith(
                                       color: onSurface,
                                       fontWeight: FontWeight.w700,
@@ -422,10 +421,9 @@ class _PinGateScreenState extends State<PinGateScreen>
         );
         await _refreshVaultState();
       } else if (mode == PinMode.decoy) {
-        await widget.controller.deleteScreenSaverVerifier();
-        await PrivacyBridge.deleteIdentitySeed();
         await _refreshVaultState();
         if (!mounted) return;
+
         await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => DecoyModeScreen(
@@ -433,10 +431,11 @@ class _PinGateScreenState extends State<PinGateScreen>
             ),
           ),
         );
+
         if (mounted) {
           setState(() {
             _infoBanner =
-                'Decoy-Modus ausgelöst – Vault wurde per Shredding entfernt.';
+                'Decoy-Modus geöffnet – der echte Vault bleibt unverändert.';
           });
         }
       } else {
@@ -547,7 +546,7 @@ class _PinGateScreenState extends State<PinGateScreen>
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'INK Messenger',
+                        'Epoka Messenger',
                         style: textTheme.headlineMedium?.copyWith(
                               fontSize: 32,
                               fontWeight: FontWeight.w600,

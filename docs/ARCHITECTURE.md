@@ -33,10 +33,10 @@ Implementierung heraus keine Chat-Frames entschluesseln.
 
 ### Native Plattformbruecke
 
-Android implementiert `FLAG_SECURE`, Clipboard-Cleanup und AES-GCM-
-Verschluesselung eines Identitaets-Seeds mit Android Keystore.
-iOS implementiert Clipboard-Cleanup, ein Hintergrund-Cover, Backup-
-Ausschluss fuer einen angegebenen Pfad und einen Keychain-Eintrag.
+Android implementiert unter anderem `FLAG_SECURE`, Clipboard-Cleanup
+und die Keystore-gestuetzte Verschluesselung des Identitaets-Seeds.
+iOS implementiert Clipboard-Cleanup, ein Hintergrund-Cover, einen
+Backup-Ausschluss fuer den angegebenen Pfad und einen Keychain-Eintrag.
 Fehler der Dart-Privacy-Bridge werden teilweise als No-op behandelt; die
 Anwendung kann den Erfolg jeder nativen Massnahme daher nicht verlaesslich
 anzeigen.
@@ -47,15 +47,20 @@ anzeigen.
 2. Der Relay gibt Kanal-ID und zufaelliges Join-Secret zurueck.
 3. Der Client kodiert beide Werte in ein Invite; dieses ist ein
    Bearer-Geheimnis.
-4. Teilnehmer verbinden sich ueber `GET /ws/:id`; das Join-Secret steht im
-   WebSocket-Subprotocol-Header.
-5. Der Client verschluesselt Frames lokal mit AEAD und sendet Binaerdaten.
-   Der Relay sendet Frames an die verbundenen Clients weiter.
-6. TTL oder manueller Close entfernt den Kanalzustand aus dem Prozess.
+4. Teilnehmer verbinden sich ueber `GET /ws/:id`. Das Relay-Join-Secret
+   wird im HTTP-Header `x-shadow-secret` uebermittelt; das WebSocket-
+   Subprotocol lautet `shadow-v1`.
+5. Der Flutter-Client richtet mit libsignal eine Signal-Sitzung ueber
+   Signal-PQXDH und Kyber-Prekeys ein. Verschluesselte Anwendungsdaten
+   werden als Signal-PreKey- beziehungsweise Whisper-Ciphertext uebertragen.
+6. Der Relay leitet binaere Frames weiter, ohne die Client-Nutzdaten
+   zu entschluesseln. TTL oder manueller Close entfernt den Kanalzustand.
 
-Die aktuelle Client-Sitzung leitet den Schluessel aus Join-Secret und
-Kanal-ID ab. Der separate Hybrid-KEM-Baustein im Core wird in diesem
-Datenfluss derzeit nicht ausgehandelt. Netzwerk-Metadaten bleiben sichtbar.
+Das Join-Secret ist ausschliesslich ein Bearer-Geheimnis fuer den
+Relay-Kanalzugriff und kein Schluessel zur Nachrichtenverschluesselung.
+Der separate X25519/ML-KEM-1024-Hybrid-KEM-Baustein im Rust-Core ist
+nicht das Handshake-Protokoll des Flutter-Live-Chats. Netzwerk- und
+Verbindungsmetadaten bleiben fuer den Relay und die Infrastruktur sichtbar.
 
 ## Datenhaltung
 

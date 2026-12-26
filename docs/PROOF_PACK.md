@@ -36,21 +36,22 @@ flutter test
 `crates/shadowspeak-core/src/tests.rs` enthaelt zusaetzliche Testfunktionen,
 ist derzeit aber nicht in `lib.rs` als Testmodul eingebunden und wird daher
 von `cargo test` nicht ausgefuehrt. Der Integrationstest prueft separat
-Vault-, AEAD- und Hybrid-Core-Pfade. Keiner dieser Rust-Tests beweist, dass
-der Flutter-Chat denselben Hybrid-Schluesselaustausch ausfuehrt.
+Vault-, AEAD- und Hybrid-Core-Pfade. Keiner dieser Rust-Tests prueft den Signal-PQXDH-Handshake des
+Flutter-Live-Chats oder beweist dessen Ende-zu-Ende-Sicherheit.
 
 ## Relay- und Integrationstests
 
 `tests-integration/tests/e2e_proofs.rs` enthaelt:
 
-- `e2e_hybrid_session_and_decoy_wipe`: Vault- und Hybrid-Core-Pfad,
+- `e2e_hybrid_session_and_decoy_preserves_vault`: Vault- und Hybrid-Core-Pfad,
   AEAD-Roundtrip, Key-Rotation und Fake-PIN-Pfad in einem Testprozess.
 - `e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry`: startet den
   Relay lokal, prueft Join-/Close-Secret-Ablehnung, Frame-Weiterleitung,
   TTL-Ablauf und erneute Ablehnung nach Ablauf.
 
-Der hybride Teil dieses Integrationstests nutzt direkt Rust-Core-Funktionen;
-er ist kein Test des produktiven Flutter-Invite-/Chat-Handshakes.
+Der Hybrid-KEM-Teil dieses Integrationstests nutzt direkt Rust-Core-
+Funktionen. Er testet nicht den produktiven Flutter-Invite-/Chat-Handshake,
+der separat libsignal mit Signal-PQXDH und Kyber-Prekeys verwendet.
 
 ## Flutter-Tests und Analyse
 
@@ -67,5 +68,6 @@ Testbedingungen bestanden wurden. Insbesondere belegt er nicht:
 - korrekte TLS- oder Serverkonfiguration in einer Bereitstellung,
 - Schutz vor Metadatenanalyse oder DoS,
 - sichere Datenvernichtung auf realen Speichermedien,
-- Authentisierung der Live-Chat-Peers,
-- Forward Secrecy oder Post-Quantum-Schutz des Live-Chats.
+- unabhaengige Verifikation der realen Identitaet einer Live-Chat-Gegenstelle,
+- Forward Secrecy oder Post-Compromise Security des Live-Chats,
+- eine unabhaengige kryptografische Bewertung des Signal-PQXDH-Pfads.

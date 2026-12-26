@@ -937,14 +937,14 @@ DynamicLibrary _openLibrary(String probeSymbol) {
     }
   } else {
     final candidates = <String>[
+      p.normalize(p.join(Directory.current.path,
+          "../target/debug/deps/libshadowspeak_core.dylib")),
       p.normalize(p.join(
-        Directory.current.path,
-        '../target/debug/libshadowspeak_core.dylib',
-      )),
+          Directory.current.path, "../target/debug/libshadowspeak_core.dylib")),
+      p.normalize(p.join(Directory.current.path,
+          "target/debug/deps/libshadowspeak_core.dylib")),
       p.normalize(p.join(
-        Directory.current.path,
-        'target/debug/libshadowspeak_core.dylib',
-      )),
+          Directory.current.path, "target/debug/libshadowspeak_core.dylib")),
     ];
     for (final path in candidates) {
       if (File(path).existsSync()) {
@@ -970,6 +970,7 @@ class EphemeralChannelSession {
   final String joinSecret;
   final int ttlSeconds;
   final Uri wsUri;
+  final String relayOrigin;
   final Uint8List? sessionKey;
   final Uint8List? hybridPublicBundle;
   final Uint8List? inviteSecret;
@@ -986,6 +987,7 @@ class EphemeralChannelSession {
     required this.joinSecret,
     required this.ttlSeconds,
     required this.wsUri,
+    required this.relayOrigin,
     this.sessionKey,
     this.hybridPublicBundle,
     this.inviteSecret,
@@ -1060,7 +1062,8 @@ class EphemeralChannelSession {
       throw StateError('Diese Einladung ist nicht mehr teilbar.');
     }
     return jsonEncode({
-      'v': 3,
+      'v': 4,
+      'relay_origin': relayOrigin,
       'channel_id': channelId,
       'join_secret': joinSecret,
       'ttl_seconds': ttlSeconds,
@@ -1087,11 +1090,17 @@ class EphemeralChannelSession {
     if (decodedValue is! Map) {
       throw const FormatException('Ungültiges Invite-Format.');
     }
-    if (decodedValue['v'] != 3) {
+    final inviteVersion = decodedValue['v'];
+    if (inviteVersion != 3 && inviteVersion != 4) {
       throw const FormatException(
         'Unbekannte oder ungültige Invite-Version.',
       );
     }
+
+    final inviteRelayOrigin = RelayClient.inviteRelayOrigin(
+      trimmed,
+      baseUrl: baseUrl,
+    );
 
     final channelId = decodedValue['channel_id'] is String
         ? (decodedValue['channel_id'] as String).trim()
@@ -1124,42 +1133,65 @@ class EphemeralChannelSession {
       throw const FormatException('Invite fehlen die Signal-Handshake-Daten.');
     }
 
-    final Uint8List publicBundle;
-    final Uint8List signalIdentity;
-    try {
-      publicBundle = base64Decode(bundleValue);
-      signalIdentity = _hexToBytes(identityValue);
-    } on FormatException {
-      throw const FormatException('Invite enthält ungültige Signal-Daten.');
-    }
-    if (publicBundle.isEmpty ||
-        publicBundle.length > _kSignalBundleMax ||
-        signalIdentity.length != _kSignalIdentityLen ||
-        !_constantTimeEqual(signalIdentity, expectedPeerIdentity)) {
-      publicBundle.fillRange(0, publicBundle.length, 0);
-      signalIdentity.fillRange(0, signalIdentity.length, 0);
-      throw const FormatException(
-        'Invite gehört nicht zur manuell verifizierten Signal-Identität.',
-      );
-    }
+    Uint8List? publicBundle;
+    Uint8List? signalIdentity;
+    final ownedPeerIdentity = Uint8List.fromList(expectedPeerIdentity);
+    SignalEndpoint? endpoint;
+    var ownershipTransferred = false;
 
-    final endpoint = SignalProtocol.create(identitySeed);
     try {
-      endpoint.initiate(publicBundle, expectedPeerIdentity);
-      return RelayClient(baseUrl: baseUrl).buildSession(
+      try {
+        publicBundle = base64Decode(bundleValue);
+        signalIdentity = _hexToBytes(identityValue);
+      } on FormatException {
+        throw const FormatException(
+          'Invite enthält ungültige Signal-Daten.',
+        );
+      }
+
+      final bundle = publicBundle;
+      final identity = signalIdentity;
+
+      if (bundle.isEmpty ||
+          bundle.length > _kSignalBundleMax ||
+          identity.length != _kSignalIdentityLen ||
+          !_constantTimeEqual(identity, ownedPeerIdentity)) {
+        throw const FormatException(
+          'Invite gehört nicht zur manuell verifizierten Signal-Identität.',
+        );
+      }
+
+      // Den temporären Decode-Puffer unmittelbar nach dem Vergleich löschen.
+      identity.fillRange(0, identity.length, 0);
+      signalIdentity = null;
+
+      endpoint = SignalProtocol.create(identitySeed);
+      endpoint.initiate(bundle, ownedPeerIdentity);
+
+      final session = RelayClient(baseUrl: baseUrl).buildSession(
+        relayOrigin: inviteRelayOrigin,
         channelId: channelId,
         joinSecret: joinSecret,
         ttlSeconds: ttl,
-        signalBundle: publicBundle,
-        expectedPeerIdentity: expectedPeerIdentity,
+        signalBundle: bundle,
+        expectedPeerIdentity: ownedPeerIdentity,
         signalEndpoint: endpoint,
         signalInvitationOwner: false,
       );
-    } catch (_) {
-      endpoint.dispose();
-      publicBundle.fillRange(0, publicBundle.length, 0);
-      signalIdentity.fillRange(0, signalIdentity.length, 0);
-      rethrow;
+
+      ownershipTransferred = true;
+      return session;
+    } finally {
+      signalIdentity?.fillRange(0, signalIdentity.length, 0);
+
+      if (!ownershipTransferred) {
+        try {
+          endpoint?.dispose();
+        } finally {
+          publicBundle?.fillRange(0, publicBundle.length, 0);
+          ownedPeerIdentity.fillRange(0, ownedPeerIdentity.length, 0);
+        }
+      }
     }
   }
 }
@@ -1219,7 +1251,6 @@ class EncryptedRelaySession {
       StreamController<DecodedRelayFrame>();
   final Set<String> _seenFrameDigests = {};
   final Set<String> _seenControlDigests = {};
-  final NonceDedupeCache _emittedFrameNonces = NonceDedupeCache(capacity: 512);
   final Set<DecodedRelayFrame> _pendingFrames = {};
   StreamSubscription<dynamic>? _channelSubscription;
   Completer<void>? _handshakeCompleter;
@@ -1238,26 +1269,34 @@ class EncryptedRelaySession {
   }) : _onClosed = onClosed {
     final websocket = ws;
     if (websocket != null) {
-      if (kDebugMode) { debugPrint('[EncryptedRelaySession] Abonniere WebSocket-Stream...'); }
-      if (kDebugMode) { debugPrint(
-          '[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...'); }
+      if (kDebugMode) {
+        debugPrint('[EncryptedRelaySession] Abonniere WebSocket-Stream...');
+      }
+      if (kDebugMode) {
+        debugPrint(
+            '[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
+      }
       _channelSubscription = websocket
           .asyncMap<void>((event) => _handleIncomingEvent(event))
           .listen(
         (_) {},
         onError: (Object error, StackTrace stackTrace) {
-          if (kDebugMode) { debugPrint('[EncryptedRelaySession] onError: <redacted>'); }
+          if (kDebugMode) {
+            debugPrint('[EncryptedRelaySession] onError: <redacted>');
+          }
           _incomingController.addError(error, stackTrace);
           _failHandshake(error, stackTrace);
         },
         onDone: () {
-          if (kDebugMode) { debugPrint(
-            '[EncryptedRelaySession] onDone: Verbindung geschlossen '
-            '(ready=$_ready, closed=$_closed, '
-            'readyState=${websocket.readyState}, '
-            'closeCode=${websocket.closeCode}, '
-            'closeReason=${websocket.closeReason})',
-          ); }
+          if (kDebugMode) {
+            debugPrint(
+              '[EncryptedRelaySession] onDone: Verbindung geschlossen '
+              '(ready=$_ready, closed=$_closed, '
+              'readyState=${websocket.readyState}, '
+              'closeCode=${websocket.closeCode}, '
+              'closeReason=${websocket.closeReason})',
+            );
+          }
 
           _remoteClosed = true;
 
@@ -1478,11 +1517,13 @@ class EncryptedRelaySession {
         session.signalInvitationOwner != (expectedType == 'guest-proof');
     final idMatch = _matchesHandshakeId(handshakeId);
     if (_ready || ownerMismatch || !idMatch) {
-      if (kDebugMode) { debugPrint(
-        '[Handshake] Proof-Mismatch: channel=${session.channelId} '
-        'expected=<redacted>xpectedType owner=${session.signalInvitationOwner} '
-        'ready=$_ready idMatch=$idMatch rxId=${_hex(handshakeId)}',
-      ); }
+      if (kDebugMode) {
+        debugPrint(
+          '[Handshake] Proof-Mismatch: channel=${session.channelId} '
+          'expected=<redacted>xpectedType owner=${session.signalInvitationOwner} '
+          'ready=$_ready idMatch=$idMatch rxId=${_hex(handshakeId)}',
+        );
+      }
       throw StateError('PQXDH-Bestätigung passt nicht zur Sitzung.');
     }
     final endpoint = session.signalEndpoint;
@@ -1560,8 +1601,10 @@ class EncryptedRelaySession {
   }
 
   void _sendControl(int type, Uint8List handshakeId, Uint8List payload) {
-    if (kDebugMode) { debugPrint(
-        '[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed');
+    }
     if (handshakeId.length != 16 ||
         type < _initControl ||
         type > _finalProofControl ||
@@ -1618,8 +1661,10 @@ class EncryptedRelaySession {
   }
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
-    if (kDebugMode) { debugPrint(
-        '[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
+    }
     if (!_ready || _closed || _remoteClosed) {
       throw StateError(
         'Nachrichten erst nach bestätigtem Signal-Handshake senden.',
@@ -1674,11 +1719,6 @@ class EncryptedRelaySession {
         frame.dispose();
         return;
       }
-      final nonceKey = base64UrlEncode(frame.nonce);
-      if (!_emittedFrameNonces.markIfNew(nonceKey)) {
-        frame.dispose();
-        return;
-      }
       _incomingController.add(frame);
     } catch (_) {
       frame.dispose();
@@ -1727,10 +1767,12 @@ class EncryptedRelaySession {
         result.peerIdentity.fillRange(0, result.peerIdentity.length, 0);
       }
     } catch (error, stackTrace) {
-      if (kDebugMode) { debugPrint(
-        '[EncryptedRelaySession] Decrypt-Fehler auf channel=${session.channelId} '
-        '(ready=$_ready, closed=$_closed, cipherLen=${ciphertext.length}): <redacted>',
-      ); }
+      if (kDebugMode) {
+        debugPrint(
+          '[EncryptedRelaySession] Decrypt-Fehler auf channel=${session.channelId} '
+          '(ready=$_ready, closed=$_closed, cipherLen=${ciphertext.length}): <redacted>',
+        );
+      }
       final isIdentityMismatch = error is StateError &&
           error.message == 'Signal-Gegenstelle ist nicht verifiziert.';
       if (!_incomingController.isClosed) {
@@ -1772,8 +1814,10 @@ class EncryptedRelaySession {
   }
 
   Future<void> _closeInternal() async {
-    if (kDebugMode) { debugPrint(
-        '[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
+    }
     if (_cleanupComplete) return;
     _closed = true;
     _ready = false;
@@ -1799,7 +1843,9 @@ class EncryptedRelaySession {
           try {
             _onClosed?.call();
           } catch (error) {
-            if (kDebugMode) { debugPrint('[EncryptedRelaySession] onClosed-Fehler: <redacted>'); }
+            if (kDebugMode) {
+              debugPrint('[EncryptedRelaySession] onClosed-Fehler: <redacted>');
+            }
           }
           if (!_incomingController.isClosed) {
             unawaited(_incomingController.close());
@@ -1893,6 +1939,35 @@ class RelayClient {
     return uri.origin;
   }
 
+  /// Validiert einen Relay-Ursprung zentral.
+  /// HTTP ist ausschließlich für lokale Debug-Relays zulässig.
+  static String _validateRelayOrigin(String value) {
+    final origin = _normalizeBaseUrl(value);
+    if (origin.isEmpty) {
+      throw const FormatException('Relay-Ursprung fehlt.');
+    }
+
+    final uri = Uri.parse(origin);
+    if (uri.scheme == 'https') return origin;
+
+    final host = uri.host.toLowerCase();
+    const localDebugHosts = {
+      'localhost',
+      '127.0.0.1',
+      '::1',
+      '10.0.2.2',
+    };
+
+    if (uri.scheme == 'http' && kDebugMode && localDebugHosts.contains(host)) {
+      return origin;
+    }
+
+    throw const FormatException(
+      'Unsicherer Relay-Ursprung: HTTPS ist erforderlich. '
+      'HTTP ist nur für lokale Debug-Relays erlaubt.',
+    );
+  }
+
   void _ensureRelayConfigured() {
     if (baseUrl.isEmpty) {
       throw StateError(
@@ -1900,12 +1975,11 @@ class RelayClient {
         '--dart-define=SHADOWSPEAK_RELAY_URL=https://relay.example.org.',
       );
     }
-    if (kReleaseMode && !baseUrl.startsWith('https://')) {
-      throw StateError('Release-Builds duerfen nur HTTPS-Relays verwenden.');
-    }
+    _validateRelayOrigin(baseUrl);
   }
 
   EphemeralChannelSession buildSession({
+    String? relayOrigin,
     required String channelId,
     required String joinSecret,
     required int ttlSeconds,
@@ -1914,7 +1988,9 @@ class RelayClient {
     required SignalEndpoint signalEndpoint,
     required bool signalInvitationOwner,
   }) {
-    _ensureRelayConfigured();
+    if (relayOrigin == null) {
+      _ensureRelayConfigured();
+    }
     if (channelId.isEmpty ||
         channelId.length > _kMaxChannelIdLen ||
         channelId.contains('\u0000') ||
@@ -1928,17 +2004,9 @@ class RelayClient {
         expectedPeerIdentity.length != _kSignalIdentityLen) {
       throw ArgumentError('Ungültige Daten für Relay-Sitzung.');
     }
-    final parsedBase = Uri.parse(baseUrl);
-    final isLoopback = const {'127.0.0.1', 'localhost', '10.0.2.2', '::1'}
-        .contains(parsedBase.host.toLowerCase());
-    final wsScheme = switch (parsedBase.scheme.toLowerCase()) {
-      'https' || 'wss' => 'wss',
-      'http' || 'ws' when isLoopback => 'ws',
-      'http' ||
-      'ws' =>
-        throw StateError('Unsicheres Relay-Schema ohne TLS: $baseUrl'),
-      _ => throw ArgumentError('Ungültiges Relay-Schema: ${parsedBase.scheme}'),
-    };
+    final selectedOrigin = _validateRelayOrigin(relayOrigin ?? baseUrl);
+    final parsedBase = Uri.parse(selectedOrigin);
+    final wsScheme = parsedBase.scheme == 'https' ? 'wss' : 'ws';
     final wsBase = parsedBase
         .replace(scheme: wsScheme)
         .toString()
@@ -1949,6 +2017,7 @@ class RelayClient {
       joinSecret: joinSecret,
       ttlSeconds: ttlSeconds,
       wsUri: uri,
+      relayOrigin: selectedOrigin,
       signalBundle: signalBundle,
       expectedPeerIdentity: expectedPeerIdentity,
       signalEndpoint: signalEndpoint,
@@ -1962,6 +2031,7 @@ class RelayClient {
     required Uint8List expectedPeerIdentity,
   }) async {
     _ensureRelayConfigured();
+
     if (ttlSeconds < 5 || ttlSeconds > 3600) {
       throw ArgumentError('TTL muss zwischen 5 und 3600 Sekunden liegen.');
     }
@@ -1970,21 +2040,30 @@ class RelayClient {
         'Erforderlich ist eine verifizierte Signal-Identität.',
       );
     }
-    final endpoint = SignalProtocol.create(identitySeed);
+
+    // Die Session erhält ausschließlich eine eigene Kopie.
+    final ownedPeerIdentity = Uint8List.fromList(expectedPeerIdentity);
+    SignalEndpoint? endpoint;
+    var ownershipTransferred = false;
+
     try {
-      endpoint.pinPeerIdentity(expectedPeerIdentity);
+      final createdEndpoint = SignalProtocol.create(identitySeed);
+      endpoint = createdEndpoint;
+      createdEndpoint.pinPeerIdentity(ownedPeerIdentity);
+
       final now = DateTime.now().toUtc();
       final candidates = endpointPool.origins.isNotEmpty
           ? endpointPool.orderedCandidates(now)
           : [baseUrl];
 
       http.Response? resp;
+      String? successfulOrigin;
       Object? lastTransportError;
-      for (final origin in candidates) {
-        if (kReleaseMode && !origin.startsWith('https://')) {
-          throw StateError('Release-Builds duerfen nur HTTPS-Relays verwenden.');
-        }
+
+      for (final candidate in candidates) {
+        final origin = _validateRelayOrigin(candidate);
         final uri = Uri.parse('$origin/channels');
+
         try {
           final client = _httpClient;
           final attempt = await (client != null
@@ -2009,6 +2088,7 @@ class RelayClient {
           }
 
           resp = attempt;
+          successfulOrigin = origin;
           endpointPool.recordSuccess(origin);
           break;
         } on TimeoutException catch (e) {
@@ -2037,10 +2117,12 @@ class RelayClient {
           'Kanal konnte nicht erstellt werden (HTTP ${resp.statusCode}): $snippet',
         );
       }
+
       final decoded = jsonDecode(resp.body);
       if (decoded is! Map) {
         throw const FormatException('Ungültige Antwort beim Kanal-Aufbau.');
       }
+
       final channelId = decoded['channel_id'] is String
           ? (decoded['channel_id'] as String).trim()
           : '';
@@ -2049,6 +2131,7 @@ class RelayClient {
           : '';
       final ttlValue = decoded['ttl_seconds'];
       final ttl = ttlValue is num ? ttlValue.toInt() : ttlSeconds;
+
       if (channelId.isEmpty ||
           channelId.length > _kMaxChannelIdLen ||
           joinSecret.isEmpty ||
@@ -2059,18 +2142,70 @@ class RelayClient {
         );
       }
 
-      return buildSession(
+      final session = buildSession(
+        relayOrigin: successfulOrigin ?? baseUrl,
         channelId: channelId,
         joinSecret: joinSecret,
         ttlSeconds: ttl,
-        signalBundle: endpoint.bundle,
-        expectedPeerIdentity: expectedPeerIdentity,
-        signalEndpoint: endpoint,
+        signalBundle: createdEndpoint.bundle,
+        expectedPeerIdentity: ownedPeerIdentity,
+        signalEndpoint: createdEndpoint,
         signalInvitationOwner: true,
       );
-    } catch (_) {
-      endpoint.dispose();
-      rethrow;
+
+      // Ab hier besitzt die Session Endpoint und Identitätskopie.
+      ownershipTransferred = true;
+      return session;
+    } finally {
+      if (!ownershipTransferred) {
+        try {
+          endpoint?.dispose();
+        } finally {
+          ownedPeerIdentity.fillRange(
+            0,
+            ownedPeerIdentity.length,
+            0,
+          );
+        }
+      }
+    }
+  }
+
+  /// Liest und validiert den Relay-Ursprung einer Einladung, ohne
+  /// eine Signal-Sitzung anzulegen oder eine Netzwerkverbindung zu öffnen.
+  static String inviteRelayOrigin(
+    String rawPayload, {
+    required String baseUrl,
+  }) {
+    final trimmed = rawPayload.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('Invite-Payload darf nicht leer sein.');
+    }
+
+    final dynamic decodedValue = jsonDecode(trimmed);
+    if (decodedValue is! Map) {
+      throw const FormatException('Ungültiges Invite-Format.');
+    }
+
+    final inviteVersion = decodedValue['v'];
+    if (inviteVersion != 3 && inviteVersion != 4) {
+      throw const FormatException(
+        'Unbekannte oder ungültige Invite-Version.',
+      );
+    }
+
+    try {
+      final origin = inviteVersion == 4
+          ? (decodedValue['relay_origin'] is String
+              ? decodedValue['relay_origin'] as String
+              : '')
+          : baseUrl;
+
+      return _validateRelayOrigin(origin);
+    } on Object {
+      throw const FormatException(
+        'Invite enthält einen ungültigen Relay-Ursprung.',
+      );
     }
   }
 
@@ -2079,7 +2214,6 @@ class RelayClient {
     required String identitySeed,
     required Uint8List expectedPeerIdentity,
   }) {
-    _ensureRelayConfigured();
     return EphemeralChannelSession.fromInvitePayload(
       invitePayload,
       baseUrl: baseUrl,
@@ -2093,13 +2227,12 @@ class RelayClient {
   }
 
   Future<void> closeChannel(String channelId) async {
-    _ensureRelayConfigured();
     final session = _activeSessions[channelId];
     if (session == null) {
       throw StateError('Kanal besitzt kein verifiziertes Join-Secret.');
     }
     final uri = Uri.parse(
-      '$baseUrl/channels/${Uri.encodeComponent(channelId)}/close',
+      '${session.relayOrigin}/channels/${Uri.encodeComponent(channelId)}/close',
     );
     final resp = await http.post(
       uri,
@@ -2118,8 +2251,10 @@ class RelayClient {
 
   Future<EncryptedRelaySession> openEncryptedSession(
       EphemeralChannelSession session) async {
-    if (kDebugMode) { debugPrint(
-        '[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
+    }
     final ws = await WebSocket.connect(
       session.wsUri.toString(),
       headers: {
@@ -2130,8 +2265,10 @@ class RelayClient {
     );
     _activeSessions[session.channelId] = session;
     ws.pingInterval = const Duration(seconds: 15);
-    if (kDebugMode) { debugPrint(
-        '[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}'); }
+    if (kDebugMode) {
+      debugPrint(
+          '[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
+    }
     return EncryptedRelaySession(
       session: session,
       ws: ws,

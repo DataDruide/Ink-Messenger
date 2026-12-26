@@ -14,7 +14,8 @@ enum FetchMode {
 class MailboxPadding {
   static const int version = 1;
   static const int flagDummy = 0x01;
-  static const int headerBytes = 6; // version (1B) + flags (1B) + payload_len (4B BE)
+  static const int headerBytes =
+      6; // version (1B) + flags (1B) + payload_len (4B BE)
 
   static const int bucketSmall = 1024;
   static const int bucketMedium = 4096;
@@ -80,7 +81,8 @@ class MailboxPadding {
         'Ungültige payload_len ($payloadLen) für Frame-Größe (${frame.length}).',
       );
     }
-    return Uint8List.fromList(frame.sublist(headerBytes, headerBytes + payloadLen));
+    return Uint8List.fromList(
+        frame.sublist(headerBytes, headerBytes + payloadLen));
   }
 }
 
@@ -181,7 +183,8 @@ class WakeOnlyFetchStrategy implements MailboxFetcher {
     if (_disposed) return;
     final capMs = (maxJitter ?? defaultMaxJitter).inMilliseconds;
     if (capMs > 0) {
-      await Future<void>.delayed(Duration(milliseconds: _random.nextInt(capMs + 1)));
+      await Future<void>.delayed(
+          Duration(milliseconds: _random.nextInt(capMs + 1)));
     }
     if (_disposed) return;
     final query = MailboxBucketQuery(
@@ -232,8 +235,9 @@ class ErebosPollFetchStrategy implements MailboxFetcher {
 
   void _scheduleNext(Duration base) {
     if (_disposed) return;
-    final jitterMs =
-        jitterWindow.inMilliseconds > 0 ? _random.nextInt(jitterWindow.inMilliseconds + 1) : 0;
+    final jitterMs = jitterWindow.inMilliseconds > 0
+        ? _random.nextInt(jitterWindow.inMilliseconds + 1)
+        : 0;
     _timer = Timer(base + Duration(milliseconds: jitterMs), () async {
       _timer = null;
       if (_disposed) return;

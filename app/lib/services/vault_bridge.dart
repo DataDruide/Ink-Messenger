@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'privacy_bridge.dart';
+import 'panic_wipe_sequence.dart';
 
 void _vaultLog(String message, {Object? error, StackTrace? stackTrace}) {
   if (kDebugMode) {
@@ -176,7 +177,154 @@ typedef _VaultRekeyDart = int Function(
 typedef _VaultCryptoShredNative = Int32 Function(Pointer<Utf8> baseDir);
 typedef _VaultCryptoShredDart = int Function(Pointer<Utf8> baseDir);
 
-class VaultBridge implements VaultController {
+enum VaultV3Status {
+  absent,
+  available,
+  corruptOrUnreadable,
+}
+
+enum VaultV3DataDomain {
+  contacts(1),
+  groups(2);
+
+  const VaultV3DataDomain(this.ffiValue);
+
+  final int ffiValue;
+}
+
+enum VaultV3InitResult {
+  created,
+  alreadyExists,
+}
+
+enum VaultV3UnlockStatus {
+  unlocked,
+  decoyTriggered,
+}
+
+class VaultV3Session {
+  final Uint8List _handle;
+  bool _closed = false;
+
+  VaultV3Session._(this._handle);
+
+  bool get isClosed => _closed;
+
+  void _invalidateLocalHandle() {
+    _handle.fillRange(0, _handle.length, 0);
+    _closed = true;
+  }
+}
+
+class VaultV3UnlockResult {
+  final VaultV3UnlockStatus status;
+  final VaultV3Session? session;
+
+  const VaultV3UnlockResult._(this.status, this.session);
+
+  factory VaultV3UnlockResult.unlocked(VaultV3Session session) =>
+      VaultV3UnlockResult._(VaultV3UnlockStatus.unlocked, session);
+
+  const VaultV3UnlockResult.decoy()
+      : this._(VaultV3UnlockStatus.decoyTriggered, null);
+}
+
+typedef _V3VaultInitNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> realPin,
+  Pointer<Utf8> decoyPin,
+  Pointer<Uint8> payload,
+  Uint32 payloadLen,
+);
+typedef _V3VaultInitDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> realPin,
+  Pointer<Utf8> decoyPin,
+  Pointer<Uint8> payload,
+  int payloadLen,
+);
+
+typedef _V3VaultUnlockNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> handleOutput,
+  Uint32 handleCapacity,
+);
+typedef _V3VaultUnlockDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> handleOutput,
+  int handleCapacity,
+);
+
+typedef _V3VaultStatusNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _V3VaultStatusDart = int Function(Pointer<Utf8> baseDir);
+
+typedef _V3SessionReadPayloadNative = Int32 Function(
+  Pointer<Uint8> handle,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+typedef _V3SessionReadPayloadDart = int Function(
+  Pointer<Uint8> handle,
+  Pointer<Uint8> output,
+  int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _V3SessionEncryptNative = Int32 Function(
+  Pointer<Uint8> handle,
+  Uint32 domain,
+  Pointer<Uint8> plaintext,
+  Uint32 plaintextLen,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+typedef _V3SessionEncryptDart = int Function(
+  Pointer<Uint8> handle,
+  int domain,
+  Pointer<Uint8> plaintext,
+  int plaintextLen,
+  Pointer<Uint8> output,
+  int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _V3SessionDecryptNative = Int32 Function(
+  Pointer<Uint8> handle,
+  Uint32 domain,
+  Pointer<Uint8> encrypted,
+  Uint32 encryptedLen,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+typedef _V3SessionDecryptDart = int Function(
+  Pointer<Uint8> handle,
+  int domain,
+  Pointer<Uint8> encrypted,
+  int encryptedLen,
+  Pointer<Uint8> output,
+  int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _V3SessionCloseNative = Int32 Function(Pointer<Uint8> handle);
+typedef _V3SessionCloseDart = int Function(Pointer<Uint8> handle);
+
+typedef _V3InvalidateNative = Int32 Function();
+typedef _V3InvalidateDart = int Function();
+typedef _V3VaultRemoveNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _V3VaultRemoveDart = int Function(Pointer<Utf8> baseDir);
+
+abstract interface class VaultV3LifecycleController {
+  Future<void> invalidateV3Sessions();
+  Future<void> removeV3Vault();
+}
+
+class VaultBridge implements VaultController, VaultV3LifecycleController {
   @override
   Future<String?> exportEncryptedBackup({
     required String passphrase,
@@ -238,6 +386,9 @@ class VaultBridge implements VaultController {
   }
 
   final String? customVaultDir;
+  static final Set<VaultV3Session> _activeV3Sessions = <VaultV3Session>{};
+  static bool _v3LifecycleBlocked = false;
+  static int _v3LifecycleGeneration = 0;
   DynamicLibrary? _lib;
   late final _VaultInitDart _initVault;
   late final _VaultUnlockDart _unlockVault;
@@ -249,6 +400,121 @@ class VaultBridge implements VaultController {
   late final _ScreenSaverPasswordVerifyDart _verifyScreenSaverPassword;
 
   VaultBridge({this.customVaultDir});
+
+  void _ensureV3LifecycleOpen() {
+    if (_v3LifecycleBlocked) {
+      throw StateError('V3-Vault-Lifecycle ist dauerhaft gesperrt.');
+    }
+  }
+
+  _V3VaultInitDart? _tryLookupV3VaultInit() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3VaultInitNative, _V3VaultInitDart>(
+        'shadowspeak_v3_vault_init',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3VaultUnlockDart? _tryLookupV3VaultUnlock() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3VaultUnlockNative, _V3VaultUnlockDart>(
+        'shadowspeak_v3_vault_unlock',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3VaultStatusDart? _tryLookupV3VaultStatus() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3VaultStatusNative, _V3VaultStatusDart>(
+        'shadowspeak_v3_vault_status',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3SessionReadPayloadDart? _tryLookupV3ReadPayload() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3SessionReadPayloadNative,
+          _V3SessionReadPayloadDart>(
+        'shadowspeak_v3_session_read_payload',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3SessionEncryptDart? _tryLookupV3Encrypt() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3SessionEncryptNative, _V3SessionEncryptDart>(
+        'shadowspeak_v3_session_encrypt',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3SessionDecryptDart? _tryLookupV3Decrypt() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3SessionDecryptNative, _V3SessionDecryptDart>(
+        'shadowspeak_v3_session_decrypt',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3SessionCloseDart? _tryLookupV3SessionClose() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3SessionCloseNative, _V3SessionCloseDart>(
+        'shadowspeak_v3_session_close',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3InvalidateDart? _tryLookupV3Invalidate() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3InvalidateNative, _V3InvalidateDart>(
+        'shadowspeak_v3_sessions_invalidate_all',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3VaultRemoveDart? _tryLookupV3VaultRemove() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3VaultRemoveNative, _V3VaultRemoveDart>(
+        'shadowspeak_v3_vault_remove',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   DynamicLibrary _openLibrary() {
     if (_lib != null) return _lib!;
@@ -632,46 +898,447 @@ class VaultBridge implements VaultController {
   Future<void> deleteScreenSaverVerifier() =>
       PrivacyBridge.deleteScreenSaverVerifier();
 
+  Future<void> _deleteProfileAlias() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final aliasFile = File(p.join(supportDir.path, 'profile_alias.txt'));
+
+    if (await aliasFile.exists()) {
+      await aliasFile.delete();
+    }
+  }
+
+  static const int _maxV3DataBytes = 16 * 1024 * 1024;
+  static const int _v3HandleBytes = 16;
+
+  void _zeroNativePin(Pointer<Utf8> pointer, String pin) {
+    final length = utf8.encode(pin).length + 1;
+    pointer.cast<Uint8>().asTypedList(length).fillRange(0, length, 0);
+  }
+
+  Future<String> _v3BaseDir() async => customVaultDir ?? await _vaultDir();
+
+  Future<VaultV3InitResult> initV3Vault({
+    required String realPin,
+    required String decoyPin,
+    required Uint8List payload,
+  }) async {
+    if (realPin.isEmpty ||
+        decoyPin.isEmpty ||
+        realPin == decoyPin ||
+        realPin.contains('\u0000') ||
+        decoyPin.contains('\u0000')) {
+      throw ArgumentError('Ungültige oder identische V3-PINs.');
+    }
+    if (payload.length > _maxV3DataBytes) {
+      throw ArgumentError('V3-Payload überschreitet 16 MiB.');
+    }
+
+    _openLibrary();
+    final init = _tryLookupV3VaultInit();
+    if (init == null) {
+      throw StateError('Native V3-Init-Funktion fehlt.');
+    }
+
+    final dir = await _v3BaseDir();
+    final dirPtr = dir.toNativeUtf8(allocator: calloc);
+    final realPtr = realPin.toNativeUtf8(allocator: calloc);
+    final decoyPtr = decoyPin.toNativeUtf8(allocator: calloc);
+    final payloadPtr = calloc<Uint8>(payload.isEmpty ? 1 : payload.length);
+
+    try {
+      if (payload.isNotEmpty) {
+        payloadPtr.asTypedList(payload.length).setAll(0, payload);
+      }
+
+      final result = init(
+        dirPtr,
+        realPtr,
+        decoyPtr,
+        payloadPtr,
+        payload.length,
+      );
+
+      if (result == 1) return VaultV3InitResult.created;
+      if (result == 2) return VaultV3InitResult.alreadyExists;
+      throw StateError('V3-Vault konnte nicht erstellt werden.');
+    } finally {
+      _zeroNativePin(realPtr, realPin);
+      _zeroNativePin(decoyPtr, decoyPin);
+      payloadPtr
+          .asTypedList(payload.isEmpty ? 1 : payload.length)
+          .fillRange(0, payload.isEmpty ? 1 : payload.length, 0);
+      calloc
+        ..free(dirPtr)
+        ..free(realPtr)
+        ..free(decoyPtr)
+        ..free(payloadPtr);
+    }
+  }
+
+  Future<VaultV3Status> v3VaultStatus() async {
+    _openLibrary();
+    final statusFn = _tryLookupV3VaultStatus();
+    if (statusFn == null) {
+      throw StateError('Native V3-Statusfunktion fehlt.');
+    }
+
+    final dir = await _v3BaseDir();
+    final dirPtr = dir.toNativeUtf8(allocator: calloc);
+    try {
+      switch (statusFn(dirPtr)) {
+        case 0:
+          return VaultV3Status.absent;
+        case 1:
+          return VaultV3Status.available;
+        default:
+          return VaultV3Status.corruptOrUnreadable;
+      }
+    } finally {
+      calloc.free(dirPtr);
+    }
+  }
+
+  Future<VaultV3UnlockResult> unlockV3Vault(String pin) async {
+    _ensureV3LifecycleOpen();
+    final lifecycleGeneration = _v3LifecycleGeneration;
+    if (pin.isEmpty || pin.contains('\u0000')) {
+      throw ArgumentError('Ungültige V3-PIN.');
+    }
+
+    _openLibrary();
+    final unlock = _tryLookupV3VaultUnlock();
+    if (unlock == null) {
+      throw StateError('Native V3-Unlock-Funktion fehlt.');
+    }
+
+    final dir = await _v3BaseDir();
+    if (_v3LifecycleBlocked || lifecycleGeneration != _v3LifecycleGeneration) {
+      throw StateError('V3-Unlock durch Lifecycle-Änderung abgebrochen.');
+    }
+    final dirPtr = dir.toNativeUtf8(allocator: calloc);
+    final pinPtr = pin.toNativeUtf8(allocator: calloc);
+    final handlePtr = calloc<Uint8>(_v3HandleBytes);
+
+    try {
+      final result = unlock(
+        dirPtr,
+        pinPtr,
+        handlePtr,
+        _v3HandleBytes,
+      );
+
+      if (result == 1) {
+        final handle = Uint8List.fromList(
+          handlePtr.asTypedList(_v3HandleBytes),
+        );
+        if (handle.every((byte) => byte == 0)) {
+          throw StateError('V3-Unlock lieferte einen ungültigen Handle.');
+        }
+        final session = VaultV3Session._(handle);
+        _activeV3Sessions.add(session);
+        return VaultV3UnlockResult.unlocked(session);
+      }
+
+      if (result == 2) {
+        return const VaultV3UnlockResult.decoy();
+      }
+
+      throw StateError('V3-Unlock fehlgeschlagen.');
+    } finally {
+      _zeroNativePin(pinPtr, pin);
+      handlePtr.asTypedList(_v3HandleBytes).fillRange(0, _v3HandleBytes, 0);
+      calloc
+        ..free(dirPtr)
+        ..free(pinPtr)
+        ..free(handlePtr);
+    }
+  }
+
+  Pointer<Uint8> _copyV3SessionHandle(VaultV3Session session) {
+    _ensureV3LifecycleOpen();
+    if (session.isClosed || !_activeV3Sessions.contains(session)) {
+      throw StateError('V3-Session ist geschlossen oder nicht aktiv.');
+    }
+
+    if (session._handle.length != _v3HandleBytes ||
+        session._handle.every((byte) => byte == 0)) {
+      throw StateError('V3-Session-Handle ist ungültig.');
+    }
+
+    final pointer = calloc<Uint8>(_v3HandleBytes);
+    pointer.asTypedList(_v3HandleBytes).setAll(0, session._handle);
+    return pointer;
+  }
+
+  void _zeroAndFreeBytes(Pointer<Uint8> pointer, int length) {
+    pointer.asTypedList(length).fillRange(0, length, 0);
+    calloc.free(pointer);
+  }
+
+  Future<Uint8List> readV3Payload(VaultV3Session session) async {
+    _openLibrary();
+    final read = _tryLookupV3ReadPayload();
+    if (read == null) {
+      throw StateError('Native V3-Payload-Lesefunktion fehlt.');
+    }
+
+    final handlePtr = _copyV3SessionHandle(session);
+    final output = calloc<Uint8>(_maxV3DataBytes);
+    final outputLen = calloc<Uint32>();
+
+    try {
+      final result = read(
+        handlePtr,
+        output,
+        _maxV3DataBytes,
+        outputLen,
+      );
+
+      if (result == -1) {
+        throw StateError('V3-Payload-Ausgabepuffer ist zu klein.');
+      }
+      if (result != 1) {
+        throw StateError('V3-Payload konnte nicht gelesen werden.');
+      }
+
+      final length = outputLen.value;
+      if (length > _maxV3DataBytes) {
+        throw StateError('Native V3-Payload-Länge ist ungültig.');
+      }
+
+      return Uint8List.fromList(output.asTypedList(length));
+    } finally {
+      _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      _zeroAndFreeBytes(output, _maxV3DataBytes);
+      outputLen.value = 0;
+      calloc.free(outputLen);
+    }
+  }
+
+  Future<Uint8List> encryptV3Data(
+    VaultV3Session session,
+    VaultV3DataDomain domain,
+    Uint8List plaintext,
+  ) async {
+    if (plaintext.length > _maxV3DataBytes) {
+      throw ArgumentError('V3-Klartext überschreitet 16 MiB.');
+    }
+
+    _openLibrary();
+    final encrypt = _tryLookupV3Encrypt();
+    if (encrypt == null) {
+      throw StateError('Native V3-Verschlüsselungsfunktion fehlt.');
+    }
+
+    final handlePtr = _copyV3SessionHandle(session);
+    final inputLength = plaintext.isEmpty ? 1 : plaintext.length;
+    final outputCapacity = plaintext.length + 28;
+    final input = calloc<Uint8>(inputLength);
+    final output = calloc<Uint8>(outputCapacity);
+    final outputLen = calloc<Uint32>();
+
+    try {
+      if (plaintext.isNotEmpty) {
+        input.asTypedList(plaintext.length).setAll(0, plaintext);
+      }
+
+      final result = encrypt(
+        handlePtr,
+        domain.ffiValue,
+        input,
+        plaintext.length,
+        output,
+        outputCapacity,
+        outputLen,
+      );
+
+      if (result == -1) {
+        throw StateError('V3-Verschlüsselungspuffer ist zu klein.');
+      }
+      if (result != 1) {
+        throw StateError('V3-Daten konnten nicht verschlüsselt werden.');
+      }
+
+      final length = outputLen.value;
+      if (length > outputCapacity) {
+        throw StateError('Native V3-Ausgabelänge ist ungültig.');
+      }
+
+      return Uint8List.fromList(output.asTypedList(length));
+    } finally {
+      _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      _zeroAndFreeBytes(input, inputLength);
+      _zeroAndFreeBytes(output, outputCapacity);
+      outputLen.value = 0;
+      calloc.free(outputLen);
+    }
+  }
+
+  Future<Uint8List> decryptV3Data(
+    VaultV3Session session,
+    VaultV3DataDomain domain,
+    Uint8List encrypted,
+  ) async {
+    if (encrypted.length < 28 || encrypted.length > _maxV3DataBytes + 28) {
+      throw ArgumentError('Ungültige V3-Chiffrat-Länge.');
+    }
+
+    _openLibrary();
+    final decrypt = _tryLookupV3Decrypt();
+    if (decrypt == null) {
+      throw StateError('Native V3-Entschlüsselungsfunktion fehlt.');
+    }
+
+    final handlePtr = _copyV3SessionHandle(session);
+    final outputCapacity = encrypted.length - 28;
+    final input = calloc<Uint8>(encrypted.length);
+    final output = calloc<Uint8>(
+      outputCapacity == 0 ? 1 : outputCapacity,
+    );
+    final outputLen = calloc<Uint32>();
+
+    try {
+      input.asTypedList(encrypted.length).setAll(0, encrypted);
+
+      final result = decrypt(
+        handlePtr,
+        domain.ffiValue,
+        input,
+        encrypted.length,
+        output,
+        outputCapacity,
+        outputLen,
+      );
+
+      if (result == -1) {
+        throw StateError('V3-Entschlüsselungspuffer ist zu klein.');
+      }
+      if (result != 1) {
+        throw StateError(
+          'V3-Daten konnten nicht entschlüsselt werden.',
+        );
+      }
+
+      final length = outputLen.value;
+      if (length > outputCapacity) {
+        throw StateError('Native V3-Ausgabelänge ist ungültig.');
+      }
+
+      return Uint8List.fromList(output.asTypedList(length));
+    } finally {
+      _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      _zeroAndFreeBytes(input, encrypted.length);
+      _zeroAndFreeBytes(
+        output,
+        outputCapacity == 0 ? 1 : outputCapacity,
+      );
+      outputLen.value = 0;
+      calloc.free(outputLen);
+    }
+  }
+
+  Future<void> closeV3Session(VaultV3Session session) async {
+    _openLibrary();
+    final close = _tryLookupV3SessionClose();
+    if (close == null) {
+      throw StateError('Native V3-Session-Close-Funktion fehlt.');
+    }
+
+    final handlePtr = _copyV3SessionHandle(session);
+
+    try {
+      if (close(handlePtr) != 1) {
+        throw StateError('V3-Session konnte nicht geschlossen werden.');
+      }
+
+      session._invalidateLocalHandle();
+      _activeV3Sessions.remove(session);
+    } finally {
+      _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+    }
+  }
+
+  @override
+  Future<void> invalidateV3Sessions() async {
+    _v3LifecycleGeneration++;
+    _openLibrary();
+    final invalidate = _tryLookupV3Invalidate();
+    if (invalidate == null) {
+      throw StateError(
+        'Native V3-Funktion shadowspeak_v3_sessions_invalidate_all fehlt.',
+      );
+    }
+    if (invalidate() != 1) {
+      throw StateError('V3-Sessions konnten nicht invalidiert werden.');
+    }
+
+    for (final session in _activeV3Sessions) {
+      session._invalidateLocalHandle();
+    }
+    _activeV3Sessions.clear();
+  }
+
+  @override
+  Future<void> removeV3Vault() async {
+    _v3LifecycleBlocked = true;
+    _v3LifecycleGeneration++;
+
+    // Erst alle nativen Sessions invalidieren.
+    await invalidateV3Sessions();
+
+    // Die Datei erst nach erfolgreicher Invalidierung entfernen.
+    await _removeV3VaultFile();
+  }
+
+  Future<void> _removeV3VaultFile() async {
+    _openLibrary();
+    final remove = _tryLookupV3VaultRemove();
+    if (remove == null) {
+      throw StateError(
+        'Native V3-Funktion shadowspeak_v3_vault_remove fehlt.',
+      );
+    }
+
+    final dirPath = customVaultDir ?? await _vaultDir();
+    final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
+    try {
+      if (remove(dirPtr) != 1) {
+        throw StateError('V3-Vault-Datei konnte nicht entfernt werden.');
+      }
+    } finally {
+      calloc.free(dirPtr);
+    }
+  }
+
   @override
   Future<void> triggerPanicWipe() async {
-    Object? firstError;
+    _v3LifecycleBlocked = true;
+    _v3LifecycleGeneration++;
 
-    // Der Rust-Core führt den eigentlichen Crypto-Shred aus.
-    try {
-      _openLibrary();
-      final shredFn = _lib!
-          .lookupFunction<_VaultCryptoShredNative, _VaultCryptoShredDart>(
-              'shadowspeak_vault_crypto_shred');
+    await runPanicWipeSequence(
+      invalidateSessions: invalidateV3Sessions,
+      cryptoShred: () async {
+        _openLibrary();
+        final shredFn = _lib!
+            .lookupFunction<_VaultCryptoShredNative, _VaultCryptoShredDart>(
+          'shadowspeak_vault_crypto_shred',
+        );
 
-      final dirPath = customVaultDir ?? await _vaultDir();
-      final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
-      try {
-        final result = shredFn(dirPtr);
-        if (result != 1) {
-          throw StateError('Rust-Crypto-Shred ist fehlgeschlagen.');
+        final dirPath = customVaultDir ?? await _vaultDir();
+        final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
+        try {
+          if (shredFn(dirPtr) != 1) {
+            throw StateError('Rust-Crypto-Shred ist fehlgeschlagen.');
+          }
+        } finally {
+          calloc.free(dirPtr);
         }
-      } finally {
-        calloc.free(dirPtr);
-      }
-    } catch (error) {
-      firstError ??= error;
-    }
-
-    // Diese Werte liegen außerhalb der Vault-Dateien im nativen sicheren Speicher.
-    try {
-      await PrivacyBridge.deleteIdentitySeed();
-    } catch (error) {
-      firstError ??= error;
-    }
-
-    try {
-      await PrivacyBridge.deleteScreenSaverVerifier();
-    } catch (error) {
-      firstError ??= error;
-    }
-
-    if (firstError != null) {
-      throw StateError('Panic-Wipe unvollständig: $firstError');
-    }
+      },
+      removeVaultFile: _removeV3VaultFile,
+      deleteIdentitySeed: PrivacyBridge.deleteIdentitySeed,
+      deleteScreenSaverVerifier: PrivacyBridge.deleteScreenSaverVerifier,
+      deleteBackendSecureStorage: PrivacyBridge.deleteBackendSecureStorage,
+      deleteProfileAlias: _deleteProfileAlias,
+    );
   }
 }

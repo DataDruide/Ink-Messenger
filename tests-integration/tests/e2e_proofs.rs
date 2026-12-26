@@ -26,7 +26,7 @@ struct CreateChannelResp {
 }
 
 #[test]
-fn e2e_hybrid_session_and_decoy_wipe() {
+fn e2e_hybrid_session_and_decoy_preserves_vault() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -36,6 +36,7 @@ fn e2e_hybrid_session_and_decoy_wipe() {
 
     let vault = SecureVault::new(&dir);
     vault.init("2468", "0000", b"session-init").unwrap();
+
     assert!(matches!(
         vault.unlock("2468").unwrap(),
         UnlockOutcome::UnlockedReal(_)
@@ -60,11 +61,22 @@ fn e2e_hybrid_session_and_decoy_wipe() {
         vault.unlock("0000").unwrap(),
         UnlockOutcome::DecoyTriggered
     ));
-    assert!(!vault.exists());
+
+    // Decoy-Erkennung darf den Vault nicht löschen.
+    assert!(vault.exists());
+
+    // Der echte PIN muss weiterhin Zugriff auf die Daten ermöglichen.
+    match vault.unlock("2468").unwrap() {
+        UnlockOutcome::UnlockedReal(payload) => {
+            assert_eq!(payload.as_slice(), b"session-init");
+        }
+        UnlockOutcome::DecoyTriggered => {
+            panic!("Echter PIN wurde nach Decoy-Erkennung als Decoy behandelt.");
+        }
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }
-
 #[tokio::test]
 async fn e2e_live_relay_encrypted_frame_fail_closed_and_ttl_expiry() {
     let state = RelayState::new();

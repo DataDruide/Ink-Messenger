@@ -1,10 +1,12 @@
-import 'dart:developer' as developer;
-import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'dart:async';
+import 'dart:developer' as developer;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/vault_bridge.dart';
+import '../theme/mystic_theme.dart';
 
 class SetupVaultScreen extends StatefulWidget {
   final VaultController controller;
@@ -26,9 +28,21 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
   bool _obscurePins = true;
   String _setupStatusText = 'Tresor wird eingerichtet…';
 
+  bool _realPinInvalid = false;
+  bool _fakePinInvalid = false;
+
+  static const List<String> _weakPins = [
+    '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777',
+    '8888', '9999', '1234', '4321', '0123', '3210', '1122', '1212',
+  ];
+
   void _clearErrorOnInput() {
-    if (_errorText != null) {
-      setState(() => _errorText = null);
+    if (_errorText != null || _realPinInvalid || _fakePinInvalid) {
+      setState(() {
+        _errorText = null;
+        _realPinInvalid = false;
+        _fakePinInvalid = false;
+      });
     }
   }
 
@@ -39,94 +53,153 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     _fakePinController.addListener(_clearErrorOnInput);
   }
 
+  // --- Theme-Helfer --------------------------------------------------------
+  Color _accent(BuildContext context) =>
+      Theme.of(context).colorScheme.primary;
+
+  Color _accentBright(BuildContext context) {
+    final primary = _accent(context);
+    return primary == const Color(0xFFFF7A00)
+        ? const Color(0xFFFF9500)
+        : primary;
+  }
+
+  Color _onSurface(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return onSurface == Colors.transparent
+        ? MysticPalette.parchment
+        : onSurface;
+  }
+
+  bool _isWeakPin(String pin) => _weakPins.contains(pin);
+
+  // --- Dialog --------------------------------------------------------------
   Future<void> _showSetupCompletedDialog() async {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final onSurface = _onSurface(context);
+    final accentBright = _accentBright(context);
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
         return Dialog(
-          backgroundColor: const Color(0xFF12070A),
+          backgroundColor: MysticPalette.slateNight,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(18),
             side: BorderSide(
               color: scheme.primary.withValues(alpha: 0.45),
               width: 1.2,
             ),
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.verified_user_outlined,
-                      color: scheme.primary,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Schutz ist eingerichtet',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w700,
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Icon(
+                          Icons.verified_user_outlined,
+                          color: accentBright,
+                          size: 20,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Dein lokaler Tresor ist aktiv. Merke dir beide PINs gut:',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurface.withValues(alpha: 0.9),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: scheme.primary.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DialogBullet(
-                        color: scheme.primary,
-                        text: 'Echte PIN: öffnet deinen geschützten Chat',
-                      ),
-                      const SizedBox(height: 8),
-                      _DialogBullet(
-                        color: scheme.primary,
-                        text: 'Notfall-PIN: löscht Tresordaten & zeigt Notizen',
-                      ),
-                      const SizedBox(height: 8),
-                      _DialogBullet(
-                        color: scheme.primary,
-                        text: 'Alles bleibt lokal auf diesem Gerät',
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Schutz ist eingerichtet',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontFamily: 'monospace',
+                            color: accentBright,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 18),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('Weiter'),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Dein lokaler Tresor ist aktiv. Merke dir beide PINs gut:',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontFamily: 'monospace',
+                      height: 1.45,
+                      color: onSurface,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: MysticPalette.abyss,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _DialogBullet(
+                          color: accentBright,
+                          icon: Icons.lock_open_rounded,
+                          text: 'Echte PIN: öffnet deinen geschützten Chat',
+                        ),
+                        const SizedBox(height: 10),
+                        _DialogBullet(
+                          color: accentBright,
+                          icon: Icons.shield_outlined,
+                          text:
+                              'Notfall-PIN: löscht Tresordaten & zeigt Notizen',
+                        ),
+                        const SizedBox(height: 10),
+                        _DialogBullet(
+                          color: accentBright,
+                          icon: Icons.phone_iphone_outlined,
+                          text: 'Alles bleibt lokal auf diesem Gerät',
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Semantics(
+                      button: true,
+                      label: 'Weiter zum Messenger',
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: accentBright,
+                          foregroundColor: const Color(0xFF1A0D00),
+                          minimumSize: const Size(44, 44),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: Text(
+                          'Weiter',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF1A0D00),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -134,6 +207,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     );
   }
 
+  // --- Speichern -----------------------------------------------------------
   Future<void> _savePins() async {
     if (_saving) return;
 
@@ -141,13 +215,22 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     final fakePin = _fakePinController.text.trim();
 
     if (realPin.length < 4 || fakePin.length < 4) {
-      setState(() =>
-          _errorText = 'Bitte beide PINs mit mindestens 4 Ziffern festlegen.');
+      setState(() {
+        _errorText =
+            'Bitte beide PINs mit mindestens 4 Ziffern festlegen.';
+        _realPinInvalid = realPin.length < 4;
+        _fakePinInvalid = fakePin.length < 4;
+      });
+      HapticFeedback.selectionClick();
       return;
     }
     if (realPin == fakePin) {
-      setState(() => _errorText =
-          'Echte PIN und Notfall-PIN müssen unterschiedlich sein.');
+      setState(() {
+        _errorText =
+            'Echte PIN und Notfall-PIN müssen unterschiedlich sein.';
+        _fakePinInvalid = true;
+      });
+      HapticFeedback.selectionClick();
       return;
     }
 
@@ -172,6 +255,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     setState(() {
       _saving = true;
       _errorText = null;
+      _realPinInvalid = false;
+      _fakePinInvalid = false;
     });
 
     try {
@@ -262,249 +347,536 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     super.dispose();
   }
 
+  // --- Build ---------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final accent = _accent(context);
+    final accentBright = _accentBright(context);
+    final onSurface = _onSurface(context);
+    final surface = theme.appBarTheme.backgroundColor ?? MysticPalette.obsidian;
+
     final realLen = _realPinController.text.trim().length;
     final fakeLen = _fakePinController.text.trim().length;
+    final realPin = _realPinController.text.trim();
+    final fakePin = _fakePinController.text.trim();
+    final realWeak = realLen >= 4 && _isWeakPin(realPin);
+    final pinsEqual = realLen >= 4 && fakeLen >= 4 && realPin == fakePin;
 
     return Scaffold(
+      backgroundColor: MysticPalette.abyss,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        toolbarHeight: 72,
-        title: const Text(
+        toolbarHeight: 56,
+        backgroundColor: surface,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+        title: Text(
           'PINs festlegen',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            height: 1.1,
-          ),
+          style: textTheme.titleLarge?.copyWith(
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+                color: onSurface,
+                height: 1.1,
+              ) ??
+              TextStyle(
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+                color: onSurface,
+                height: 1.1,
+              ),
         ),
         actions: [
-          IconButton(
-            tooltip: _obscurePins ? 'PINs anzeigen' : 'PINs verbergen',
-            onPressed: _saving
-                ? null
-                : () => setState(() => _obscurePins = !_obscurePins),
-            icon: Icon(
-              _obscurePins
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Tooltip(
+              message: _obscurePins ? 'PINs anzeigen' : 'PINs verbergen',
+              child: IconButton(
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => _obscurePins = !_obscurePins),
+                icon: Icon(
+                  _obscurePins
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+                color: accentBright,
+              ),
             ),
           ),
         ],
       ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints:
-                    BoxConstraints(minHeight: constraints.maxHeight - 48),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Center(child: _ShadowSpeakLogo()),
-                        const SizedBox(height: 20),
-                        Text(
-                          'Zwei PINs für deinen Alltag',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Mit deiner echten PIN öffnest du den geschützten Messenger. Mit der Notfall-PIN werden sensible Tresordaten sofort gelöscht und harmlose Notizen gezeigt.',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 20),
-                        TextField(
-                          key: const ValueKey('real-pin-input'),
-                          controller: _realPinController,
-                          focusNode: _realPinFocus,
-                          enabled: !_saving,
-                          obscureText: _obscurePins,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          textInputAction: TextInputAction.next,
-                          autofillHints: const [AutofillHints.newPassword],
-                          onSubmitted: (_) => _fakePinFocus.requestFocus(),
-                          decoration: InputDecoration(
-                            labelText: 'Echte PIN (Messenger)',
-                            helperText: realLen > 0
-                                ? 'Mindestens 4 Ziffern · aktuell $realLen'
-                                : 'Mindestens 4 Ziffern für deinen täglichen Zugang',
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextField(
-                          key: const ValueKey('fake-pin-input'),
-                          controller: _fakePinController,
-                          focusNode: _fakePinFocus,
-                          enabled: !_saving,
-                          obscureText: _obscurePins,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          textInputAction: TextInputAction.done,
-                          autofillHints: const [AutofillHints.newPassword],
-                          onSubmitted: (_) => _savePins(),
-                          decoration: InputDecoration(
-                            labelText: 'Notfall-PIN (Schutz & Notizen)',
-                            helperText: fakeLen > 0
-                                ? 'Anders als echte PIN · aktuell $fakeLen Ziffern'
-                                : 'Muss sich von der echten PIN unterscheiden',
-                          ),
-                        ),
-                        if (_errorText != null) ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.error
-                                  .withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: theme.colorScheme.error
-                                    .withValues(alpha: 0.45),
-                              ),
-                            ),
-                            child: Text(
-                              _errorText!,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.error,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      onPressed: _saving ? null : _savePins,
-                      child: _saving
-                          ? Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2.2),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [surface, MysticPalette.abyss],
+          ),
+        ),
+        child: SafeArea(
+          minimum: const EdgeInsets.only(bottom: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: ConstrainedBox(
+                  constraints:
+                      BoxConstraints(minHeight: constraints.maxHeight - 36),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Center(child: _ShadowSpeakLogo()),
+                          const SizedBox(height: 20),
+                          Text(
+                            'Zwei PINs für deinen Alltag',
+                            style: textTheme.titleLarge?.copyWith(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: onSurface,
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: onSurface,
                                 ),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(
-                                    _setupStatusText,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Mit deiner echten PIN öffnest du den geschützten '
+                            'Messenger. Mit der Notfall-PIN werden sensible '
+                            'Tresordaten sofort gelöscht und harmlose Notizen '
+                            'gezeigt.',
+                            style: textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  height: 1.5,
+                                  color: onSurface.withValues(alpha: 0.85),
+                                ) ??
+                                TextStyle(
+                                  fontFamily: 'monospace',
+                                  height: 1.5,
+                                  color: onSurface.withValues(alpha: 0.85),
+                                ),
+                          ),
+                          const SizedBox(height: 20),
+
+                          // Echte PIN
+                          MergeSemantics(
+                            child: TextField(
+                              key: const ValueKey('real-pin-input'),
+                              controller: _realPinController,
+                              focusNode: _realPinFocus,
+                              enabled: !_saving,
+                              obscureText: _obscurePins,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              textInputAction: TextInputAction.next,
+                              autofillHints: const [
+                                AutofillHints.newPassword,
+                              ],
+                              onSubmitted: (_) => _fakePinFocus.requestFocus(),
+                              style: textTheme.bodyLarge?.copyWith(
+                                fontFamily: 'monospace',
+                                color: onSurface,
+                                letterSpacing: _obscurePins ? 4 : 1.5,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Echte PIN · Messenger-Zugang',
+                                helperText: realLen == 0
+                                    ? 'Mindestens 4 Ziffern für deinen täglichen Zugang'
+                                    : realLen < 4
+                                        ? 'Noch ${4 - realLen} Ziffer(n) – mindestens 4 nötig'
+                                        : realWeak
+                                            ? '⚠︎ Diese PIN ist leicht zu erraten – wähle eine andere'
+                                            : '✓ Bereit · $realLen Ziffern',
+                                helperMaxLines: 3,
+                                errorText: _realPinInvalid
+                                    ? 'Mindestens 4 Ziffern erforderlich'
+                                    : null,
+                                errorMaxLines: 2,
+                                errorStyle: textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: theme.colorScheme.error,
+                                ),
+                                labelStyle: textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: onSurface.withValues(alpha: 0.8),
+                                ),
+                                helperStyle: textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: realWeak
+                                      ? accentBright
+                                      : onSurface.withValues(alpha: 0.65),
+                                ),
+                                floatingLabelStyle:
+                                    textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: accentBright,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: _realPinInvalid
+                                        ? theme.colorScheme.error
+                                        : accent.withValues(alpha: 0.4),
                                   ),
                                 ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: accentBright,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                errorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                                focusedErrorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.error,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                filled: true,
+                                fillColor: MysticPalette.abyss,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Notfall-PIN
+                          MergeSemantics(
+                            child: TextField(
+                              key: const ValueKey('fake-pin-input'),
+                              controller: _fakePinController,
+                              focusNode: _fakePinFocus,
+                              enabled: !_saving,
+                              obscureText: _obscurePins,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
                               ],
-                            )
-                          : const Text('Tresor einrichten'),
-                    ),
-                  ],
+                              textInputAction: TextInputAction.done,
+                              autofillHints: const [
+                                AutofillHints.newPassword,
+                              ],
+                              onSubmitted: (_) => _savePins(),
+                              style: textTheme.bodyLarge?.copyWith(
+                                fontFamily: 'monospace',
+                                color: onSurface,
+                                letterSpacing: _obscurePins ? 4 : 1.5,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Notfall-PIN · Tarn-Ansicht',
+                                helperText: fakeLen == 0
+                                    ? 'Muss sich von der echten PIN unterscheiden'
+                                    : fakeLen < 4
+                                        ? 'Noch ${4 - fakeLen} Ziffer(n) – mindestens 4 nötig'
+                                        : pinsEqual
+                                            ? '⚠︎ Darf nicht mit der echten PIN übereinstimmen'
+                                            : '✓ Anders als echte PIN · $fakeLen Ziffern',
+                                helperMaxLines: 3,
+                                errorText: _fakePinInvalid
+                                    ? pinsEqual
+                                        ? 'Muss sich von der echten PIN unterscheiden'
+                                        : 'Mindestens 4 Ziffern erforderlich'
+                                    : null,
+                                errorMaxLines: 2,
+                                errorStyle: textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: theme.colorScheme.error,
+                                ),
+                                labelStyle: textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: onSurface.withValues(alpha: 0.8),
+                                ),
+                                helperStyle: textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: pinsEqual
+                                      ? accentBright
+                                      : onSurface.withValues(alpha: 0.65),
+                                ),
+                                floatingLabelStyle:
+                                    textTheme.bodyMedium?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: accentBright,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: _fakePinInvalid
+                                        ? theme.colorScheme.error
+                                        : accent.withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: accentBright,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                errorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                                focusedErrorBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.error,
+                                    width: 1.6,
+                                  ),
+                                ),
+                                filled: true,
+                                fillColor: MysticPalette.abyss,
+                              ),
+                            ),
+                          ),
+
+                          if (_errorText != null) ...[
+                            const SizedBox(height: 14),
+                            Semantics(
+                              liveRegion: true,
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.error
+                                      .withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: theme.colorScheme.error
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      size: 18,
+                                      color: theme.colorScheme.error,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _errorText!,
+                                        style: textTheme.bodyMedium?.copyWith(
+                                          fontFamily: 'monospace',
+                                          height: 1.4,
+                                          color: theme.colorScheme.error,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      Semantics(
+                        button: true,
+                        label: _saving
+                            ? _setupStatusText
+                            : 'Tresor einrichten',
+                        child: FilledButton(
+                          onPressed: _saving ? null : _savePins,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: accentBright,
+                            foregroundColor: const Color(0xFF1A0D00),
+                            minimumSize: const Size(44, 52),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 14,
+                            ),
+                            disabledBackgroundColor:
+                                accent.withValues(alpha: 0.4),
+                            disabledForegroundColor:
+                                onSurface.withValues(alpha: 0.6),
+                          ),
+                          child: _saving
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                          const Color(0xFF1A0D00),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        _setupStatusText,
+                                        style: textTheme.labelLarge?.copyWith(
+                                          fontFamily: 'monospace',
+                                          fontWeight: FontWeight.w700,
+                                          color: const Color(0xFF1A0D00),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Text(
+                                  'Tresor einrichten',
+                                  style: textTheme.labelLarge?.copyWith(
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF1A0D00),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Logo
+// ---------------------------------------------------------------------------
 
 class _ShadowSpeakLogo extends StatelessWidget {
   const _ShadowSpeakLogo();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final accentBright = scheme.primary == const Color(0xFFFF7A00)
+        ? const Color(0xFFFF9500)
+        : scheme.primary;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 100,
-          height: 100,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: scheme.primary.withValues(alpha: 0.65),
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.primary.withValues(alpha: 0.2),
-                blurRadius: 16,
-                spreadRadius: 1,
+    return Semantics(
+      image: true,
+      label: 'ShadowSpeak Logo',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 104,
+            height: 104,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  scheme.primary.withValues(alpha: 0.55),
+                  scheme.primary.withValues(alpha: 0.12),
+                  accentBright.withValues(alpha: 0.45),
+                ],
               ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Image.asset(
-            'assets/images/logo_neu.png',
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Icon(
-              Icons.shield_moon_outlined,
-              size: 36,
-              color: scheme.primary,
+            ),
+            padding: const EdgeInsets.all(1.5),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: ColoredBox(
+                color: MysticPalette.abyss,
+                child: Image.asset(
+                  'assets/images/logo_neu.png',
+                  fit: BoxFit.cover,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, __, ___) => Icon(
+                    Icons.shield_moon_outlined,
+                    size: 40,
+                    color: accentBright,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'INK',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                letterSpacing: 3.2,
-                fontWeight: FontWeight.w700,
-              ),
-        ),
-      ],
+          const SizedBox(height: 10),
+          Text(
+            'INK',
+            style: theme.textTheme.labelLarge?.copyWith(
+                  fontFamily: 'monospace',
+                  letterSpacing: 3.2,
+                  fontWeight: FontWeight.w700,
+                  color: accentBright,
+                ) ??
+                TextStyle(
+                  fontFamily: 'monospace',
+                  letterSpacing: 3.2,
+                  fontWeight: FontWeight.w700,
+                  color: accentBright,
+                ),
+          ),
+        ],
+      ),
     );
   }
 }
 
+// ---------------------------------------------------------------------------
+// Dialog-Bullet
+// ---------------------------------------------------------------------------
+
 class _DialogBullet extends StatelessWidget {
   final Color color;
+  final IconData icon;
   final String text;
 
   const _DialogBullet({
     required this.color,
+    required this.icon,
     required this.text,
   });
 
   @override
   Widget build(BuildContext context) {
-    final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.9),
-          height: 1.35,
-        );
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final textStyle = theme.textTheme.bodySmall?.copyWith(
+      fontFamily: 'monospace',
+      height: 1.4,
+      color: onSurface == Colors.transparent
+          ? MysticPalette.parchment
+          : onSurface.withValues(alpha: 0.9),
+    );
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(top: 5, right: 8),
-          child: Icon(Icons.circle, size: 6, color: color),
+          padding: const EdgeInsets.only(top: 2, right: 10),
+          child: Icon(icon, size: 15, color: color),
         ),
         Expanded(child: Text(text, style: textStyle)),
       ],

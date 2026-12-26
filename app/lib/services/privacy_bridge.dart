@@ -201,6 +201,19 @@ class PrivacyBridge {
     _requireSuccess(cleared, 'clearBackendRefreshPending');
   }
 
+  static Future<void> deleteBackendSecureStorage() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Backend secure storage requires a native secure store.',
+      );
+    }
+
+    final deleted = await _channel.invokeMethod<bool>(
+      'deleteBackendSecureStorage',
+    );
+    _requireSuccess(deleted, 'deleteBackendSecureStorage');
+  }
+
   static Future<String?> loadScreenSaverVerifier() async {
     if (kIsWeb) {
       throw UnsupportedError(

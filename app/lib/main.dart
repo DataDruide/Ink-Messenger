@@ -81,7 +81,7 @@ class _ShadowSpeakAppState extends State<ShadowSpeakApp> {
   Widget build(BuildContext context) {
     final theme = buildMysticDarkTheme();
     return MaterialApp(
-      title: 'INK',
+      title: 'Epoka',
       debugShowCheckedModeBanner: false,
       theme: theme,
       darkTheme: theme,
@@ -193,7 +193,7 @@ class _StartupScreenState extends State<StartupScreen> {
     if (_startupError case final error?) {
       return _StartupDiagnosticScaffold(
         icon: Icons.error_outline_rounded,
-        title: 'INK konnte nicht gestartet werden.',
+        title: 'Epoka konnte nicht gestartet werden.',
         message: '$error',
         selectableMessage: true,
         actionLabel: 'Erneut versuchen',
@@ -206,8 +206,7 @@ class _StartupScreenState extends State<StartupScreen> {
       return _StartupDiagnosticScaffold(
         icon: Icons.warning_amber_rounded,
         title: 'Tresor kann nicht eindeutig gelesen werden',
-        message:
-            'Die gespeicherten Tresordateien weisen einen '
+        message: 'Die gespeicherten Tresordateien weisen einen '
             'widersprüchlichen oder beschädigten Zustand auf. '
             'Aus Sicherheitsgründen wird kein neuer Tresor angelegt '
             'und es werden keine vorhandenen Dateien überschrieben.',

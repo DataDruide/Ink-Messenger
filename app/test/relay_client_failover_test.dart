@@ -8,7 +8,8 @@ import 'package:http/testing.dart';
 import 'package:shadowspeak_app/services/relay_client.dart';
 import 'package:shadowspeak_app/services/relay_endpoint_pool.dart';
 
-Uint8List _dummyIdentity() => Uint8List.fromList([0x02, ...List<int>.generate(32, (i) => (i + 1) & 0xff)]);
+Uint8List _dummyIdentity() => Uint8List.fromList(
+    [0x02, ...List<int>.generate(32, (i) => (i + 1) & 0xff)]);
 
 void main() {
   group('RelayClient.createChannel failover', () {
@@ -48,12 +49,23 @@ void main() {
           expectedPeerIdentity: _dummyIdentity(),
         );
         expect(session.channelId, 'chan-test-1');
+        expect(session.relayOrigin, 'https://relay-b.example.org');
+        expect(session.wsUri.scheme, 'wss');
+        expect(session.wsUri.host, 'relay-b.example.org');
+
+        final invite = jsonDecode(session.encodeInvitePayload());
+        expect(invite['v'], 4);
+        expect(invite['relay_origin'], 'https://relay-b.example.org');
+
         expect(seenHosts, ['relay-a.example.org', 'relay-b.example.org']);
       } on Object catch (e) {
         // Auf Hosts ohne natives FFI-Symbol schlägt SignalProtocol.create vor HTTP ab;
         // falls das passiert, zumindest den MockClient-Pfad nicht falsch annehmen.
         if (e.toString().contains('SignalProtocol') ||
-            e.toString().contains('Failed to lookup symbol') || e.toString().contains('Signal-Sitzung konnte nicht initialisiert werden')) {
+            e.toString().contains('Failed to lookup symbol') ||
+            e
+                .toString()
+                .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
           markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;
@@ -98,10 +110,21 @@ void main() {
           expectedPeerIdentity: _dummyIdentity(),
         );
         expect(session.channelId, 'chan-test-2');
+        expect(session.relayOrigin, 'https://relay-b.example.org');
+        expect(session.wsUri.scheme, 'wss');
+        expect(session.wsUri.host, 'relay-b.example.org');
+
+        final invite = jsonDecode(session.encodeInvitePayload());
+        expect(invite['v'], 4);
+        expect(invite['relay_origin'], 'https://relay-b.example.org');
+
         expect(seenHosts, ['relay-a.example.org', 'relay-b.example.org']);
       } on Object catch (e) {
         if (e.toString().contains('SignalProtocol') ||
-            e.toString().contains('Failed to lookup symbol') || e.toString().contains('Signal-Sitzung konnte nicht initialisiert werden')) {
+            e.toString().contains('Failed to lookup symbol') ||
+            e
+                .toString()
+                .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
           markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;
@@ -141,7 +164,10 @@ void main() {
         expect(seenHosts, ['relay-a.example.org']);
       } on Object catch (e) {
         if (e.toString().contains('SignalProtocol') ||
-            e.toString().contains('Failed to lookup symbol') || e.toString().contains('Signal-Sitzung konnte nicht initialisiert werden')) {
+            e.toString().contains('Failed to lookup symbol') ||
+            e
+                .toString()
+                .contains('Signal-Sitzung konnte nicht initialisiert werden')) {
           markTestSkipped('Native FFI library not loaded in VM unit test');
         } else {
           rethrow;

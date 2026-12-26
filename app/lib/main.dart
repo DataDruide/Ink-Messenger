@@ -14,18 +14,18 @@ void main() {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   FlutterNativeSplash.preserve(widgetsBinding: binding);
   runApp(
-    const ShadowSpeakApp(
+    const EpokaApp(
       onStartupComplete: FlutterNativeSplash.remove,
     ),
   );
 }
 
-class ShadowSpeakApp extends StatefulWidget {
+class EpokaApp extends StatefulWidget {
   final VaultController? controller;
   final VoidCallback? onStartupComplete;
   final Duration minimumSplashDuration;
 
-  const ShadowSpeakApp({
+  const EpokaApp({
     super.key,
     this.controller,
     this.onStartupComplete,
@@ -33,10 +33,10 @@ class ShadowSpeakApp extends StatefulWidget {
   });
 
   @override
-  State<ShadowSpeakApp> createState() => _ShadowSpeakAppState();
+  State<EpokaApp> createState() => _EpokaAppState();
 }
 
-class _ShadowSpeakAppState extends State<ShadowSpeakApp> {
+class _EpokaAppState extends State<EpokaApp> {
   late VaultController _controller;
   bool _ownsController = false;
 
@@ -47,7 +47,7 @@ class _ShadowSpeakAppState extends State<ShadowSpeakApp> {
   }
 
   @override
-  void didUpdateWidget(covariant ShadowSpeakApp oldWidget) {
+  void didUpdateWidget(covariant EpokaApp oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       _disposeOwnedControllerIfNeeded();

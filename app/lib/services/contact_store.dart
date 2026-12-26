@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shadowspeak_app/services/relay_client.dart';
+import 'package:flutter/foundation.dart';
 
 // ---------------------------------------------------------------------------
 // Native Bindings
@@ -134,6 +134,9 @@ class VaultCrypto {
   static _ContactDecryptDart? _decrypt;
   static _VaultGetSaltDart? _vaultGetSalt;
   static Uint8List? _cachedVaultSalt;
+  static const bool _allowTestVaultSaltFallback =
+      bool.fromEnvironment('ALLOW_TEST_VAULT_SALT', defaultValue: false);
+
   static _IdentityPublicDart? _identityPublic;
   static _IdentitySignDart? _identitySign;
   static _IdentityVerifyDart? _identityVerify;
@@ -189,7 +192,7 @@ class VaultCrypto {
 
     if (loaded == null) {
       throw StateError(
-        'Native Verschlüsselungsbibliothek für ShadowSpeak nicht gefunden.',
+        'Native Verschlüsselungsbibliothek für Epoka nicht gefunden.',
       );
     }
 
@@ -235,10 +238,13 @@ class VaultCrypto {
       if (ok == 1 && saltLenPtr.value == 16) {
         _cachedVaultSalt = Uint8List.fromList(saltPtr.asTypedList(16));
       } else {
-        // Kein Vault vorhanden (z. B. in Tests ohne Vault-Initialisierung).
-        // Deterministischer Fallback-Salt aus dem baseDir-Pfad, damit die
-        // Kontakt-Logik testbar bleibt. In der Produktion sollte immer ein
-        // Vault existieren, bevor cacheVaultSalt aufgerufen wird.
+        if (!kDebugMode && !_allowTestVaultSaltFallback) {
+          throw StateError(
+            'Vault-Salt konnte nicht gelesen werden (Vault nicht initialisiert).',
+          );
+        }
+        // Nur für Debug-/Test-Läufe ohne initialisierten Vault:
+        // deterministischer Fallback-Salt aus baseDir.
         final hash = baseDir.codeUnits.fold<int>(
           0x9e3779b9,
           (acc, c) => ((acc * 31) + c) & 0xffffffff,

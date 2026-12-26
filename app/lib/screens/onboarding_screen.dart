@@ -7,7 +7,7 @@ import '../services/vault_bridge.dart';
 import '../theme/mystic_theme.dart';
 import 'setup_vault_screen.dart';
 
-/// Onboarding-Flow für ShadowSpeak.
+/// Onboarding-Flow für Epoka.
 ///
 /// - 3 Schritte, swipebar (PageView) + tappbare Step-Indikatoren
 /// - Step 2 enthält eine interaktive Vorschau (Echter Code vs. Notfall-Code)
@@ -627,7 +627,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         toolbarHeight: 56,
         backgroundColor: surface,
         systemOverlayStyle: SystemUiOverlayStyle.light,
-        // Kein title – der Header darunter trägt „ShadowSpeak“.
+        // Kein title – der Header darunter trägt „Epoka“.
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -776,7 +776,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             width: 52,
             height: 52,
             fit: BoxFit.contain,
-            semanticLabel: 'ShadowSpeak Logo',
+            semanticLabel: 'Epoka Logo',
             errorBuilder: (_, __, ___) => SizedBox(
               width: 52,
               height: 52,

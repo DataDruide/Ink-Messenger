@@ -435,7 +435,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Center(child: _ShadowSpeakLogo()),
+                          const Center(child: _EpokaLogo()),
                           const SizedBox(height: 20),
                           Text(
                             'Zwei PINs für deinen Alltag',
@@ -772,8 +772,8 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
 // Logo
 // ---------------------------------------------------------------------------
 
-class _ShadowSpeakLogo extends StatelessWidget {
-  const _ShadowSpeakLogo();
+class _EpokaLogo extends StatelessWidget {
+  const _EpokaLogo();
 
   @override
   Widget build(BuildContext context) {
@@ -785,7 +785,7 @@ class _ShadowSpeakLogo extends StatelessWidget {
 
     return Semantics(
       image: true,
-      label: 'ShadowSpeak Logo',
+      label: 'Epoka Logo',
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

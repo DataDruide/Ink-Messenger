@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// Pitch-Palette für ShadowSpeak: kaltes Dunkelgrün, Graphit & ruhige Akzente.
+/// Pitch-Palette für Epoka: kaltes Dunkelgrün, Graphit & ruhige Akzente.
 class MatrixPalette {
   // Tiefschwarze Hintergründe mit minimalem Tannen-/Graphitstich
   static const abyss = Color(0xFF060D0A); // App-Grund / Vault-Hintergrund

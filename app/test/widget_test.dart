@@ -347,7 +347,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(ShadowSpeakApp(controller: controller));
+    await tester.pumpWidget(EpokaApp(controller: controller));
     await tester.pump(const Duration(milliseconds: 900));
     await tester.pump();
 

@@ -78,6 +78,12 @@ abstract class VaultController {
       throw UnsupportedError('Screen saver secure storage is unavailable.');
   Future<void> triggerPanicWipe() async {}
 
+  Future<List<int>?> importEncryptedBackup({
+    required String passphrase,
+    required List<int> containerBytes,
+  }) async =>
+      null;
+
   Future<String?> exportEncryptedBackup({
     required String passphrase,
   }) async =>
@@ -104,6 +110,22 @@ typedef _BackupExportAllocDart = int Function(
   int passphraseLen,
   Pointer<Uint8> payloadPtr,
   int payloadLen,
+  Pointer<Pointer<Uint8>> outPtr,
+  Pointer<IntPtr> outLen,
+);
+typedef _BackupImportAllocNative = Int32 Function(
+  Pointer<Uint8> passphrasePtr,
+  IntPtr passphraseLen,
+  Pointer<Uint8> containerPtr,
+  IntPtr containerLen,
+  Pointer<Pointer<Uint8>> outPtr,
+  Pointer<IntPtr> outLen,
+);
+typedef _BackupImportAllocDart = int Function(
+  Pointer<Uint8> passphrasePtr,
+  int passphraseLen,
+  Pointer<Uint8> containerPtr,
+  int containerLen,
   Pointer<Pointer<Uint8>> outPtr,
   Pointer<IntPtr> outLen,
 );
@@ -442,6 +464,67 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  @override
+  Future<List<int>?> importEncryptedBackup({
+    required String passphrase,
+    required List<int> containerBytes,
+  }) async {
+    if (passphrase.isEmpty || containerBytes.isEmpty) return null;
+
+    final lib = _openLibrary();
+    final importFn = lib.lookupFunction<_BackupImportAllocNative, _BackupImportAllocDart>(
+      'shadowspeak_backup_import_alloc',
+    );
+    final freeFn = lib.lookupFunction<_BackupFreeNative, _BackupFreeDart>(
+      'shadowspeak_backup_free',
+    );
+
+    final passBytes = utf8.encode(passphrase);
+    final passPtr = calloc<Uint8>(passBytes.length);
+    final containerPtr = calloc<Uint8>(containerBytes.length);
+    final outPtr = calloc<Pointer<Uint8>>();
+    final outLen = calloc<IntPtr>();
+
+    try {
+      passPtr.asTypedList(passBytes.length).setAll(0, passBytes);
+      containerPtr.asTypedList(containerBytes.length).setAll(0, containerBytes);
+      outPtr.value = nullptr;
+      outLen.value = 0;
+
+      final rc = importFn(
+        passPtr,
+        passBytes.length,
+        containerPtr,
+        containerBytes.length,
+        outPtr,
+        outLen,
+      );
+      if (rc != 0 || outPtr.value == nullptr || outLen.value <= 0) {
+        return null;
+      }
+
+      final plainPtr = outPtr.value;
+      final plainLen = outLen.value;
+      final plainBytes = Uint8List.fromList(plainPtr.asTypedList(plainLen));
+      freeFn(plainPtr, plainLen);
+      outPtr.value = nullptr;
+      outLen.value = 0;
+      return plainBytes;
+    } catch (_) {
+      if (outPtr.value != nullptr && outLen.value > 0) {
+        freeFn(outPtr.value, outLen.value);
+      }
+      rethrow;
+    } finally {
+      passPtr.asTypedList(passBytes.length).fillRange(0, passBytes.length, 0);
+      containerPtr.asTypedList(containerBytes.length).fillRange(0, containerBytes.length, 0);
+      calloc.free(passPtr);
+      calloc.free(containerPtr);
+      calloc.free(outPtr);
+      calloc.free(outLen);
     }
   }
 

@@ -63,6 +63,13 @@ class FakeVaultController implements VaultController {
   }
 
   @override
+  Future<List<int>?> importEncryptedBackup({
+    required String passphrase,
+    required List<int> containerBytes,
+  }) async =>
+      null;
+
+  @override
   Future<void> triggerPanicWipe() async {}
 
   @override

@@ -113,20 +113,26 @@ stören und damit weiterhin Denial-of-Service verursachen.
 ### Lokaler Vault und PIN-Metadaten
 
 `shadow_vault.bin` wird mit einem zufaelligen Master-Key verschluesselt; der
-Master-Key wird PIN-abhaengig verpackt. Der aktuelle Code speichert den
-Schluessel fuer die AEAD-Verschluesselung der PIN-Hash-Metadaten als erste
-32 Bytes in derselben `shadow_auth.meta`-Datei. Ein Angreifer mit einer Kopie
-dieser Datei kann die PIN-Hash-Metadaten entschluesseln und offline raten.
-Der PIN-Hash verwendet `Argon2::default()`, aber es gibt keine projektspezifisch
-konfigurierte Sicherheitsstufe oder unabhaengige Bewertung.
+Master-Key wird PIN-abhaengig verpackt. Der Schluessel fuer die
+AEAD-Verschluesselung der PIN-Hash-Metadaten wird mit Argon2id aus PIN und
+einem in `shadow_auth.meta` gespeicherten 16-Byte-Salt abgeleitet
+(m=65536 KiB, t=3, p=1, Domain `shadowspeak-vault-meta-key-v1`). Der
+Schluessel selbst wird nicht in der Datei gespeichert. Der PIN-Hash wird
+mit derselben Argon2id-Konfiguration, aber separater Domain
+(`shadowspeak-vault-pin-hash-v1`) abgeleitet. Ein Angreifer mit einer Kopie
+der Datei muss den PIN weiterhin offline raten, aber die Kosten pro Versuch
+sind durch die Argon2id-Parameter bestimmt und nicht durch einen
+mitgespeicherten Schluessel. Die Parameter sind gepinnt und nicht
+unabhaengig bewertet.
 
 ### Kontaktdatei
 
 Die Kontaktdatei wird im normalen Real-Modus verschluesselt; die
-Schluesselableitung verwendet aktuell HKDF direkt auf PIN und Kontext und
-keinen speicherintensiven PIN-KDF. Eine kopierte Kontaktdatei kann deshalb
-Offline-Raten gegen einen schwachen PIN erlauben. Ein Entwicklungs-/Testpfad
-ohne PIN kann unverschluesseltes JSON verwenden.
+Schluesselableitung verwendet Argon2id aus PIN und dem Vault-Salt
+(m=65536 KiB, t=3, p=1, Domain `shadowspeak-contacts-key-v1`). Eine
+kopierte Kontaktdatei erlaubt Offline-Raten gegen einen schwachen PIN,
+aber die Kosten pro Versuch sind durch die Argon2id-Parameter bestimmt.
+Ein Entwicklungs-/Testpfad ohne PIN kann unverschluesseltes JSON verwenden.
 
 ### Relay und Metadaten
 

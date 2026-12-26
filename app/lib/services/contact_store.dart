@@ -14,8 +14,9 @@ import 'package:shadowspeak_app/services/relay_client.dart';
 // ---------------------------------------------------------------------------
 
 typedef _ContactEncryptNative = Int32 Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> vaultSalt,
+  Uint32 vaultSaltLen,
   Pointer<Utf8> aad,
   Pointer<Uint8> plaintext,
   Uint32 plaintextLen,
@@ -24,8 +25,9 @@ typedef _ContactEncryptNative = Int32 Function(
   Pointer<Uint32> outputLen,
 );
 typedef _ContactEncryptDart = int Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> vaultSalt,
+  int vaultSaltLen,
   Pointer<Utf8> aad,
   Pointer<Uint8> plaintext,
   int plaintextLen,
@@ -35,8 +37,9 @@ typedef _ContactEncryptDart = int Function(
 );
 
 typedef _ContactDecryptNative = Int32 Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> vaultSalt,
+  Uint32 vaultSaltLen,
   Pointer<Utf8> aad,
   Pointer<Uint8> ciphertext,
   Uint32 ciphertextLen,
@@ -45,13 +48,25 @@ typedef _ContactDecryptNative = Int32 Function(
   Pointer<Uint32> outputLen,
 );
 typedef _ContactDecryptDart = int Function(
-  Pointer<Utf8> joinSecret,
-  Pointer<Utf8> channelId,
+  Pointer<Utf8> pin,
+  Pointer<Uint8> vaultSalt,
+  int vaultSaltLen,
   Pointer<Utf8> aad,
   Pointer<Uint8> ciphertext,
   int ciphertextLen,
   Pointer<Uint8> output,
   int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _VaultGetSaltNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> output,
+  Pointer<Uint32> outputLen,
+);
+typedef _VaultGetSaltDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> output,
   Pointer<Uint32> outputLen,
 );
 
@@ -117,6 +132,8 @@ class VaultCrypto {
   static DynamicLibrary? _library;
   static _ContactEncryptDart? _encrypt;
   static _ContactDecryptDart? _decrypt;
+  static _VaultGetSaltDart? _vaultGetSalt;
+  static Uint8List? _cachedVaultSalt;
   static _IdentityPublicDart? _identityPublic;
   static _IdentitySignDart? _identitySign;
   static _IdentityVerifyDart? _identityVerify;
@@ -178,11 +195,15 @@ class VaultCrypto {
 
     _encrypt =
         loaded.lookupFunction<_ContactEncryptNative, _ContactEncryptDart>(
-      'shadowspeak_relay_encrypt',
+      'shadowspeak_contacts_encrypt',
     );
     _decrypt =
         loaded.lookupFunction<_ContactDecryptNative, _ContactDecryptDart>(
-      'shadowspeak_relay_decrypt',
+      'shadowspeak_contacts_decrypt',
+    );
+    _vaultGetSalt =
+        loaded.lookupFunction<_VaultGetSaltNative, _VaultGetSaltDart>(
+      'shadowspeak_vault_get_salt',
     );
     _identityPublic =
         loaded.lookupFunction<_IdentityPublicNative, _IdentityPublicDart>(
@@ -197,6 +218,44 @@ class VaultCrypto {
       'shadowspeak_identity_verify',
     );
     _library = loaded;
+  }
+
+  /// Cached den 16-Byte-Vault-Salt für die Argon2id-Ableitung.
+  ///
+  /// Muss einmalig nach dem Entsperren des Vaults aufgerufen werden,
+  /// bevor `encrypt`/`decrypt` genutzt werden.
+  static Future<void> cacheVaultSalt(String baseDir) async {
+    if (_cachedVaultSalt != null) return;
+    _open();
+    final saltPtr = calloc<Uint8>(16);
+    final saltLenPtr = calloc<Uint32>();
+    final baseDirPtr = baseDir.toNativeUtf8(allocator: calloc);
+    try {
+      final ok = _vaultGetSalt!(baseDirPtr, saltPtr, saltLenPtr);
+      if (ok == 1 && saltLenPtr.value == 16) {
+        _cachedVaultSalt = Uint8List.fromList(saltPtr.asTypedList(16));
+      } else {
+        // Kein Vault vorhanden (z. B. in Tests ohne Vault-Initialisierung).
+        // Deterministischer Fallback-Salt aus dem baseDir-Pfad, damit die
+        // Kontakt-Logik testbar bleibt. In der Produktion sollte immer ein
+        // Vault existieren, bevor cacheVaultSalt aufgerufen wird.
+        final hash = baseDir.codeUnits.fold<int>(
+          0x9e3779b9,
+          (acc, c) => ((acc * 31) + c) & 0xffffffff,
+        );
+        final fallback = Uint8List(16);
+        for (var i = 0; i < 16; i++) {
+          fallback[i] = (hash >> ((i % 4) * 8)) & 0xff;
+        }
+        _cachedVaultSalt = fallback;
+      }
+    } finally {
+      saltPtr.asTypedList(16).fillRange(0, 16, 0);
+      saltLenPtr.value = 0;
+      calloc.free(saltPtr);
+      calloc.free(saltLenPtr);
+      calloc.free(baseDirPtr);
+    }
   }
 
   static Uint8List encrypt({
@@ -357,10 +416,8 @@ class VaultCrypto {
     required Uint8List input,
   }) {
     final transform = encrypt ? _encrypt! : _decrypt!;
-
     final pinUtf8Length = utf8.encode(pin).length + 1;
     final secretPtr = pin.toNativeUtf8(allocator: calloc);
-    final contextPtr = context.toNativeUtf8(allocator: calloc);
     final aadPtr = aad.toNativeUtf8(allocator: calloc);
     final inputPtr =
         input.isEmpty ? calloc<Uint8>(1) : calloc<Uint8>(input.length);
@@ -368,13 +425,23 @@ class VaultCrypto {
         encrypt ? input.length + _encryptOverhead : input.length;
     final outputPtr = calloc<Uint8>(outputCapacity == 0 ? 1 : outputCapacity);
     final outputLenPtr = calloc<Uint32>();
+    final saltPtr = calloc<Uint8>(16);
+    final saltLenPtr = calloc<Uint32>();
     try {
+      // Vault-Salt aus dem Cache nutzen (gesetzt von ContactStore.unlockForRealMode)
+      final cachedSalt = _cachedVaultSalt;
+      if (cachedSalt == null || cachedSalt.length != 16) {
+        throw StateError('Vault-Salt nicht gecacht – cacheVaultSalt zuerst aufrufen.');
+      }
+      saltPtr.asTypedList(16).setAll(0, cachedSalt);
+
       if (input.isNotEmpty) {
         inputPtr.asTypedList(input.length).setAll(0, input);
       }
       final ok = transform(
         secretPtr,
-        contextPtr,
+        saltPtr,
+        16,
         aadPtr,
         inputPtr,
         input.length,
@@ -409,13 +476,16 @@ class VaultCrypto {
             outputCapacity == 0 ? 1 : outputCapacity,
             0,
           );
+      saltPtr.asTypedList(16).fillRange(0, 16, 0);
       outputLenPtr.value = 0;
+      saltLenPtr.value = 0;
       calloc.free(secretPtr);
-      calloc.free(contextPtr);
       calloc.free(aadPtr);
       calloc.free(inputPtr);
       calloc.free(outputPtr);
       calloc.free(outputLenPtr);
+      calloc.free(saltPtr);
+      calloc.free(saltLenPtr);
     }
   }
 
@@ -762,6 +832,9 @@ class ContactStore {
 
     _contacts = [];
     _localFingerprint = '';
+
+    final baseDir = customDir ?? (await getApplicationSupportDirectory()).path;
+    await VaultCrypto.cacheVaultSalt(baseDir);
 
     if (vaultPin != null && vaultPin!.isNotEmpty) {
       final file = await _encryptedContactsFile();

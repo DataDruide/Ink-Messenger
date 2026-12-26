@@ -478,9 +478,14 @@ fn build_v2_slot(pin: &str, role: u8, master_key: &[u8; 32]) -> Result<Vec<u8>, 
 }
 
 fn derive_v2_wrapping_key(pin: &str, salt: &[u8]) -> Result<SessionKey, VaultError> {
+    // Argon2id mit projektweit gepinnten Parametern (kdf.rs).
+    // ACHTUNG: Bestehende v2-Vaults, die mit Argon2::default() erzeugt wurden,
+    // sind nach dieser Änderung nicht mehr lesbar. Für den Prototyp ist das
+    // akzeptabel; eine Migrationslogik ist nicht implementiert.
     let mut key = Zeroizing::new([0u8; 32]);
+    let params = crate::kdf::kdf_params();
 
-    Argon2::default()
+    Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
         .hash_password_into(pin.as_bytes(), salt, &mut *key)
         .map_err(|_| VaultError::HashError)?;
 
@@ -559,6 +564,11 @@ fn unwrap_legacy_master(
 }
 
 fn derive_pin_wrapping_key(pin: &str, pin_hash_context: &str) -> Result<SessionKey, VaultError> {
+    // Legacy-Vault (shadow_auth.meta): HKDF direkt auf PIN.
+    // Dieser Pfad wird nur noch für die Migration alter Vaults gelesen.
+    // Neue Vaults verwenden das v2-Format mit Argon2id + Salt.
+    // Eine Umstellung auf Argon2id würde bestehende Legacy-Vaults unlesbar
+    // machen, ohne dass eine Migrationslogik existiert.
     let hk = Hkdf::<Sha3_256>::new(Some(pin_hash_context.as_bytes()), pin.as_bytes());
 
     let mut okm = Zeroizing::new([0u8; 32]);

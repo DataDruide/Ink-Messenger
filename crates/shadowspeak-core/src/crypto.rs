@@ -192,6 +192,11 @@ pub fn rotate_key(current: &mut SessionKey) -> Result<(), CryptoError> {
     Ok(())
 }
 
+/// Leitet einen Relay-Session-Schlüssel aus Join-Secret und Kanal-ID ab.
+///
+/// Dieser Pfad wird für die Relay-Frame-Verschlüsselung verwendet. Der
+/// Join-Secret ist ein Bearer-Geheimnis mit hoher Entropie (nicht der PIN),
+/// daher ist HKDF hier ausreichend.
 pub fn derive_relay_session_key(
     join_secret: &str,
     channel_id: &str,
@@ -201,6 +206,23 @@ pub fn derive_relay_session_key(
     hk.expand(b"shadowspeak-v0.1-relay-session", &mut *okm)
         .map_err(|_| CryptoError::KdfFailed)?;
     Ok(SessionKey(*okm))
+}
+
+/// Leitet einen Kontakt-Schlüssel aus PIN und Vault-Salt ab.
+///
+/// Im Gegensatz zum Relay-Pfad ist der PIN ein menschliches Geheimnis mit
+/// geringer Entropie. Deshalb wird hier Argon2id mit projektweit gepinnten
+/// Parametern verwendet (kdf.rs), nicht HKDF.
+pub fn derive_contacts_session_key(
+    pin: &str,
+    vault_salt: &[u8; 16],
+) -> Result<SessionKey, CryptoError> {
+    let key = crate::kdf::derive_key(
+        pin.as_bytes(),
+        vault_salt,
+        crate::kdf::DOMAIN_CONTACTS_KEY,
+    );
+    Ok(SessionKey(key))
 }
 
 /// Leitet einen eigenen Ed25519-Geräteschlüssel aus dem lokalen

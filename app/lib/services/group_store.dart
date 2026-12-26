@@ -169,6 +169,9 @@ class GroupStore {
 
   Future<void> _persist([List<GroupConversation>? snapshot]) async {
     _requireUnlocked();
+    final baseDir = customDir ??
+        (await getApplicationSupportDirectory()).path;
+    await VaultCrypto.cacheVaultSalt(baseDir);
     final groupsToPersist = snapshot ?? _groups;
 
     final payload = jsonEncode({

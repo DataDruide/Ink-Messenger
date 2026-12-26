@@ -129,9 +129,15 @@ Handshake oder einen daraus abgeleiteten Chat-Schluessel verwendet.
 Der lokale Vault verwendet ChaCha20-Poly1305 zur Verschluesselung der
 Vault-Nutzdaten. Ein zufaelliger Master-Key wird PIN-abhaengig verpackt.
 
-Die PIN-Pruefung verwendet Argon2 mit den Standardparametern der
-eingesetzten Bibliothek. Das Projekt legt in der hier dokumentierten
-Implementierung keine eigenen Argon2-Parameter fest.
+Die PIN-Pruefung und die Schluesselableitung fuer Vault-Metadaten und
+Kontakte verwenden Argon2id mit projektweit gepinnten Parametern:
+m=65536 KiB, t=3, p=1. Die Domain-Separation erfolgt ueber zusaetzliche
+Kontextbytes im Salt (`shadowspeak-vault-meta-key-v1`,
+`shadowspeak-vault-pin-hash-v1`, `shadowspeak-contacts-key-v1`).
+Der Vault-Salt ist 16 Bytes und wird in `shadow_auth.meta` gespeichert.
+Die Parameter sind bewusst gepinnt; eine Aenderung macht bestehende
+Vaults und Kontaktdateien unlesbar, sofern keine Migrationslogik
+implementiert wird.
 
 Die PIN-Metadaten und deren Schluesselablage muessen im Zusammenhang
 mit dem Threat Model betrachtet werden. Insbesondere liegt der

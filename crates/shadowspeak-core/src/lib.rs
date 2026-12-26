@@ -1774,3 +1774,155 @@ mod tests {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
+pub mod kdf;
+
+
+/// Verschlüsselt Kontaktdaten mit einem Argon2id-abgeleiteten Schlüssel.
+///
+/// Im Gegensatz zu `shadowspeak_relay_encrypt` wird hier nicht HKDF auf
+/// Join-Secret + Kanal-ID verwendet, sondern Argon2id auf PIN + Vault-Salt.
+/// Der Vault-Salt wird als 16-Byte-Parameter übergeben.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_contacts_encrypt(
+    pin: *const c_char,
+    vault_salt: *const u8,
+    vault_salt_len: u32,
+    aad: *const c_char,
+    plaintext: *const u8,
+    plaintext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0; }
+    }
+    if plaintext_len == 0 || plaintext_len > MAX_FFI_PAYLOAD_BYTES {
+        return 0;
+    }
+    if pin.is_null() || vault_salt.is_null() || aad.is_null()
+        || plaintext.is_null() || output.is_null() || output_len.is_null()
+    {
+        return 0;
+    }
+    if vault_salt_len != 16 {
+        return 0;
+    }
+    let Ok(pin_str) = unsafe { CStr::from_ptr(pin) }.to_str() else {
+        return 0;
+    };
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let salt: [u8; 16] = unsafe {
+        std::slice::from_raw_parts(vault_salt, 16).try_into().unwrap()
+    };
+    let Ok(key) = crypto::derive_contacts_session_key(pin_str, &salt) else {
+        return 0;
+    };
+    let plaintext_slice = unsafe { std::slice::from_raw_parts(plaintext, plaintext_len as usize) };
+    let Ok(ciphertext) = crypto::encrypt_aead(&key, aad_str.as_bytes(), plaintext_slice) else {
+        return 0;
+    };
+    if ciphertext.len() > output_capacity as usize {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(ciphertext.as_ptr(), output, ciphertext.len());
+        *output_len = ciphertext.len() as u32;
+    }
+    1
+}
+
+
+/// Liest den 16-Byte-Salt des Real-Slots aus `shadow_vault.v2`.
+///
+/// Der Salt wird für die Argon2id-Ableitung des Kontakt-Schlüssels benötigt.
+/// Gibt 1 bei Erfolg zurück und schreibt 16 Bytes in `output`.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_vault_get_salt(
+    base_dir: *const c_char,
+    output: *mut u8,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0; }
+    }
+    if base_dir.is_null() || output.is_null() || output_len.is_null() {
+        return 0;
+    }
+    let Ok(dir_str) = unsafe { CStr::from_ptr(base_dir) }.to_str() else {
+        return 0;
+    };
+    let dir = std::path::Path::new(dir_str);
+    let v2_path = dir.join("shadow_vault.v2");
+    let Ok(blob) = std::fs::read(&v2_path) else {
+        return 0;
+    };
+    if blob.len() < 8 + 2 * 16 || !blob.starts_with(b"SHDWV002") {
+        return 0;
+    }
+    // Slot 0 (Real-Slot) beginnt bei Offset 8, Salt ist die ersten 16 Bytes.
+    let salt = &blob[8..24];
+    unsafe {
+        std::ptr::copy_nonoverlapping(salt.as_ptr(), output, 16);
+        *output_len = 16;
+    }
+    1
+}
+
+
+/// Entschlüsselt Kontaktdaten mit einem Argon2id-abgeleiteten Schlüssel.
+///
+/// Gegenstück zu `shadowspeak_contacts_encrypt`.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_contacts_decrypt(
+    pin: *const c_char,
+    vault_salt: *const u8,
+    vault_salt_len: u32,
+    aad: *const c_char,
+    ciphertext: *const u8,
+    ciphertext_len: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0; }
+    }
+    if ciphertext_len == 0 || ciphertext_len > MAX_FFI_PAYLOAD_BYTES + 28 {
+        return 0;
+    }
+    if pin.is_null() || vault_salt.is_null() || aad.is_null()
+        || ciphertext.is_null() || output.is_null() || output_len.is_null()
+    {
+        return 0;
+    }
+    if vault_salt_len != 16 {
+        return 0;
+    }
+    let Ok(pin_str) = unsafe { CStr::from_ptr(pin) }.to_str() else {
+        return 0;
+    };
+    let Ok(aad_str) = unsafe { CStr::from_ptr(aad) }.to_str() else {
+        return 0;
+    };
+    let salt: [u8; 16] = unsafe {
+        std::slice::from_raw_parts(vault_salt, 16).try_into().unwrap()
+    };
+    let Ok(key) = crypto::derive_contacts_session_key(pin_str, &salt) else {
+        return 0;
+    };
+    let ciphertext_slice = unsafe { std::slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
+    let Ok(plaintext) = crypto::decrypt_aead(&key, aad_str.as_bytes(), ciphertext_slice) else {
+        return 0;
+    };
+    if plaintext.len() > output_capacity as usize {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(plaintext.as_ptr(), output, plaintext.len());
+        *output_len = plaintext.len() as u32;
+    }
+    1
+}

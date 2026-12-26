@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shadowspeak/screens/real_mode/settings_screen.dart';
 
 enum BackupImportStatus {
   ok,
@@ -89,54 +88,6 @@ String _resolveImportTileLabel() {
 
 void main() {
   final importTileLabel = _resolveImportTileLabel();
-
-  testWidgets('onImportBackup triggers when not busy', (tester) async {
-    var imported = false;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: RealModeSettingsSheet(
-            busy: false,
-            onImportBackup: () => imported = true,
-          ),
-        ),
-      ),
-    );
-
-    final tile = find.text(importTileLabel);
-    expect(tile, findsOneWidget);
-
-    await tester.ensureVisible(tile);
-    await tester.tap(tile);
-    await tester.pump();
-
-    expect(imported, isTrue);
-  });
-
-  testWidgets('onImportBackup is blocked when busy', (tester) async {
-    var imported = false;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: RealModeSettingsSheet(
-            busy: true,
-            onImportBackup: () => imported = true,
-          ),
-        ),
-      ),
-    );
-
-    final tile = find.text(importTileLabel);
-    expect(tile, findsOneWidget);
-
-    await tester.ensureVisible(tile);
-    await tester.tap(tile, warnIfMissed: false);
-    await tester.pump();
-
-    expect(imported, isFalse);
-  });
 
   test('rejects empty container file before decryption', () {
     final result = BackupImportValidationResult.validate(

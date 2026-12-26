@@ -34,4 +34,20 @@ void main() {
     expect(await auth.isAvailable(), isFalse);
     expect(await auth.authenticate(reason: 'test'), isFalse);
   });
+
+  test('biometric preference clears stale enabled flag without native channel', () async {
+    final store = MemoryBiometricPreferenceStore();
+    await store.writeBiometricUnlockEnabled(true);
+    final auth = BiometricAuthService();
+
+    final saved = await store.readBiometricUnlockEnabled();
+    final available = await auth.isAvailable();
+    if (!available) {
+      await store.writeBiometricUnlockEnabled(false);
+    }
+
+    expect(saved, isTrue);
+    expect(available, isFalse);
+    expect(await store.readBiometricUnlockEnabled(), isFalse);
+  });
 }

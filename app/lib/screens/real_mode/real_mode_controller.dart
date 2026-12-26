@@ -67,6 +67,8 @@ class RealModeController extends ChangeNotifier {
   bool minimizeMetadata = true;
   final ScreenProtectionService _screenProtection = ScreenProtectionService();
   final BiometricAuthService _biometricAuth = BiometricAuthService();
+  late final BiometricPreferenceStore _biometricPrefs =
+      MemoryBiometricPreferenceStore();
   int selectedSection = 0;
   bool isLocked = false;
   bool isScreenSaverVisible = false;
@@ -1647,10 +1649,33 @@ class RealModeController extends ChangeNotifier {
     );
   }
 
+  Future<void> restoreBiometricUnlockPreference() async {
+    final saved = await _biometricPrefs.readBiometricUnlockEnabled();
+    if (!saved) {
+      if (biometricUnlock) {
+        biometricUnlock = false;
+        notifyListeners();
+      }
+      return;
+    }
+
+    final available = await _biometricAuth.isAvailable();
+    if (!available) {
+      biometricUnlock = false;
+      await _biometricPrefs.writeBiometricUnlockEnabled(false);
+      notifyListeners();
+      return;
+    }
+
+    biometricUnlock = true;
+    notifyListeners();
+  }
+
   Future<void> _handleBiometricUnlockChanged(bool enabled) async {
     touchActivity();
     if (!enabled) {
       biometricUnlock = false;
+      await _biometricPrefs.writeBiometricUnlockEnabled(false);
       notifyListeners();
       return;
     }
@@ -1659,6 +1684,7 @@ class RealModeController extends ChangeNotifier {
       reason: 'Biometrische Entsperrung für Epoka aktivieren',
     );
     biometricUnlock = ok;
+    await _biometricPrefs.writeBiometricUnlockEnabled(ok);
     notifyListeners();
 
     if (!ok && context.mounted) {
@@ -1674,6 +1700,7 @@ class RealModeController extends ChangeNotifier {
   }
 
   void _clearDebugLogs() {
+    // Log-Buffer-Hook (noch kein aktiver Puffer angebunden).
     touchActivity();
     notifyListeners();
   }

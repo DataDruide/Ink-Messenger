@@ -6,7 +6,6 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
-import 'package:meta/meta.dart';
 import 'mailbox_fetcher.dart';
 import 'relay_endpoint_pool.dart';
 import 'package:http/http.dart' as http;

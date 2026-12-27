@@ -8,10 +8,13 @@ typedef FetchRawBucketsFn = Future<List<Uint8List>> Function({
 });
 
 class ShadowspeakRelayMailboxClient implements RelayMailboxClient {
-  ShadowspeakRelayMailboxClient({required FetchRawBucketsFn fetchRawBuckets})
-      : _fetchRawBuckets = fetchRawBuckets;
+  ShadowspeakRelayMailboxClient({
+    required FetchRawBucketsFn fetchRawBuckets,
+    this.deduplicateTags = true,
+  }) : _fetchRawBuckets = fetchRawBuckets;
 
   final FetchRawBucketsFn _fetchRawBuckets;
+  final bool deduplicateTags;
 
   @override
   Future<List<Uint8List>> fetchBuckets({
@@ -19,11 +22,35 @@ class ShadowspeakRelayMailboxClient implements RelayMailboxClient {
     required int paddedBlockBytes,
     required int dummyCount,
   }) async {
-    if (bucketTags.isEmpty) {
+    if (paddedBlockBytes <= 0) {
+      throw ArgumentError.value(
+        paddedBlockBytes,
+        'paddedBlockBytes',
+        'muss groesser als 0 sein',
+      );
+    }
+    if (dummyCount < 0) {
+      throw ArgumentError.value(
+        dummyCount,
+        'dummyCount',
+        'darf nicht negativ sein',
+      );
+    }
+
+    final trimmed = bucketTags
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty);
+
+    final normalizedTags = deduplicateTags
+        ? trimmed.toSet().toList(growable: false)
+        : trimmed.toList(growable: false);
+
+    if (normalizedTags.isEmpty) {
       return const <Uint8List>[];
     }
+
     return _fetchRawBuckets(
-      bucketTags: bucketTags,
+      bucketTags: normalizedTags,
       paddedBlockBytes: paddedBlockBytes,
       dummyCount: dummyCount,
     );

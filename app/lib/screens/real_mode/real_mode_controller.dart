@@ -462,6 +462,7 @@ class RealModeController extends ChangeNotifier {
   void _showScreenSaver() {
     if (isScreenSaverVisible || screenSaverVerifier == null) return;
     _screenSaverTimer?.cancel();
+    screenSaverUnlockController.clear();
     isScreenSaverVisible = true;
     screenSaverError = null;
     notifyListeners();
@@ -886,23 +887,58 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _confirmInviteRelay(String origin) async {
+String _normalizeOriginForCompare(String? raw) {
+  if (raw == null) return '';
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.host.isEmpty) {
+    return trimmed.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+  }
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+  final defaultPort = (scheme == 'https' && uri.port == 443) ||
+      (scheme == 'http' && uri.port == 80);
+  final portPart =
+      (uri.hasPort && !defaultPort) ? ':${uri.port}' : '';
+  return '$scheme://$host$portPart';
+}
+
+  Future<bool> _confirmInviteRelay(
+    String origin, {
+    String? configuredOrigin,
+  }) async {
     if (_disposed || !context.mounted) return false;
 
+    final normalizedConfigured = _normalizeOriginForCompare(configuredOrigin);
+    final isForeignRelay =
+        normalizedConfigured.isNotEmpty && normalizedConfigured != origin;
     final displayedOrigin = origin;
     return await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (ctx) => AlertDialog(
-            title: const Text('Unbekanntes Relay bestätigen'),
+            title: Text(
+              isForeignRelay
+                  ? 'Fremdes Relay bestätigen'
+                  : 'Relay-Beitritt bestätigen',
+            ),
             content: Text(
-              'Diese Einladung verwendet folgendes Relay:\n\n'
-              '$displayedOrigin\n\n'
-              'Der Relay-Betreiber kann deine IP-Adresse sowie '
-              'Verbindungszeitpunkte und Verkehrsdaten erkennen und '
-              'die Verbindung blockieren. Die Ende-zu-Ende-verschlüsselten '
-              'Nachrichteninhalte kann er dadurch nicht lesen.\n\n'
-              'Möchtest du diesem Relay für diesen Beitritt vertrauen?',
+              isForeignRelay
+                  ? 'Diese Einladung verwendet ein abweichendes Relay:\n\n'
+                      '$displayedOrigin\n\n'
+                      'Der Relay-Betreiber kann deine IP-Adresse sowie '
+                      'Verbindungszeitpunkte und Verkehrsdaten erkennen und '
+                      'die Verbindung blockieren. Die Ende-zu-Ende-verschlüsselten '
+                      'Nachrichteninhalte kann er dadurch nicht lesen.\n\n'
+                      'Möchtest du diesem Relay für diesen Beitritt vertrauen?'
+                  : 'Diese Einladung verwendet dein konfiguriertes Relay:\n\n'
+                      '$displayedOrigin\n\n'
+                      'Der Relay-Betreiber kann deine IP-Adresse sowie '
+                      'Verbindungszeitpunkte und Verkehrsdaten erkennen und '
+                      'die Verbindung blockieren. Die Ende-zu-Ende-verschlüsselten '
+                      'Nachrichteninhalte kann er dadurch nicht lesen.\n\n'
+                      'Möchtest du diesem Relay für diesen Beitritt vertrauen?',
             ),
             actions: [
               TextButton(
@@ -950,7 +986,10 @@ class RealModeController extends ChangeNotifier {
         payload,
         baseUrl: _relay.baseUrl,
       );
-      final confirmed = await _confirmInviteRelay(relayOrigin);
+      final confirmed = await _confirmInviteRelay(
+        relayOrigin,
+        configuredOrigin: _relay.baseUrl,
+      );
       if (!confirmed || _disposed || !context.mounted) return;
     } catch (e) {
       if (context.mounted) {

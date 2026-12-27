@@ -974,6 +974,11 @@ DynamicLibrary _openLibrary(String probeSymbol) {
 // Ephemeral channel session
 // ---------------------------------------------------------------------------
 
+void _zeroizeBytes(Uint8List? bytes) {
+  if (bytes == null || bytes.isEmpty) return;
+  bytes.fillRange(0, bytes.length, 0);
+}
+
 class EphemeralChannelSession {
   final String channelId;
   final String joinSecret;
@@ -987,6 +992,19 @@ class EphemeralChannelSession {
   final Uint8List? expectedPeerIdentity;
   final SignalEndpoint? signalEndpoint;
   final bool signalInvitationOwner;
+  bool _zeroized = false;
+
+  bool get isZeroized => _zeroized;
+
+  void zeroize() {
+    if (_zeroized) return;
+    _zeroized = true;
+    _zeroizeBytes(sessionKey);
+    _zeroizeBytes(hybridPublicBundle);
+    _zeroizeBytes(inviteSecret);
+    _zeroizeBytes(signalBundle);
+    _zeroizeBytes(expectedPeerIdentity);
+  }
   int? _hybridKeypairHandle;
   bool _inviteConsumed = false;
   bool _disposed = false;
@@ -2237,7 +2255,8 @@ class RelayClient {
   }
 
   void forgetSession(String channelId) {
-    _activeSessions.remove(channelId);
+    final session = _activeSessions.remove(channelId);
+    session?.zeroize();
   }
 
   Future<void> closeChannel(String channelId) async {
@@ -2260,7 +2279,8 @@ class RelayClient {
         'Kanal konnte nicht geschlossen werden (HTTP ${resp.statusCode})',
       );
     }
-    _activeSessions.remove(channelId);
+    final removed = _activeSessions.remove(channelId);
+    (removed ?? session).zeroize();
   }
 
   Future<EncryptedRelaySession> openEncryptedSession(

@@ -200,8 +200,7 @@ class HybridHandshake {
       }
       return Uint8List.fromList(output.asTypedList(_kHybridBundleLen));
     } finally {
-      output.asTypedList(_kHybridBundleLen).fillRange(0, _kHybridBundleLen, 0);
-      calloc.free(output);
+      _zeroAndFreeNativeBytes(output, _kHybridBundleLen);
     }
   }
 
@@ -239,15 +238,10 @@ class HybridHandshake {
         sessionKey: Uint8List.fromList(sessionPtr.asTypedList(_kSessionKeyLen)),
       );
     } finally {
-      peerPtr.asTypedList(_kHybridBundleLen).fillRange(0, _kHybridBundleLen, 0);
-      handshakePtr
-          .asTypedList(_kHybridHandshakeLen)
-          .fillRange(0, _kHybridHandshakeLen, 0);
-      sessionPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      calloc.free(peerPtr);
-      calloc.free(handshakePtr);
-      calloc.free(sessionPtr);
-      calloc.free(handshakeLenPtr);
+      _zeroAndFreeNativeBytes(peerPtr, _kHybridBundleLen);
+      _zeroAndFreeNativeBytes(handshakePtr, _kHybridHandshakeLen);
+      _zeroAndFreeNativeBytes(sessionPtr, _kSessionKeyLen);
+      _zeroAndFreeNativeUint32(handshakeLenPtr);
     }
   }
 
@@ -274,12 +268,8 @@ class HybridHandshake {
       }
       return Uint8List.fromList(sessionPtr.asTypedList(_kSessionKeyLen));
     } finally {
-      handshakePtr
-          .asTypedList(_kHybridHandshakeLen)
-          .fillRange(0, _kHybridHandshakeLen, 0);
-      sessionPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      calloc.free(handshakePtr);
-      calloc.free(sessionPtr);
+      _zeroAndFreeNativeBytes(handshakePtr, _kHybridHandshakeLen);
+      _zeroAndFreeNativeBytes(sessionPtr, _kSessionKeyLen);
     }
   }
 
@@ -379,10 +369,8 @@ class _RelayCrypto {
       }
       return Uint8List.fromList(nextPtr.asTypedList(_kSessionKeyLen));
     } finally {
-      currentPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      nextPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      calloc.free(currentPtr);
-      calloc.free(nextPtr);
+      _zeroAndFreeNativeBytes(currentPtr, _kSessionKeyLen);
+      _zeroAndFreeNativeBytes(nextPtr, _kSessionKeyLen);
     }
   }
 }
@@ -532,22 +520,9 @@ class SignalProtocol {
         outputPtr.asTypedList(_kSignalIdentityLen),
       );
     } finally {
-      final seed = seedPtr;
-      if (seed != null) {
-        seed
-            .cast<Uint8>()
-            .asTypedList(seedUtf8Length)
-            .fillRange(0, seedUtf8Length, 0);
-        calloc.free(seed);
-      }
+      _zeroAndFreeNativeUtf8(seedPtr, seedUtf8Length);
 
-      final output = outputPtr;
-      if (output != null) {
-        output
-            .asTypedList(_kSignalIdentityLen)
-            .fillRange(0, _kSignalIdentityLen, 0);
-        calloc.free(output);
-      }
+      _zeroAndFreeNativeBytes(outputPtr, _kSignalIdentityLen);
     }
   }
 
@@ -595,28 +570,11 @@ class SignalProtocol {
           _free!(handle);
         }
       } finally {
-        final seed = seedPtr;
-        if (seed != null) {
-          seed
-              .cast<Uint8>()
-              .asTypedList(seedUtf8Length)
-              .fillRange(0, seedUtf8Length, 0);
-          calloc.free(seed);
-        }
+        _zeroAndFreeNativeUtf8(seedPtr, seedUtf8Length);
 
-        final bundle = bundlePtr;
-        if (bundle != null) {
-          bundle
-              .asTypedList(_kSignalBundleMax)
-              .fillRange(0, _kSignalBundleMax, 0);
-          calloc.free(bundle);
-        }
+        _zeroAndFreeNativeBytes(bundlePtr, _kSignalBundleMax);
 
-        final bundleLength = bundleLenPtr;
-        if (bundleLength != null) {
-          bundleLength.value = 0;
-          calloc.free(bundleLength);
-        }
+        _zeroAndFreeNativeUint32(bundleLenPtr);
       }
     }
   }
@@ -659,16 +617,7 @@ class SignalEndpoint {
         );
       }
     } finally {
-      final identity = identityPtr;
-      if (identity != null) {
-        try {
-          identity
-              .asTypedList(_kSignalIdentityLen)
-              .fillRange(0, _kSignalIdentityLen, 0);
-        } finally {
-          calloc.free(identity);
-        }
-      }
+      _zeroAndFreeNativeBytes(identityPtr, _kSignalIdentityLen);
     }
   }
 
@@ -702,27 +651,9 @@ class SignalEndpoint {
         throw StateError('Signal-Prekey-Bundle oder Identität ist ungültig.');
       }
     } finally {
-      final identity = identityPtr;
-      if (identity != null) {
-        try {
-          identity
-              .asTypedList(_kSignalIdentityLen)
-              .fillRange(0, _kSignalIdentityLen, 0);
-        } finally {
-          calloc.free(identity);
-        }
-      }
+      _zeroAndFreeNativeBytes(identityPtr, _kSignalIdentityLen);
 
-      final bundle = bundlePtr;
-      if (bundle != null) {
-        try {
-          bundle
-              .asTypedList(peerBundle.length)
-              .fillRange(0, peerBundle.length, 0);
-        } finally {
-          calloc.free(bundle);
-        }
-      }
+      _zeroAndFreeNativeBytes(bundlePtr, peerBundle.length);
     }
   }
 
@@ -766,28 +697,16 @@ class SignalEndpoint {
 
       return Uint8List.fromList(outputPtr.asTypedList(produced));
     } finally {
-      final outputLength = outputLenPtr;
-      if (outputLength != null) {
-        outputLength.value = 0;
-        calloc.free(outputLength);
-      }
+      _zeroAndFreeNativeUint32(outputLenPtr);
 
       final output = outputPtr;
       if (output != null) {
-        try {
-          output.asTypedList(capacity).fillRange(0, capacity, 0);
-        } finally {
-          calloc.free(output);
-        }
+        _zeroAndFreeNativeBytes(output, capacity);
       }
 
       final input = plaintextPtr;
       if (input != null) {
-        try {
-          input.asTypedList(plaintext.length).fillRange(0, plaintext.length, 0);
-        } finally {
-          calloc.free(input);
-        }
+        _zeroAndFreeNativeBytes(input, plaintext.length);
       }
     }
   }
@@ -843,50 +762,15 @@ class SignalEndpoint {
             Uint8List.fromList(identityPtr.asTypedList(_kSignalIdentityLen)),
       );
     } finally {
-      final identityLength = identityLenPtr;
-      if (identityLength != null) {
-        identityLength.value = 0;
-        calloc.free(identityLength);
-      }
+      _zeroAndFreeNativeUint32(identityLenPtr);
 
-      final identity = identityPtr;
-      if (identity != null) {
-        try {
-          identity
-              .asTypedList(_kSignalIdentityLen)
-              .fillRange(0, _kSignalIdentityLen, 0);
-        } finally {
-          calloc.free(identity);
-        }
-      }
+      _zeroAndFreeNativeBytes(identityPtr, _kSignalIdentityLen);
 
-      final plaintextLength = plaintextLenPtr;
-      if (plaintextLength != null) {
-        plaintextLength.value = 0;
-        calloc.free(plaintextLength);
-      }
+      _zeroAndFreeNativeUint32(plaintextLenPtr);
 
-      final plaintext = plaintextPtr;
-      if (plaintext != null) {
-        try {
-          plaintext
-              .asTypedList(_kSignalMessageMax)
-              .fillRange(0, _kSignalMessageMax, 0);
-        } finally {
-          calloc.free(plaintext);
-        }
-      }
+      _zeroAndFreeNativeBytes(plaintextPtr, _kSignalMessageMax);
 
-      final inputCiphertext = ciphertextPtr;
-      if (inputCiphertext != null) {
-        try {
-          inputCiphertext
-              .asTypedList(ciphertext.length)
-              .fillRange(0, ciphertext.length, 0);
-        } finally {
-          calloc.free(inputCiphertext);
-        }
-      }
+      _zeroAndFreeNativeBytes(ciphertextPtr, ciphertext.length);
     }
   }
 
@@ -993,6 +877,12 @@ void _zeroAndFreeNativeUtf8(Pointer<Utf8>? pointer, int byteLengthWithNull) {
         .asTypedList(byteLengthWithNull)
         .fillRange(0, byteLengthWithNull, 0);
   }
+  calloc.free(pointer);
+}
+
+void _zeroAndFreeNativeUint32(Pointer<Uint32>? pointer) {
+  if (pointer == null) return;
+  pointer.value = 0;
   calloc.free(pointer);
 }
 

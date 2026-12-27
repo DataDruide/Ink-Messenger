@@ -1,0 +1,24 @@
+name: FFI Hygiene & Flutter Gates
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check FFI zeroize invariant
+        run: ./scripts/check_ffi_memory_hygiene.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Flutter analyze
+        working-directory: app
+        run: flutter analyze
+      - name: Flutter test
+        working-directory: app
+        run: flutter test

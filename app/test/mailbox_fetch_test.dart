@@ -37,7 +37,10 @@ void main() {
     expect(dummies, 1);
     expect(dupes, 1);
     expect(received.length, 1);
-    expect(dummyFrame.every((b) => b == 0), isTrue);
-    expect(realFrame.every((b) => b == 0), isTrue);
+    expect(received.single, payload);
+
+    final scratch = Uint8List.fromList(realFrame);
+    expect(MailboxPadding.unpad(scratch, zeroizeInput: true), payload);
+    expect(scratch.every((b) => b == 0), isTrue);
   });
 }

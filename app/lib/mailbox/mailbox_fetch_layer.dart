@@ -58,7 +58,7 @@ class MailboxPadding {
       final flags = frame[1];
       final payloadLen = ByteData.sublistView(frame).getUint32(2, Endian.big);
       if ((flags & flagDummy) != 0) {
-        if (payloadLen != 0) throw FormatException('Dummy-Frame mit payload_len != 0.');
+        if (payloadLen != 0) throw const FormatException('Dummy-Frame mit payload_len != 0.');
         return null;
       }
       if (payloadLen > frame.length - headerBytes) {

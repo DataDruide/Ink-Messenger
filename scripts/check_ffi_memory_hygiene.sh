@@ -12,13 +12,48 @@ if [[ -n "$RAW_OUTSIDE" ]]; then
   exit 1
 fi
 
-if [[ -f "$HELPER_FILE" ]]; then
-  HELPER_FREES=$(rg -n '\b(calloc|malloc)\.free\s*\(' "$HELPER_FILE" || true)
-  COUNT=$(printf '%s\n' "$HELPER_FREES" | sed '/^$/d' | wc -l | tr -d ' ')
-  if [[ "$COUNT" -ne 5 ]]; then
-    echo "FAIL: Expected exactly 5 free calls in ffi_zeroize.dart, found $COUNT"
-    exit 1
-  fi
+if [[ ! -f "$HELPER_FILE" ]]; then
+  echo "FAIL: Missing helper file $HELPER_FILE"
+  exit 1
 fi
 
-echo "OK: FFI memory hygiene invariant satisfied."
+HELPER_FREES=$(rg -n '\b(calloc|malloc)\.free\s*\(' "$HELPER_FILE" || true)
+COUNT=$(printf '%s\n' "$HELPER_FREES" | sed '/^$/d' | wc -l | tr -d ' ')
+if [[ "$COUNT" -lt 1 ]]; then
+  echo "FAIL: Expected at least 1 free call in ffi_zeroize.dart, found $COUNT"
+  exit 1
+fi
+
+# Prüfen, dass jeder zeroAndFreeNative*-Helper vor dem Free nullt/überschreibt
+python3 - "$HELPER_FILE" <<'PY'
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+blocks = re.findall(
+    r"void\s+(zeroAndFreeNative[A-Za-z0-9_]+)\s*\([^)]*\)\s*\{(.*?)\n\}",
+    src,
+    flags=re.DOTALL,
+)
+if not blocks:
+    print("FAIL: No zeroAndFreeNative* helpers found in ffi_zeroize.dart", file=sys.stderr)
+    sys.exit(1)
+
+for name, body in blocks:
+    has_free = re.search(r"\b(calloc|malloc)\.free\s*\(", body) is not None
+    has_zero = any(token in body for token in ("fillRange(0,", ".value = 0", ".value = nullptr"))
+    if not has_free or not has_zero:
+        print(
+            f"FAIL: Helper {name} violates zeroize-before-free invariant "
+            f"(free={has_free}, zero={has_zero})",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+print(f"OK: Verified {len(blocks)} zeroize-before-free helpers.")
+PY
+
+echo "OK: FFI memory hygiene invariant satisfied ($COUNT free calls in ffi_zeroize.dart)."

@@ -439,6 +439,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     } catch (_) {
       if (outPtr.value != nullptr && outLen.value > 0) {
         freeFn(outPtr.value, outLen.value);
+        outPtr.value = nullptr;
+        outLen.value = 0;
       }
       if (wroteFile && await outFile.exists()) {
         try {
@@ -448,6 +450,9 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       rethrow;
     } finally {
       passPtr.asTypedList(passBytes.length).fillRange(0, passBytes.length, 0);
+      payloadPtr
+          .asTypedList(payloadBytes.length)
+          .fillRange(0, payloadBytes.length, 0);
       calloc.free(passPtr);
       calloc.free(payloadPtr);
       calloc.free(outPtr);
@@ -1040,6 +1045,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
           .cast<Uint8>()
           .asTypedList(passwordByteLength)
           .fillRange(0, passwordByteLength, 0);
+      outputPtr.asTypedList(512).fillRange(0, 512, 0);
+      outputLenPtr.value = 0;
       calloc.free(passwordPtr);
       calloc.free(outputPtr);
       calloc.free(outputLenPtr);

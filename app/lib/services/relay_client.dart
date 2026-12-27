@@ -301,7 +301,8 @@ class HybridHandshake {
 
     final keyPtr = calloc<Uint8>(_kSessionKeyLen);
     final secretPtr = calloc<Uint8>(_kSessionKeyLen);
-    final channelPtr = channelId.toNativeUtf8();
+    final channelUtf8Length = utf8.encode(channelId).length + 1;
+    final channelPtr = channelId.toNativeUtf8(allocator: calloc);
     final handshakePtr = calloc<Uint8>(16);
     final outputPtr = calloc<Uint8>(_kSessionKeyLen);
     try {
@@ -325,9 +326,13 @@ class HybridHandshake {
       secretPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
       handshakePtr.asTypedList(16).fillRange(0, 16, 0);
       outputPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
+      channelPtr
+          .cast<Uint8>()
+          .asTypedList(channelUtf8Length)
+          .fillRange(0, channelUtf8Length, 0);
       calloc.free(keyPtr);
       calloc.free(secretPtr);
-      malloc.free(channelPtr);
+      calloc.free(channelPtr);
       calloc.free(handshakePtr);
       calloc.free(outputPtr);
     }

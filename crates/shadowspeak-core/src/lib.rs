@@ -262,11 +262,11 @@ pub unsafe extern "C" fn shadowspeak_screensaver_password_hash(
     let Ok(password) = unsafe { CStr::from_ptr(password) }.to_str() else {
         return 0;
     };
-    let encoded_hash = match vault::hash_screensaver_password(password) {
+    let mut encoded_hash = Zeroizing::new(match vault::hash_screensaver_password(password) {
         Ok(encoded_hash) => encoded_hash,
         Err(vault::VaultError::InvalidPin) => return -1,
         Err(_) => return -2,
-    };
+    });
     let encoded_bytes = encoded_hash.as_bytes();
     if encoded_bytes.len() > output_capacity as usize {
         return -3;
@@ -275,6 +275,7 @@ pub unsafe extern "C" fn shadowspeak_screensaver_password_hash(
         std::ptr::copy_nonoverlapping(encoded_bytes.as_ptr(), output, encoded_bytes.len());
         *output_len = encoded_bytes.len() as u32;
     }
+    encoded_hash.zeroize();
     1
 }
 
@@ -1357,10 +1358,12 @@ pub unsafe extern "C" fn shadowspeak_v3_session_close(handle: *const u8) -> i32 
         std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), V3_HANDLE_BYTES);
     }
 
-    match vault_v3_session::close(&session_handle) {
+    let res = match vault_v3_session::close(&session_handle) {
         Ok(()) => 1,
         Err(_) => 0,
-    }
+    };
+    session_handle.zeroize();
+    res
 }
 
 /// Invalidiert alle aktiven V3-Sessions, z. B. beim Sperren oder Beenden.

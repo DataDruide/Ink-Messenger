@@ -6,6 +6,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 import 'mailbox_fetcher.dart';
 import 'relay_endpoint_pool.dart';
 import 'package:http/http.dart' as http;
@@ -2254,6 +2255,11 @@ class RelayClient {
     );
   }
 
+  @visibleForTesting
+  void registerSessionForTesting(EphemeralChannelSession session) {
+    _activeSessions[session.channelId] = session;
+  }
+
   void forgetSession(String channelId) {
     final session = _activeSessions.remove(channelId);
     session?.zeroize();
@@ -2267,13 +2273,22 @@ class RelayClient {
     final uri = Uri.parse(
       '${session.relayOrigin}/channels/${Uri.encodeComponent(channelId)}/close',
     );
-    final resp = await http.post(
-      uri,
-      headers: {
-        'x-shadow-secret': session.joinSecret,
-        'Content-Type': 'application/json',
-      },
-    );
+    final client = _httpClient;
+    final resp = client != null
+        ? await client.post(
+            uri,
+            headers: {
+              'x-shadow-secret': session.joinSecret,
+              'Content-Type': 'application/json',
+            },
+          )
+        : await http.post(
+            uri,
+            headers: {
+              'x-shadow-secret': session.joinSecret,
+              'Content-Type': 'application/json',
+            },
+          );
     if (resp.statusCode != 204 && resp.statusCode != 404) {
       throw Exception(
         'Kanal konnte nicht geschlossen werden (HTTP ${resp.statusCode})',

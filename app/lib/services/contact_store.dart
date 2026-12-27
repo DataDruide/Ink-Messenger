@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shadowspeak_app/services/relay_client.dart';
 import 'package:flutter/foundation.dart';
+import 'ffi_zeroize.dart';
 
 // ---------------------------------------------------------------------------
 // Native Bindings
@@ -265,11 +266,9 @@ class VaultCrypto {
         _cachedVaultSalt = fallback;
       }
     } finally {
-      saltPtr.asTypedList(16).fillRange(0, 16, 0);
-      saltLenPtr.value = 0;
-      calloc.free(saltPtr);
-      calloc.free(saltLenPtr);
-      calloc.free(baseDirPtr);
+      zeroAndFreeNativeBytes(saltPtr, 16);
+      zeroAndFreeNativeUint32(saltLenPtr);
+      zeroAndFreeNativeUtf8(baseDirPtr, utf8.encode(baseDir).length + 1);
     }
   }
 
@@ -336,13 +335,9 @@ class VaultCrypto {
       }
       return Uint8List.fromList(outputPtr.asTypedList(_publicKeyLen));
     } finally {
-      pinPtr
-          .cast<Uint8>()
-          .asTypedList(pinUtf8Length)
-          .fillRange(0, pinUtf8Length, 0);
-      calloc.free(pinPtr);
-      calloc.free(contextPtr);
-      calloc.free(outputPtr);
+      zeroAndFreeNativeUtf8(pinPtr, pinUtf8Length);
+      zeroAndFreeNativeUtf8(contextPtr, utf8.encode(context).length + 1);
+      zeroAndFreeNativeBytes(outputPtr, _publicKeyLen);
     }
   }
 
@@ -377,14 +372,10 @@ class VaultCrypto {
       }
       return Uint8List.fromList(outputPtr.asTypedList(_signatureLen));
     } finally {
-      pinPtr
-          .cast<Uint8>()
-          .asTypedList(pinUtf8Length)
-          .fillRange(0, pinUtf8Length, 0);
-      calloc.free(pinPtr);
-      calloc.free(contextPtr);
-      calloc.free(messagePtr);
-      calloc.free(outputPtr);
+      zeroAndFreeNativeUtf8(pinPtr, pinUtf8Length);
+      zeroAndFreeNativeUtf8(contextPtr, utf8.encode(context).length + 1);
+      zeroAndFreeNativeBytes(messagePtr, message.length);
+      zeroAndFreeNativeBytes(outputPtr, _signatureLen);
     }
   }
 
@@ -417,9 +408,9 @@ class VaultCrypto {
           ) ==
           1;
     } finally {
-      calloc.free(publicPtr);
-      calloc.free(signaturePtr);
-      calloc.free(messagePtr);
+      zeroAndFreeNativeBytes(publicPtr, _publicKeyLen);
+      zeroAndFreeNativeBytes(signaturePtr, _signatureLen);
+      zeroAndFreeNativeBytes(messagePtr, message.length);
     }
   }
 
@@ -491,16 +482,16 @@ class VaultCrypto {
             outputCapacity == 0 ? 1 : outputCapacity,
             0,
           );
-      saltPtr.asTypedList(16).fillRange(0, 16, 0);
-      outputLenPtr.value = 0;
-      saltLenPtr.value = 0;
-      calloc.free(secretPtr);
-      calloc.free(aadPtr);
-      calloc.free(inputPtr);
-      calloc.free(outputPtr);
-      calloc.free(outputLenPtr);
-      calloc.free(saltPtr);
-      calloc.free(saltLenPtr);
+      zeroAndFreeNativeUtf8(secretPtr, utf8.encode(pin).length + 1);
+      zeroAndFreeNativeUtf8(aadPtr, utf8.encode(aad).length + 1);
+      zeroAndFreeNativeBytes(inputPtr, input.isEmpty ? 1 : input.length);
+      zeroAndFreeNativeBytes(
+        outputPtr,
+        outputCapacity == 0 ? 1 : outputCapacity,
+      );
+      zeroAndFreeNativeUint32(outputLenPtr);
+      zeroAndFreeNativeBytes(saltPtr, 16);
+      zeroAndFreeNativeUint32(saltLenPtr);
     }
   }
 

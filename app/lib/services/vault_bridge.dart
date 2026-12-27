@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'privacy_bridge.dart';
 import 'panic_wipe_sequence.dart';
+import 'ffi_zeroize.dart';
 
 void _vaultLog(String message, {Object? error, StackTrace? stackTrace}) {
   if (kDebugMode) {
@@ -453,10 +454,10 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       payloadPtr
           .asTypedList(payloadBytes.length)
           .fillRange(0, payloadBytes.length, 0);
-      calloc.free(passPtr);
-      calloc.free(payloadPtr);
-      calloc.free(outPtr);
-      calloc.free(outLen);
+      zeroAndFreeNativeBytes(passPtr, passBytes.length);
+      zeroAndFreeNativeBytes(payloadPtr, payloadBytes.length);
+      zeroAndFreeNativePointerPtr(outPtr);
+      zeroAndFreeNativeIntPtr(outLen);
     }
   }
 
@@ -526,10 +527,10 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     } finally {
       passPtr.asTypedList(passBytes.length).fillRange(0, passBytes.length, 0);
       containerPtr.asTypedList(containerBytes.length).fillRange(0, containerBytes.length, 0);
-      calloc.free(passPtr);
-      calloc.free(containerPtr);
-      calloc.free(outPtr);
-      calloc.free(outLen);
+      zeroAndFreeNativeBytes(passPtr, passBytes.length);
+      zeroAndFreeNativeBytes(containerPtr, containerBytes.length);
+      zeroAndFreeNativePointerPtr(outPtr);
+      zeroAndFreeNativeIntPtr(outLen);
     }
   }
 
@@ -568,10 +569,10 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
           .asTypedList(utf8.encode(decoyPin).length + 1)
           .fillRange(0, utf8.encode(decoyPin).length + 1, 0);
 
-      calloc.free(dirPtr);
-      calloc.free(curPtr);
-      calloc.free(newPtr);
-      calloc.free(fakePtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
+      zeroAndFreeNativeUtf8(curPtr, 0);
+      zeroAndFreeNativeUtf8(newPtr, 0);
+      zeroAndFreeNativeUtf8(fakePtr, 0);
     }
   }
 
@@ -825,7 +826,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
           return VaultFormat.corrupt;
       }
     } finally {
-      calloc.free(dirPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
     }
   }
 
@@ -855,9 +856,9 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
             fakePinLength,
             0,
           );
-      calloc.free(dirPtr);
-      calloc.free(realPtr);
-      calloc.free(fakePtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
+      zeroAndFreeNativeUtf8(realPtr, 0);
+      zeroAndFreeNativeUtf8(fakePtr, 0);
     }
   }
 
@@ -868,7 +869,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     try {
       return _vaultExists(dirPtr) == 1;
     } finally {
-      calloc.free(dirPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
     }
   }
 
@@ -902,9 +903,9 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
           .cast<Uint8>()
           .asTypedList(fakePinLength)
           .fillRange(0, fakePinLength, 0);
-      calloc.free(dirPtr);
-      calloc.free(realPtr);
-      calloc.free(fakePtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
+      zeroAndFreeNativeUtf8(realPtr, 0);
+      zeroAndFreeNativeUtf8(fakePtr, 0);
     }
   }
 
@@ -955,9 +956,9 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
               fakePinLength,
               0,
             );
-        calloc.free(dirPtr);
-        calloc.free(realPtr);
-        calloc.free(fakePtr);
+        zeroAndFreeNativeUtf8(dirPtr, 0);
+        zeroAndFreeNativeUtf8(realPtr, 0);
+        zeroAndFreeNativeUtf8(fakePtr, 0);
       }
     } catch (error, stackTrace) {
       _vaultLog(
@@ -996,8 +997,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
             pinLength,
             0,
           );
-      calloc.free(dirPtr);
-      calloc.free(pinPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
+      zeroAndFreeNativeUtf8(pinPtr, 0);
     }
   }
 
@@ -1011,7 +1012,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     try {
       return _enforceInactivity(dirPtr, lastActivityUnixSecs, nowUnixSecs) == 1;
     } finally {
-      calloc.free(dirPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
     }
   }
 
@@ -1041,15 +1042,9 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       return '$screenSaverNumericVerifierPrefix$encodedHash';
     } finally {
       final passwordByteLength = utf8.encode(password).length + 1;
-      passwordPtr
-          .cast<Uint8>()
-          .asTypedList(passwordByteLength)
-          .fillRange(0, passwordByteLength, 0);
-      outputPtr.asTypedList(512).fillRange(0, 512, 0);
-      outputLenPtr.value = 0;
-      calloc.free(passwordPtr);
-      calloc.free(outputPtr);
-      calloc.free(outputLenPtr);
+      zeroAndFreeNativeUtf8(passwordPtr, passwordByteLength);
+      zeroAndFreeNativeBytes(outputPtr, 512);
+      zeroAndFreeNativeUint32(outputLenPtr);
     }
   }
 
@@ -1069,12 +1064,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       return _verifyScreenSaverPassword(passwordPtr, verifierPtr) == 1;
     } finally {
       final passwordByteLength = utf8.encode(password).length + 1;
-      passwordPtr
-          .cast<Uint8>()
-          .asTypedList(passwordByteLength)
-          .fillRange(0, passwordByteLength, 0);
-      calloc.free(passwordPtr);
-      calloc.free(verifierPtr);
+      zeroAndFreeNativeUtf8(passwordPtr, passwordByteLength);
+      zeroAndFreeNativeUtf8(verifierPtr, 0);
     }
   }
 
@@ -1186,7 +1177,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
           return VaultV3Status.corruptOrUnreadable;
       }
     } finally {
-      calloc.free(dirPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
     }
   }
 
@@ -1263,8 +1254,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
   }
 
   void _zeroAndFreeBytes(Pointer<Uint8> pointer, int length) {
-    pointer.asTypedList(length).fillRange(0, length, 0);
-    calloc.free(pointer);
+    zeroAndFreeNativeBytes(pointer, length);
   }
 
   Future<Uint8List> readV3Payload(VaultV3Session session) async {
@@ -1303,7 +1293,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
       _zeroAndFreeBytes(output, _maxV3DataBytes);
       outputLen.value = 0;
-      calloc.free(outputLen);
+      zeroAndFreeNativeUint32(outputLen);
     }
   }
 
@@ -1362,7 +1352,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       _zeroAndFreeBytes(input, inputLength);
       _zeroAndFreeBytes(output, outputCapacity);
       outputLen.value = 0;
-      calloc.free(outputLen);
+      zeroAndFreeNativeUint32(outputLen);
     }
   }
 
@@ -1425,7 +1415,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
         outputCapacity == 0 ? 1 : outputCapacity,
       );
       outputLen.value = 0;
-      calloc.free(outputLen);
+      zeroAndFreeNativeUint32(outputLen);
     }
   }
 
@@ -1498,7 +1488,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
         throw StateError('V3-Vault-Datei konnte nicht entfernt werden.');
       }
     } finally {
-      calloc.free(dirPtr);
+      zeroAndFreeNativeUtf8(dirPtr, 0);
     }
   }
 
@@ -1523,7 +1513,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
             throw StateError('Rust-Crypto-Shred ist fehlgeschlagen.');
           }
         } finally {
-          calloc.free(dirPtr);
+          zeroAndFreeNativeUtf8(dirPtr, 0);
         }
       },
       removeVaultFile: _removeV3VaultFile,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
+import 'ffi_zeroize.dart';
 
 typedef _PublicNative = Int32 Function(
   Pointer<Uint8>,
@@ -187,10 +188,8 @@ class DeviceIdentity {
         }
         return Uint8List.fromList(outputPtr.asTypedList(_publicLength));
       } finally {
-        seedPtr.asTypedList(_seedLength).fillRange(0, _seedLength, 0);
-        outputPtr.asTypedList(_publicLength).fillRange(0, _publicLength, 0);
-        calloc.free(seedPtr);
-        calloc.free(outputPtr);
+        zeroAndFreeNativeBytes(seedPtr, _seedLength);
+        zeroAndFreeNativeBytes(outputPtr, _publicLength);
       }
     } finally {
       seed.fillRange(0, seed.length, 0);
@@ -224,20 +223,9 @@ class DeviceIdentity {
           outputPtr.asTypedList(_signatureLength),
         );
       } finally {
-        seedPtr.asTypedList(_seedLength).fillRange(0, _seedLength, 0);
-        messagePtr.asTypedList(message.length).fillRange(
-              0,
-              message.length,
-              0,
-            );
-        outputPtr.asTypedList(_signatureLength).fillRange(
-              0,
-              _signatureLength,
-              0,
-            );
-        calloc.free(seedPtr);
-        calloc.free(messagePtr);
-        calloc.free(outputPtr);
+        zeroAndFreeNativeBytes(seedPtr, _seedLength);
+        zeroAndFreeNativeBytes(messagePtr, message.length);
+        zeroAndFreeNativeBytes(outputPtr, _signatureLength);
       }
     } finally {
       seed.fillRange(0, seed.length, 0);
@@ -274,20 +262,9 @@ class DeviceIdentity {
           ) ==
           1;
     } finally {
-      publicPtr.asTypedList(_publicLength).fillRange(0, _publicLength, 0);
-      signaturePtr.asTypedList(_signatureLength).fillRange(
-            0,
-            _signatureLength,
-            0,
-          );
-      messagePtr.asTypedList(message.length).fillRange(
-            0,
-            message.length,
-            0,
-          );
-      calloc.free(publicPtr);
-      calloc.free(signaturePtr);
-      calloc.free(messagePtr);
+      zeroAndFreeNativeBytes(publicPtr, _publicLength);
+      zeroAndFreeNativeBytes(signaturePtr, _signatureLength);
+      zeroAndFreeNativeBytes(messagePtr, message.length);
     }
   }
 }

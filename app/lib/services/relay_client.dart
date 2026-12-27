@@ -322,22 +322,15 @@ class HybridHandshake {
       }
       return Uint8List.fromList(outputPtr.asTypedList(_kSessionKeyLen));
     } finally {
-      keyPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      secretPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      handshakePtr.asTypedList(16).fillRange(0, 16, 0);
-      outputPtr.asTypedList(_kSessionKeyLen).fillRange(0, _kSessionKeyLen, 0);
-      channelPtr
-          .cast<Uint8>()
-          .asTypedList(channelUtf8Length)
-          .fillRange(0, channelUtf8Length, 0);
-      calloc.free(keyPtr);
-      calloc.free(secretPtr);
-      calloc.free(channelPtr);
-      calloc.free(handshakePtr);
-      calloc.free(outputPtr);
+      _zeroAndFreeNativeBytes(keyPtr, _kSessionKeyLen);
+      _zeroAndFreeNativeBytes(secretPtr, _kSessionKeyLen);
+      _zeroAndFreeNativeUtf8(channelPtr, channelUtf8Length);
+      _zeroAndFreeNativeBytes(handshakePtr, 16);
+      _zeroAndFreeNativeBytes(outputPtr, _kSessionKeyLen);
     }
   }
 }
+
 
 // ---------------------------------------------------------------------------
 // Native bindings: session AEAD + ratchet
@@ -982,6 +975,25 @@ DynamicLibrary _openLibrary(String probeSymbol) {
 void _zeroizeBytes(Uint8List? bytes) {
   if (bytes == null || bytes.isEmpty) return;
   bytes.fillRange(0, bytes.length, 0);
+}
+
+void _zeroAndFreeNativeBytes(Pointer<Uint8>? pointer, int length) {
+  if (pointer == null) return;
+  if (length > 0) {
+    pointer.asTypedList(length).fillRange(0, length, 0);
+  }
+  calloc.free(pointer);
+}
+
+void _zeroAndFreeNativeUtf8(Pointer<Utf8>? pointer, int byteLengthWithNull) {
+  if (pointer == null) return;
+  if (byteLengthWithNull > 0) {
+    pointer
+        .cast<Uint8>()
+        .asTypedList(byteLengthWithNull)
+        .fillRange(0, byteLengthWithNull, 0);
+  }
+  calloc.free(pointer);
 }
 
 class EphemeralChannelSession {

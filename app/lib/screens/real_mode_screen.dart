@@ -54,9 +54,7 @@ class _RealModeScreenState extends State<RealModeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _ctrl.syncScreenProtectionOnResume();
-    }
+    _ctrl.handleAppLifecycleState(state);
   }
 
   @override

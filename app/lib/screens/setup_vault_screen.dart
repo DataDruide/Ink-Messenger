@@ -32,8 +32,22 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
   bool _fakePinInvalid = false;
 
   static const List<String> _weakPins = [
-    '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777',
-    '8888', '9999', '1234', '4321', '0123', '3210', '1122', '1212',
+    '0000',
+    '1111',
+    '2222',
+    '3333',
+    '4444',
+    '5555',
+    '6666',
+    '7777',
+    '8888',
+    '9999',
+    '1234',
+    '4321',
+    '0123',
+    '3210',
+    '1122',
+    '1212',
   ];
 
   void _clearErrorOnInput() {
@@ -54,8 +68,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
   }
 
   // --- Theme-Helfer --------------------------------------------------------
-  Color _accent(BuildContext context) =>
-      Theme.of(context).colorScheme.primary;
+  Color _accent(BuildContext context) => Theme.of(context).colorScheme.primary;
 
   Color _accentBright(BuildContext context) {
     final primary = _accent(context);
@@ -216,8 +229,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
 
     if (realPin.length < 4 || fakePin.length < 4) {
       setState(() {
-        _errorText =
-            'Bitte beide PINs mit mindestens 4 Ziffern festlegen.';
+        _errorText = 'Bitte beide PINs mit mindestens 4 Ziffern festlegen.';
         _realPinInvalid = realPin.length < 4;
         _fakePinInvalid = fakePin.length < 4;
       });
@@ -226,8 +238,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
     }
     if (realPin == fakePin) {
       setState(() {
-        _errorText =
-            'Echte PIN und Notfall-PIN müssen unterschiedlich sein.';
+        _errorText = 'Echte PIN und Notfall-PIN müssen unterschiedlich sein.';
         _fakePinInvalid = true;
       });
       HapticFeedback.selectionClick();
@@ -699,9 +710,7 @@ class _SetupVaultScreenState extends State<SetupVaultScreen> {
                       const SizedBox(height: 24),
                       Semantics(
                         button: true,
-                        label: _saving
-                            ? _setupStatusText
-                            : 'Tresor einrichten',
+                        label: _saving ? _setupStatusText : 'Tresor einrichten',
                         child: FilledButton(
                           onPressed: _saving ? null : _savePins,
                           style: FilledButton.styleFrom(
@@ -843,10 +852,6 @@ class _EpokaLogo extends StatelessWidget {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Dialog-Bullet
-// ---------------------------------------------------------------------------
 
 class _DialogBullet extends StatelessWidget {
   final Color color;

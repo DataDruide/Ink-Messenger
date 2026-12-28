@@ -1,29 +1,30 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../models/conversation_models.dart';
+import '../../services/backend_auth_client.dart';
+import '../../services/biometric_auth_service.dart';
 import '../../services/contact_store.dart';
 import '../../services/group_store.dart';
 import '../../services/privacy_bridge.dart';
+import '../../services/privacy_controller.dart';
 import '../../services/relay_client.dart';
+import '../../services/screen_protection_service.dart';
 import '../../services/vault_bridge.dart';
 import '../../theme/mystic_theme.dart';
 import '../../widgets/app_dialogs.dart';
 import '../../widgets/shadow_app_bar.dart';
 import 'chat_helpers.dart';
 import 'settings_screen.dart';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
-import '../../services/screen_protection_service.dart';
-import '../../services/biometric_auth_service.dart';
-import '../../services/backend_auth_client.dart';
 
 class RealModeController extends ChangeNotifier {
   final StatefulWidget widget;
@@ -57,6 +58,7 @@ class RealModeController extends ChangeNotifier {
   bool rotateOnSend = true;
   bool showTechnicalDetails = false;
   bool screenshotProtection = true;
+  bool _screenshotProtectionUpdateInProgress = false;
   int selfDestructSeconds = 0;
   int screensaverTimeoutSeconds = 120;
   bool biometricUnlock = false;
@@ -128,8 +130,14 @@ class RealModeController extends ChangeNotifier {
       .safetyCode;
 
   Future<void> _bootstrap() async {
+    // Die dauerhafte Benutzereinstellung ist maßgeblich für den
+    // normalen Laufzeitmodus. Panic Mode bleibt davon getrennt.
+    screenshotProtection = await _screenProtection.loadScreenshotProtection();
+
+    if (_disposed) return;
+
     try {
-      await PrivacyBridge.setSecureMode(true);
+      await PrivacyController.instance.setSecureMode(screenshotProtection);
     } catch (error) {
       if (!_disposed) {
         screenSaverLoadError =
@@ -225,8 +233,80 @@ class RealModeController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  Future<void> _syncScreenProtection() async {
+    try {
+      await PrivacyController.instance.setSecureMode(screenshotProtection);
+    } catch (error) {
+      if (!_disposed && kDebugMode) {
+        debugPrint('Geräteschutz beim Resume fehlgeschlagen: $error');
+      }
+    }
+  }
+
   void syncScreenProtectionOnResume() {
-    unawaited(_screenProtection.setSecureMode(screenshotProtection));
+    unawaited(_syncScreenProtection());
+  }
+
+  Future<void> _handleScreenshotProtectionChanged(bool enabled) async {
+    if (_disposed ||
+        _screenshotProtectionUpdateInProgress ||
+        enabled == screenshotProtection) {
+      return;
+    }
+
+    _screenshotProtectionUpdateInProgress = true;
+    final previous = screenshotProtection;
+
+    try {
+      final stored = await _screenProtection.storeScreenshotProtection(
+        enabled,
+      );
+
+      if (!stored) {
+        throw StateError(
+            'Screenshot-Einstellung konnte nicht gespeichert werden.');
+      }
+
+      await PrivacyController.instance.setSecureMode(enabled);
+
+      if (_disposed) return;
+
+      screenshotProtection = enabled;
+      notifyListeners();
+    } catch (error) {
+      // Persistente Einstellung und Laufzeitmodus auf den vorherigen
+      // Zustand zurücksetzen. Beide Rücksetzungen sind Best Effort.
+      await _screenProtection.storeScreenshotProtection(previous);
+
+      try {
+        await PrivacyController.instance.setSecureMode(previous);
+      } catch (_) {}
+
+      if (!_disposed && context.mounted) {
+        await AppDialogs.showMessage(
+          context,
+          title: 'Einstellung nicht übernommen',
+          message:
+              'Der Screenshot-Schutz konnte nicht zuverlässig geändert werden. '
+              'Die bisherige Einstellung bleibt aktiv.',
+          tone: AppDialogTone.error,
+        );
+      }
+
+      if (kDebugMode) {
+        debugPrint('Screenshot-Einstellung fehlgeschlagen: $error');
+      }
+    } finally {
+      _screenshotProtectionUpdateInProgress = false;
+    }
+  }
+
+  void handleAppLifecycleState(AppLifecycleState state) {
+    if (_disposed || isLocked) return;
+
+    if (state == AppLifecycleState.resumed) {
+      syncScreenProtectionOnResume();
+    }
   }
 
   @override
@@ -235,13 +315,6 @@ class RealModeController extends ChangeNotifier {
     _groupStore.lock();
     groupsReady = false;
     _backendAuth.dispose();
-    unawaited(
-      PrivacyBridge.setSecureMode(false).catchError((Object error) {
-        if (kDebugMode) {
-          debugPrint('Secure Mode konnte nicht deaktiviert werden: <redacted>');
-        }
-      }),
-    );
     _screenSaverTimer?.cancel();
     _frameSub?.cancel();
     if (_controller is VaultV3LifecycleController) {
@@ -270,7 +343,8 @@ class RealModeController extends ChangeNotifier {
   }
 
   void touchActivity() {
-    if (isScreenSaverVisible || isLocked) return;
+    if (isScreenSaverVisible || isLocked || _disposed) return;
+
     _scheduleScreenSaver();
   }
 
@@ -359,17 +433,19 @@ class RealModeController extends ChangeNotifier {
 
   void _scheduleScreenSaver() {
     _screenSaverTimer?.cancel();
-    if (isLocked ||
+    _screenSaverTimer = null;
+
+    if (_disposed ||
+        isLocked ||
         isScreenSaverVisible ||
         screenSaverSetupBlocksScreen ||
-        screenSaverVerifier == null) {
+        screenSaverVerifier == null ||
+        screensaverTimeoutSeconds <= 0) {
       return;
     }
-    if (screensaverTimeoutSeconds <= 0) {
-      return;
-    }
-    _screenSaverTimer =
-        Timer(Duration(seconds: screensaverTimeoutSeconds), _showScreenSaver);
+
+    final timeout = Duration(seconds: screensaverTimeoutSeconds);
+    _screenSaverTimer = Timer(timeout, _showScreenSaver);
   }
 
   Future<void> loadScreenSaverVerifier() async {
@@ -444,6 +520,7 @@ class RealModeController extends ChangeNotifier {
         isScreenSaverVisible = false;
         _screenSaverOverlayEntry?.remove();
         _screenSaverOverlayEntry = null;
+
         _scheduleScreenSaver();
       } else {
         screenSaverError = 'Das Passwort ist falsch.';
@@ -887,22 +964,21 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
-String _normalizeOriginForCompare(String? raw) {
-  if (raw == null) return '';
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return '';
-  final uri = Uri.tryParse(trimmed);
-  if (uri == null || uri.host.isEmpty) {
-    return trimmed.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+  String _normalizeOriginForCompare(String? raw) {
+    if (raw == null) return '';
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) {
+      return trimmed.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    }
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    final defaultPort = (scheme == 'https' && uri.port == 443) ||
+        (scheme == 'http' && uri.port == 80);
+    final portPart = (uri.hasPort && !defaultPort) ? ':${uri.port}' : '';
+    return '$scheme://$host$portPart';
   }
-  final scheme = uri.scheme.toLowerCase();
-  final host = uri.host.toLowerCase();
-  final defaultPort = (scheme == 'https' && uri.port == 443) ||
-      (scheme == 'http' && uri.port == 80);
-  final portPart =
-      (uri.hasPort && !defaultPort) ? ':${uri.port}' : '';
-  return '$scheme://$host$portPart';
-}
 
   Future<bool> _confirmInviteRelay(
     String origin, {
@@ -1425,7 +1501,7 @@ String _normalizeOriginForCompare(String? raw) {
   }
 
   Future<void> triggerPanicMode() async {
-    unawaited(_screenProtection.setSecureMode(true));
+    unawaited(PrivacyController.instance.setSecureMode(true));
     unawaited(_screenProtection.clearClipboard());
 
     isLocked = true;
@@ -1766,7 +1842,8 @@ String _normalizeOriginForCompare(String? raw) {
         await AppDialogs.showMessage(
           context,
           title: 'Backup-Export',
-          message: 'Der Export wurde abgebrochen oder konnte nicht gestartet werden.',
+          message:
+              'Der Export wurde abgebrochen oder konnte nicht gestartet werden.',
           tone: AppDialogTone.warning,
         );
         return;
@@ -1908,7 +1985,8 @@ String _normalizeOriginForCompare(String? raw) {
               child: const Text('Abbrechen'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(pathController.text.trim()),
+              onPressed: () =>
+                  Navigator.of(ctx).pop(pathController.text.trim()),
               child: const Text('Auswählen'),
             ),
           ],
@@ -1979,7 +2057,8 @@ String _normalizeOriginForCompare(String? raw) {
         await AppDialogs.showMessage(
           context,
           title: 'Unbekanntes Backup-Format',
-          message: 'Erwartet wurde shadowspeak-vault-backup-v1, erhalten: $format.',
+          message:
+              'Erwartet wurde shadowspeak-vault-backup-v1, erhalten: $format.',
           tone: AppDialogTone.warning,
         );
         return;
@@ -2003,7 +2082,6 @@ String _normalizeOriginForCompare(String? raw) {
       );
     }
   }
-
 
   Future<void> restoreBiometricUnlockPreference() async {
     final saved = await _biometricPrefs.readBiometricUnlockEnabled();
@@ -2197,9 +2275,7 @@ String _normalizeOriginForCompare(String? raw) {
         unawaited(_handleBiometricUnlockChanged(v));
       },
       onScreenshotProtectionChanged: (v) {
-        screenshotProtection = v;
-        notifyListeners();
-        unawaited(_screenProtection.setSecureMode(v));
+        unawaited(_handleScreenshotProtectionChanged(v));
       },
       onDisableLinkPreviewsChanged: (v) {
         disableLinkPreviews = v;
@@ -2228,9 +2304,9 @@ String _normalizeOriginForCompare(String? raw) {
       onExportBackup: () {
         unawaited(_handleExportBackup());
       },
-        onImportBackup: () {
-          unawaited(_handleImportBackup());
-        },
+      onImportBackup: () {
+        unawaited(_handleImportBackup());
+      },
       onPanicWipe: triggerPanicMode,
       onClearDebugLogs: _clearDebugLogs,
     );
@@ -2453,7 +2529,5 @@ class _ChangePinDialogState extends State<_ChangePinDialog> {
         ),
       ],
     );
-}
-
   }
-
+}

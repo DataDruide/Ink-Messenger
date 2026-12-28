@@ -358,7 +358,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
     await tester.pump();
 
-    expect(find.text('Dein privater Raum'), findsOneWidget);
+    expect(find.text('Dein privater Messenger'), findsOneWidget);
     expect(find.byKey(const Key('onboarding-logo')), findsOneWidget);
 
     await tester.tap(find.text('Weiter'));
@@ -436,6 +436,24 @@ void main() {
         await tester.tap(find.text(digit).last);
         await tester.pump();
       }
+    }
+
+    // Timeout über die echte Einstellungsoberfläche ändern.
+    Future<void> selectScreensaverTimeout(String option) async {
+      await tester.tap(find.text('Einstellungen').last);
+      await tester.pumpAndSettle();
+
+      final timeoutTile = find.text('Bildschirmschoner-Timeout').first;
+      await tester.ensureVisible(timeoutTile);
+      await tester.pumpAndSettle();
+      await tester.tap(timeoutTile);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.dashboard_outlined));
+      await tester.pumpAndSettle();
     }
 
     // Fünf Ziffern reichen nicht aus: Weiter muss deaktiviert bleiben.
@@ -595,6 +613,101 @@ void main() {
     await enterCalculatorCode('123456');
     await tester.pumpAndSettle();
     expect(find.text('Rechnen leicht gemacht'), findsNothing);
+
+    // Lifecycle-Test 1: Die vollständige Hintergrundzeit zählt.
+    await selectScreensaverTimeout('30 Sekunden');
+
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.inactive,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.hidden,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.paused,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 31));
+
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.hidden,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.inactive,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.resumed,
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Rechnen leicht gemacht'),
+      findsOneWidget,
+      reason: 'Nach 31 Sekunden im Hintergrund muss der Screensaver '
+          'direkt bei Rückkehr erscheinen.',
+    );
+
+    await enterCalculatorCode('123456');
+    await tester.pumpAndSettle();
+    expect(find.text('Rechnen leicht gemacht'), findsNothing);
+
+    // Lifecycle-Test 2: Nach 20 Sekunden Hintergrund bleiben 10 Sekunden.
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.inactive,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.hidden,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.paused,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 20));
+
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.hidden,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.inactive,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.resumed,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 9));
+
+    expect(
+      find.text('Rechnen leicht gemacht'),
+      findsNothing,
+      reason: 'Nach insgesamt 29 Sekunden darf der 30-Sekunden-Timeout '
+          'noch nicht ausgelöst haben.',
+    );
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Rechnen leicht gemacht'),
+      findsOneWidget,
+      reason: 'Die verbleibende Sekunde muss den Screensaver auslösen.',
+    );
+
+    await enterCalculatorCode('123456');
+    await tester.pumpAndSettle();
+    expect(find.text('Rechnen leicht gemacht'), findsNothing);
+
+    // Lifecycle-Test 3: Timeout "Aus" deaktiviert die automatische Sperre.
+    await selectScreensaverTimeout('Aus');
+    await tester.pump(const Duration(seconds: 120));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Rechnen leicht gemacht'),
+      findsNothing,
+      reason: 'Bei deaktiviertem Timeout darf der Screensaver nicht '
+          'automatisch erscheinen.',
+    );
 
     // Manual screensaver simulation.
     await tester.tap(find.byTooltip('Menü öffnen'));

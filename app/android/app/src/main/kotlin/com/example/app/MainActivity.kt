@@ -15,6 +15,35 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
+
+    private companion object {
+        const val PRIVACY_PREFERENCES = "shadowspeak_secure"
+        const val SCREENSHOT_PROTECTION_KEY = "screenshot_protection_enabled"
+    }
+
+    private val privacyPreferences by lazy {
+        getSharedPreferences(PRIVACY_PREFERENCES, Context.MODE_PRIVATE)
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Die dauerhafte Benutzereinstellung beim Activity-Start anwenden.
+        val enabled = privacyPreferences.getBoolean(
+            SCREENSHOT_PROTECTION_KEY,
+            true,
+        )
+        applySecureMode(enabled)
+    }
+
+    private fun applySecureMode(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
@@ -22,19 +51,57 @@ class MainActivity : FlutterActivity() {
             "shadowspeak/privacy",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
-                "setSecureMode" -> {
-                    val enabled = call.argument<Boolean>("enabled") ?: false
-
-                    runOnUiThread {
+                "loadScreenshotProtection" -> {
+                    result.success(
+                        privacyPreferences.getBoolean(
+                            SCREENSHOT_PROTECTION_KEY,
+                            true,
+                        )
+                    )
+                }
+                "storeScreenshotProtection" -> {
+                    val enabled = call.argument<Boolean>("enabled")
+                    if (enabled == null) {
+                        result.error(
+                            "invalid_preference",
+                            "enabled fehlt oder ist ungültig.",
+                            null,
+                        )
+                    } else {
                         try {
-                            if (enabled) {
-                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            } else {
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                            }
-                            result.success(true)
+                            val saved = privacyPreferences.edit()
+                                .putBoolean(SCREENSHOT_PROTECTION_KEY, enabled)
+                                .commit()
+                            result.success(saved)
                         } catch (error: Exception) {
-                            result.error("secure_mode_error", error.message, null)
+                            result.error(
+                                "preference_storage_error",
+                                error.message,
+                                null,
+                            )
+                        }
+                    }
+                }
+                "setSecureMode" -> {
+                    val enabled = call.argument<Boolean>("enabled")
+                    if (enabled == null) {
+                        result.error(
+                            "invalid_secure_mode",
+                            "enabled fehlt oder ist ungültig.",
+                            null,
+                        )
+                    } else {
+                        runOnUiThread {
+                            try {
+                                applySecureMode(enabled)
+                                result.success(true)
+                            } catch (error: Exception) {
+                                result.error(
+                                    "secure_mode_error",
+                                    error.message,
+                                    null,
+                                )
+                            }
                         }
                     }
                 }

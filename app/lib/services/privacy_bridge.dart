@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'privacy_controller.dart';
 class PrivacyBridge {
   static const MethodChannel _channel = MethodChannel('shadowspeak/privacy');
 
@@ -18,11 +19,7 @@ class PrivacyBridge {
       throw UnsupportedError('Secure mode requires a native platform.');
     }
 
-    final result = await _channel.invokeMethod<bool>(
-      'setSecureMode',
-      {'enabled': enabled},
-    );
-    _requireSuccess(result, 'setSecureMode');
+    await PrivacyController.instance.setSecureMode(enabled);
   }
 
   static Future<void> clearClipboard() async {

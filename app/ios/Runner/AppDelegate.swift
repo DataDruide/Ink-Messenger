@@ -5,8 +5,11 @@ import Security
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var privacyChannel: FlutterMethodChannel?
-  private var secureModeEnabled = false
+  private var secureModeEnabled = true
   private var privacyCoverView: UIView?
+
+  private let screenshotProtectionKey = "screenshot_protection_enabled"
+  private let privacyCoverTag = 0x53484457 // "SHDW"
 
   private let keychainService = "com.shadowspeak.secure"
   private let identitySeedAccount = "shadowspeak_identity_seed"
@@ -18,6 +21,10 @@ import Security
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    secureModeEnabled = UserDefaults.standard.object(
+      forKey: screenshotProtectionKey
+    ) as? Bool ?? true
+
     return super.application(
       application,
       didFinishLaunchingWithOptions: launchOptions
@@ -51,43 +58,43 @@ import Security
   }
 
   override func applicationWillResignActive(_ application: UIApplication) {
+    applyPrivacyCoverIfNeeded()
     super.applicationWillResignActive(application)
-    showPrivacyCoverIfNeeded()
   }
 
   override func applicationDidBecomeActive(_ application: UIApplication) {
     super.applicationDidBecomeActive(application)
-    removePrivacyCover()
-  
+
+    // Das Cover bleibt bestehen, bis Flutter setSecureMode aufruft
+    // und den aktuell wirksamen Schutz bestätigt.
     excludeVaultFromBackupIfPresent()
   }
-
-  private func showPrivacyCoverIfNeeded() {
-    guard secureModeEnabled,
-          privacyCoverView == nil,
-          let appWindow = window else {
-      return
-    }
-
-    let cover = UIView(frame: appWindow.bounds)
-    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.backgroundColor = UIColor(
-      red: 3.0 / 255.0,
-      green: 7.0 / 255.0,
-      blue: 4.0 / 255.0,
-      alpha: 1.0
-    )
-
-    appWindow.addSubview(cover)
-    privacyCoverView = cover
-  }
-
 
   private func handlePrivacyCall(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
   ) {
     switch call.method {
+    case "loadScreenshotProtection":
+      let enabled = UserDefaults.standard.object(
+        forKey: screenshotProtectionKey
+      ) as? Bool ?? true
+      result(enabled)
+
+    case "storeScreenshotProtection":
+      guard let args = call.arguments as? [String: Any],
+            let enabled = args["enabled"] as? Bool else {
+        result(FlutterError(
+          code: "bad_args",
+          message: "enabled fehlt oder ist ungültig.",
+          details: nil
+        ))
+        return
+      }
+
+      UserDefaults.standard.set(enabled, forKey: screenshotProtectionKey)
+      result(UserDefaults.standard.bool(forKey: screenshotProtectionKey) == enabled)
+
     case "setSecureMode":
       guard let args = call.arguments as? [String: Any],
             let enabled = args["enabled"] as? Bool else {
@@ -104,6 +111,10 @@ import Security
       if enabled {
         if UIApplication.shared.applicationState != .active {
           applyPrivacyCoverIfNeeded()
+        } else {
+          // Flutter bestätigt den wirksamen Schutz nach der Rückkehr.
+          // Erst jetzt darf das Übergangs-Cover verschwinden.
+          removePrivacyCover()
         }
       } else {
         removePrivacyCover()
@@ -439,32 +450,49 @@ import Security
   }
   // SHADOWSPEAK_VAULT_BACKUP_EXCLUSION_END
 
-  private let privacyCoverTag = 0x53484457 // "SHDW"
-
   private func activeKeyWindow() -> UIWindow? {
     if #available(iOS 13.0, *) {
-      let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      for scene in scenes where scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive {
-        if let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
-          return win
+      let scenes = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+
+      for scene in scenes where
+        scene.activationState == .foregroundActive ||
+        scene.activationState == .foregroundInactive {
+        if let keyWindow = scene.windows.first(where: { $0.isKeyWindow }) {
+          return keyWindow
         }
       }
     }
-    return UIApplication.shared.keyWindow
+
+    return window
   }
 
   private func applyPrivacyCoverIfNeeded() {
-    guard secureModeEnabled, let window = activeKeyWindow() else { return }
-    if window.viewWithTag(privacyCoverTag) != nil { return }
+    guard secureModeEnabled,
+          let appWindow = activeKeyWindow(),
+          privacyCoverView == nil,
+          appWindow.viewWithTag(privacyCoverTag) == nil else {
+      return
+    }
 
-    let cover = UIView(frame: window.bounds)
+    let cover = UIView(frame: appWindow.bounds)
     cover.tag = privacyCoverTag
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.07, alpha: 1.0)
+    cover.backgroundColor = UIColor(
+      red: 0.05,
+      green: 0.05,
+      blue: 0.07,
+      alpha: 1.0
+    )
 
     let label = UILabel()
     label.text = "INK"
-    label.textColor = UIColor(red: 1.0, green: 0.58, blue: 0.0, alpha: 0.9)
+    label.textColor = UIColor(
+      red: 1.0,
+      green: 0.58,
+      blue: 0.0,
+      alpha: 0.9
+    )
     label.font = UIFont.monospacedSystemFont(ofSize: 20, weight: .bold)
     label.translatesAutoresizingMaskIntoConstraints = false
     cover.addSubview(label)
@@ -474,18 +502,14 @@ import Security
       label.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
     ])
 
-    window.addSubview(cover)
-    window.bringSubviewToFront(cover)
+    appWindow.addSubview(cover)
+    appWindow.bringSubviewToFront(cover)
+    privacyCoverView = cover
   }
 
   private func removePrivacyCover() {
-    // Ältere, über privacyCoverView verwaltete Abdeckung entfernen.
     privacyCoverView?.removeFromSuperview()
     privacyCoverView = nil
-
-    // Zusätzlich alle über privacyCoverTag markierten Abdeckungen entfernen.
-    for window in UIApplication.shared.windows {
-      window.viewWithTag(privacyCoverTag)?.removeFromSuperview()
-    }
   }
+
 }

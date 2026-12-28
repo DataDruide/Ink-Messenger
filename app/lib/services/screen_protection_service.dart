@@ -5,17 +5,48 @@ class ScreenProtectionService {
       : _channel = channel ?? const MethodChannel('shadowspeak/privacy');
 
   final MethodChannel _channel;
-  bool? _lastAppliedState;
 
+  /// Lädt die dauerhafte Benutzereinstellung.
+  ///
+  /// Bei einem Ladefehler wird true zurückgegeben, damit ein Fehler
+  /// nicht versehentlich zum Deaktivieren des Schutzes führt.
+  Future<bool> loadScreenshotProtection() async {
+    try {
+      final enabled = await _channel.invokeMethod<bool>(
+        'loadScreenshotProtection',
+      );
+      return enabled ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  /// Speichert ausschließlich die dauerhafte Benutzereinstellung.
+  Future<bool> storeScreenshotProtection(bool enabled) async {
+    try {
+      final saved = await _channel.invokeMethod<bool>(
+        'storeScreenshotProtection',
+        {'enabled': enabled},
+      );
+      return saved == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Setzt den aktuell wirksamen nativen Schutz.
+  /// Ändert nicht die dauerhafte Benutzereinstellung.
   Future<bool> setSecureMode(bool enabled) async {
-    if (_lastAppliedState == enabled) return true;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'setSecureMode',
         {'enabled': enabled},
       );
-      _lastAppliedState = enabled;
-      return ok ?? true;
+      return ok == true;
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -26,7 +57,7 @@ class ScreenProtectionService {
   Future<bool> clearClipboard() async {
     try {
       final ok = await _channel.invokeMethod<bool>('clearClipboard');
-      return ok ?? true;
+      return ok == true;
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -40,7 +71,7 @@ class ScreenProtectionService {
         'excludeFromBackup',
         {'path': path},
       );
-      return ok ?? true;
+      return ok == true;
     } on MissingPluginException {
       return false;
     } on PlatformException {

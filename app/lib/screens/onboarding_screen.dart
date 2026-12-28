@@ -51,50 +51,60 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   /// Trackt, ob der Nutzer Reduced Motion aktiviert hat (iOS A11y).
   bool _reduceMotion = false;
 
-  static const List<_OnboardingStepData> _steps = [
-    _OnboardingStepData(
-      code: 'SCHRITT 1 VON 3',
-      title: 'Dein privater Raum',
-      subtitle: 'Sicher, ruhig, nur für dich',
-      description:
-          'Wie ein Tresor in deiner Tasche: Alles, was du hier schreibst, wird '
-          'lokal verschlüsselt und verlässt dein Gerät nie. Kein Konto, keine '
-          'Telefonnummer, keine Cloud.',
-      trustBadge: 'Kein Konto · Keine Nummer · 100 % lokal',
-      icon: Icons.shield_moon_outlined,
-      imageAsset: 'assets/images/onboarding_step_1_room.png',
-      semanticLabel:
-          'Illustration eines abgeschlossenen, privaten Raums mit Schloss.',
-    ),
-    _OnboardingStepData(
-      code: 'SCHRITT 2 VON 3',
-      title: 'Zwei Codes, ein Schutz',
-      subtitle: 'Echter Code vs. Notfall-Code',
-      description:
-          'Du legst zwei verschiedene PINs fest. Der echte Code öffnet deinen '
-          'verschlüsselten Raum. Der Notfall-Code öffnet eine unauffällige '
-          'Tarn-Ansicht – für den Fall, dass jemand mitliest.',
-      trustBadge: 'Unauffälliger Schutz unter Druck',
-      icon: Icons.key_outlined,
-      imageAsset: 'assets/images/onboarding_step_2_pins.png',
-      semanticLabel:
-          'Illustration zweier PIN-Felder: echter Code und Notfall-Code.',
-    ),
-    _OnboardingStepData(
-      code: 'SCHRITT 3 VON 3',
-      title: 'Bereit zum Starten',
-      subtitle: 'In 30 Sekunden einsatzbereit',
-      description:
-          'Wähle jetzt deine beiden Codes. Sie werden ausschließlich auf '
-          'deinem Gerät gespeichert und niemals irgendwohin gesendet. Danach '
-          'bist du sofort startklar.',
-      trustBadge: 'Sofort startklar · Volle Kontrolle',
-      icon: Icons.rocket_launch_outlined,
-      imageAsset: 'assets/images/onboarding_step_3_launch.png',
-      semanticLabel:
-          'Illustration einer startenden Rakete als Symbol für den schnellen Start.',
-    ),
-  ];
+
+static const List<_OnboardingStepData> _steps = [
+  _OnboardingStepData(
+    code: 'SCHRITT 1 VON 3',
+    title: 'Deine Daten. Deine Kontrolle.',
+    subtitle: 'Vier Wege für dezentrale Speicherung',
+    description:
+        'Epoka setzt auf dezentrale Speicherung statt auf eine zentrale '
+        'Cloud. Deine Daten bleiben verschlüsselt und werden nicht einfach '
+        'auf einem einzigen zentralen Server gesammelt. So behältst du '
+        'mehr Kontrolle darüber, wo deine Daten liegen.',
+    trustBadge: 'Dezentral gedacht · Verschlüsselt gespeichert',
+    icon: Icons.shield_moon_outlined,
+    imageAsset: 'assets/images/onboarding_step_1_room.png',
+    semanticLabel:
+        'Vier dezentrale Möglichkeiten zur Speicherung von Daten.',
+  ),
+  _OnboardingStepData(
+    code: 'SCHRITT 2 VON 3',
+    title: 'Nur dein Gerät. Nur dein Zugang.',
+    subtitle: 'Sicherheit durch persönliche Gerätebindung',
+    description:
+        'Epoka ist an dein Gerät und deinen persönlichen Tresor gebunden. '
+        'Du richtest ihn mit deinem Namen und Passwort ein. Nur mit den '
+        'passenden Zugangsdaten auf dem eingerichteten Gerät erhältst du '
+        'Zugriff. Wir setzen auf einen geschützten Zugang statt auf Gesichts- '
+        'oder Augenerkennung.',
+    trustBadge: 'Gerätegebunden · Persönlicher Zugang',
+    icon: Icons.fingerprint,
+    imageAsset: 'assets/images/onboarding_step_2_pins.png',
+    semanticLabel:
+        'Ein Fingerabdruck als Symbol für den persönlichen und '
+        'gerätegebundenen Zugang.',
+  ),
+  _OnboardingStepData(
+    code: 'SCHRITT 3 VON 3',
+    title: 'Eine neue Generation des Messagings.',
+    subtitle: 'Verschlüsselte Nachrichten. Sicherer Verbindungsaufbau.',
+    description:
+        'Epoka schützt deine Nachrichten mit moderner Verschlüsselung. '
+        'Bevor zwei Geräte miteinander kommunizieren, wird über einen '
+        'sicheren Handshake eine geschützte Verbindung aufgebaut. Dabei '
+        'setzen wir auch auf quantenresistente Verschlüsselungsverfahren. '
+        'So richten wir Epoka schon heute auf die Sicherheitsanforderungen '
+        'von morgen aus.',
+    trustBadge: 'Sicherer Handshake · Quantenresistente Kryptografie',
+    icon: Icons.chat_bubble_outline_rounded,
+    imageAsset: 'assets/images/onboarding_step_3_launch.png',
+    semanticLabel:
+        'Eine Chatblase als Symbol für verschlüsselte Kommunikation '
+        'und einen sicheren Verbindungsaufbau.',
+  ),
+];
+
 
   @override
   void initState() {

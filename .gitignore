@@ -23,3 +23,5 @@ deploy/relay/.env
 *.pre-audit-*
 *.rs.backup
 /vendor/
+.patch-backups/
+*.py

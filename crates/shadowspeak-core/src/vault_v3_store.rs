@@ -1,3 +1,4 @@
+use crate::vault::VaultError;
 use rand_core::{OsRng, RngCore};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -28,6 +29,9 @@ pub enum VaultV3StoreError {
 
 pub struct VaultV3Store {
     base_dir: PathBuf,
+
+    /// Höchste bereits installierte Update-Version (Anti-Rollback).
+    pub max_installed_version: u64,
 }
 
 fn directory_entry_names(directory: &File) -> std::io::Result<Vec<String>> {
@@ -118,6 +122,7 @@ impl VaultV3Store {
     pub fn new(base_dir: impl AsRef<Path>) -> Self {
         Self {
             base_dir: base_dir.as_ref().to_path_buf(),
+            max_installed_version: 0,
         }
     }
 
@@ -619,5 +624,23 @@ mod tests {
         assert_eq!(store.status(), VaultV3StoreStatus::Corrupt);
 
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+// ------------------------------------------------------------
+// Update-Version (Anti-Rollback) – Schritt 1
+// ------------------------------------------------------------
+
+impl VaultV3Store {
+    pub fn get_max_installed_version(&self) -> u64 {
+        self.max_installed_version
+    }
+
+    pub fn set_max_installed_version(&mut self, version: u64) -> Result<(), VaultError> {
+        if version <= self.max_installed_version {
+            return Err(VaultError::VersionNotHigher);
+        }
+        self.max_installed_version = version;
+        Ok(())
     }
 }

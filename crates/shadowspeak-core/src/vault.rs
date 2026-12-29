@@ -36,6 +36,8 @@ pub enum VaultError {
     InvalidPin,
     #[error("vault already initialized")]
     AlreadyInitialized,
+    #[error("version not higher")]
+    VersionNotHigher,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

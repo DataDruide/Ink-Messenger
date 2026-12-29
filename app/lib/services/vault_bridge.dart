@@ -1995,4 +1995,156 @@ class VaultBridge
       deleteProfileAlias: _deleteProfileAlias,
     );
   }
+
+  /// Prüft ein Update-Paket gegen den im Rust-Core eingebetteten öffentlichen Schlüssel.
+  Future<int> verifyUpdatePackage({
+    required Uint8List packageBytes,
+    required Uint8List signatureBytes,
+    required String manifestJson,
+  }) async {
+    final currentMax = await getMaxInstalledVersion();
+    final packagePtr = malloc<Uint8>(packageBytes.length);
+    final signaturePtr = malloc<Uint8>(signatureBytes.length);
+    final manifestPtr = malloc<Uint8>(manifestJson.length);
+    final outVersionPtr = malloc<Uint64>();
+    try {
+      packagePtr.asTypedList(packageBytes.length).setAll(0, packageBytes);
+      signaturePtr.asTypedList(signatureBytes.length).setAll(0, signatureBytes);
+      manifestPtr.asTypedList(manifestJson.length).setAll(0, manifestJson.codeUnits);
+      final result = _verifyUpdateNative(
+        packagePtr, packageBytes.length,
+        signaturePtr, signatureBytes.length,
+        manifestPtr, manifestJson.length,
+        currentMax, outVersionPtr,
+      );
+      if (result != 0) {
+        throw UpdateVerifyException(_mapErrorCode(result));
+      }
+      final newVersion = outVersionPtr.value;
+      await _setMaxInstalledVersion(newVersion);
+      return newVersion;
+    } finally {
+      zeroAndFreeNativeBytes(packagePtr, packageBytes.length);
+      zeroAndFreeNativeBytes(signaturePtr, signatureBytes.length);
+      zeroAndFreeNativeBytes(manifestPtr, manifestJson.length);
+      zeroAndFreeNativeBytes(outVersionPtr.cast<Uint8>(), sizeOf<Uint64>());
+    }
+  }
+
+  Future<int> getMaxInstalledVersion() async {
+    final fn = _getGetMaxInstalledVersion();
+    return fn();
+  }
+
+  _GetMaxInstalledVersionDart? _getMaxInstalledVersionFn;
+  _GetMaxInstalledVersionDart _getGetMaxInstalledVersion() {
+    if (_getMaxInstalledVersionFn != null) return _getMaxInstalledVersionFn!;
+    final lib = _ensureLib();
+    _getMaxInstalledVersionFn = lib.lookupFunction<
+        _GetMaxInstalledVersionNative, _GetMaxInstalledVersionDart>(
+      'shadowspeak_get_max_installed_version',
+    );
+    return _getMaxInstalledVersionFn!;
+  }
+
+  Future<void> _setMaxInstalledVersion(int version) async {
+    final fn = _getSetMaxInstalledVersion();
+    final result = fn(version);
+    if (result != 0) {
+      throw UpdateVerifyException('Setzen der Max-Version fehlgeschlagen ($result)');
+    }
+  }
+
+  _SetMaxInstalledVersionDart? _setMaxInstalledVersionFn;
+  _SetMaxInstalledVersionDart _getSetMaxInstalledVersion() {
+    if (_setMaxInstalledVersionFn != null) return _setMaxInstalledVersionFn!;
+    final lib = _ensureLib();
+    _setMaxInstalledVersionFn = lib.lookupFunction<
+        _SetMaxInstalledVersionNative, _SetMaxInstalledVersionDart>(
+      'shadowspeak_set_max_installed_version',
+    );
+    return _setMaxInstalledVersionFn!;
+  }
+
+  int _verifyUpdateNative(
+    Pointer<Uint8> packagePtr, int packageLen,
+    Pointer<Uint8> signaturePtr, int signatureLen,
+    Pointer<Uint8> manifestPtr, int manifestLen,
+    int currentMax, Pointer<Uint64> outVersionPtr,
+  ) {
+    final fn = _getVerifyUpdatePackage();
+    return fn(
+      packagePtr, packageLen,
+      signaturePtr, signatureLen,
+      manifestPtr, manifestLen,
+      currentMax, outVersionPtr,
+    );
+  }
+
+  _VerifyUpdatePackageDart? _verifyUpdatePackageFn;
+  _VerifyUpdatePackageDart _getVerifyUpdatePackage() {
+    if (_verifyUpdatePackageFn != null) return _verifyUpdatePackageFn!;
+    final lib = _ensureLib();
+    _verifyUpdatePackageFn = lib.lookupFunction<
+        _VerifyUpdatePackageNative, _VerifyUpdatePackageDart>(
+      'shadowspeak_verify_update_package',
+    );
+    return _verifyUpdatePackageFn!;
+  }
+
+  String _mapErrorCode(int code) {
+    switch (code) {
+      case -1: return 'Ungültige Update-Signatur';
+      case -2: return 'Update-Version nicht höher als installierte Version';
+      case -3: return 'Update-Manifest abgelaufen';
+      case -4: return 'Paket-Hash stimmt nicht mit Manifest überein';
+      case -5: return 'Manifest konnte nicht geparst werden';
+      default: return 'Unbekannter Update-Prüffehler ($code)';
+    }
+  }
+
+  DynamicLibrary _ensureLib() {
+    if (_lib != null) return _lib!;
+    _lib = _openLibrary();
+    return _lib!;
+  }
 }
+
+class UpdateVerifyException implements Exception {
+  final String message;
+  UpdateVerifyException(this.message);
+  @override
+  String toString() => 'UpdateVerifyException: $message';
+}
+
+// ------------------------------------------------------------
+// Update-Verify FFI-Typdefinitionen (Schritt 1)
+// ------------------------------------------------------------
+
+typedef _VerifyUpdatePackageNative = Int32 Function(
+  Pointer<Uint8> packagePtr,
+  Size packageLen,
+  Pointer<Uint8> signaturePtr,
+  Size signatureLen,
+  Pointer<Uint8> manifestPtr,
+  Size manifestLen,
+  Uint64 currentMaxVersion,
+  Pointer<Uint64> outNewVersion,
+);
+typedef _VerifyUpdatePackageDart = int Function(
+  Pointer<Uint8> packagePtr,
+  int packageLen,
+  Pointer<Uint8> signaturePtr,
+  int signatureLen,
+  Pointer<Uint8> manifestPtr,
+  int manifestLen,
+  int currentMaxVersion,
+  Pointer<Uint64> outNewVersion,
+);
+
+typedef _GetMaxInstalledVersionNative = Uint64 Function();
+typedef _GetMaxInstalledVersionDart = int Function();
+
+typedef _SetMaxInstalledVersionNative = Int32 Function(Uint64 version);
+typedef _SetMaxInstalledVersionDart = int Function(int version);
+

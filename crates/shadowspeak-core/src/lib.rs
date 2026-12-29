@@ -14,7 +14,7 @@ use std::slice;
 use vault::{SecureVault, UnlockOutcome, VaultError, VaultStatus};
 
 use crypto::{decrypt_aead, derive_relay_session_key, encrypt_aead};
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_FFI_PAYLOAD_BYTES: u32 = 64 * 1024;
@@ -2278,4 +2278,128 @@ pub unsafe extern "C" fn shadowspeak_contacts_decrypt(
         *output_len = plaintext.len() as u32;
     }
     1
+}
+
+// ============================================================
+// Update-Signaturprüfung (Schritt 1 – EncroChat-Lücke)
+// ============================================================
+
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Fest eingebetteter öffentlicher Update-Signaturschlüssel (Ed25519).
+/// Wird zur Kompilierungszeit festgeschrieben und niemals vom Relay abgerufen.
+/// TODO: Durch den tatsächlichen öffentlichen Schlüssel des Release-Signierschlüssels ersetzen.
+const UPDATE_PUBLIC_KEY_BYTES: [u8; 32] = [
+    101, 201, 251, 68, 239, 117, 184, 5, 207, 37, 35, 97, 77, 147, 149, 141, 159, 48, 172, 30, 17,
+    21, 94, 159, 90, 172, 182, 170, 151, 5, 28, 2,
+];
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct UpdateManifest {
+    pub version: u64,
+    pub expires_at: u64,
+    pub package_sha256: String,
+}
+
+#[derive(Debug)]
+pub enum UpdateVerifyError {
+    InvalidSignature,
+    VersionNotHigher { current: u64, offered: u64 },
+    ManifestExpired { expires_at: u64, now: u64 },
+    PackageHashMismatch,
+    ManifestParseError(String),
+}
+
+pub fn verify_update_package(
+    package_bytes: &[u8],
+    signature_bytes: &[u8],
+    manifest_json: &str,
+    current_max_version: u64,
+) -> Result<u64, UpdateVerifyError> {
+    let manifest: UpdateManifest = serde_json::from_str(manifest_json)
+        .map_err(|e| UpdateVerifyError::ManifestParseError(e.to_string()))?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| UpdateVerifyError::ManifestParseError(e.to_string()))?
+        .as_secs();
+    if manifest.expires_at <= now {
+        return Err(UpdateVerifyError::ManifestExpired {
+            expires_at: manifest.expires_at,
+            now,
+        });
+    }
+
+    if manifest.version <= current_max_version {
+        return Err(UpdateVerifyError::VersionNotHigher {
+            current: current_max_version,
+            offered: manifest.version,
+        });
+    }
+
+    use sha2::{Digest, Sha256};
+    let computed = Sha256::digest(package_bytes);
+    let computed_hex = hex::encode(computed);
+    if computed_hex != manifest.package_sha256 {
+        return Err(UpdateVerifyError::PackageHashMismatch);
+    }
+
+    let verifying_key = VerifyingKey::from_bytes(&UPDATE_PUBLIC_KEY_BYTES)
+        .map_err(|_| UpdateVerifyError::InvalidSignature)?;
+    let signature =
+        Signature::from_slice(signature_bytes).map_err(|_| UpdateVerifyError::InvalidSignature)?;
+    verifying_key
+        .verify(package_bytes, &signature)
+        .map_err(|_| UpdateVerifyError::InvalidSignature)?;
+
+    Ok(manifest.version)
+}
+
+/// FFI-Export für Dart: 0 bei Erfolg, sonst Fehlercode.
+#[no_mangle]
+pub extern "C" fn shadowspeak_verify_update_package(
+    package_ptr: *const u8,
+    package_len: usize,
+    signature_ptr: *const u8,
+    signature_len: usize,
+    manifest_json_ptr: *const u8,
+    manifest_json_len: usize,
+    current_max_version: u64,
+    out_new_version: *mut u64,
+) -> i32 {
+    let package = unsafe { std::slice::from_raw_parts(package_ptr, package_len) };
+    let signature = unsafe { std::slice::from_raw_parts(signature_ptr, signature_len) };
+    let manifest_bytes =
+        unsafe { std::slice::from_raw_parts(manifest_json_ptr, manifest_json_len) };
+    let manifest_json = match std::str::from_utf8(manifest_bytes) {
+        Ok(s) => s,
+        Err(_) => return -5,
+    };
+
+    match verify_update_package(package, signature, manifest_json, current_max_version) {
+        Ok(new_version) => {
+            unsafe {
+                *out_new_version = new_version;
+            }
+            0
+        }
+        Err(UpdateVerifyError::InvalidSignature) => -1,
+        Err(UpdateVerifyError::VersionNotHigher { .. }) => -2,
+        Err(UpdateVerifyError::ManifestExpired { .. }) => -3,
+        Err(UpdateVerifyError::PackageHashMismatch) => -4,
+        Err(UpdateVerifyError::ManifestParseError(_)) => -5,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_get_max_installed_version() -> u64 {
+    // TODO: VaultV3Store lesen und max_installed_version zurückgeben
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn shadowspeak_set_max_installed_version(_version: u64) -> i32 {
+    // TODO: VaultV3Store schreiben
+    0
 }

@@ -1,6 +1,9 @@
 import Flutter
 import UIKit
 import Security
+import DeviceCheck
+import CryptoKit
+import Security
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -30,6 +33,136 @@ import Security
       application,
       didFinishLaunchingWithOptions: launchOptions
     )
+  }
+  // ------------------------------------------------------------
+  // Hardware-Attestierung (Schritt 2)
+  // ------------------------------------------------------------
+
+  private let attestationChannel = "com.example.secure/attestation"
+  private let keyIdKeychainKey = "shadowspeak_device_identity_key_id"
+
+  private func setupAttestationChannel(_ controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: attestationChannel,
+      binaryMessenger: controller.binaryMessenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "generateAttestedKey":
+        guard let args = call.arguments as? [String: Any],
+              let challenge = args["challenge"] as? String else {
+          result(FlutterError(code: "INVALID_ARG", message: "challenge fehlt", details: nil))
+          return
+        }
+        self?.generateAttestedKey(challenge: challenge, result: result)
+      case "signWithAttestedKey":
+        guard let args = call.arguments as? [String: Any],
+              let payload = args["payload"] as? String else {
+          result(FlutterError(code: "INVALID_ARG", message: "payload fehlt", details: nil))
+          return
+        }
+        self?.generateAssertion(payload: payload, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func generateAttestedKey(challenge: String, result: @escaping FlutterResult) {
+    let service = DCAppAttestService.shared
+    guard service.isSupported else {
+      result(FlutterError(code: "NOT_SUPPORTED", message: "App Attest nicht unterstützt (iOS 14+ erforderlich)", details: nil))
+      return
+    }
+
+    // Falls bereits keyId vorhanden, direkt Attestierung durchführen
+    if let existingKeyId = readKeyIdFromKeychain() {
+      attestKey(keyId: existingKeyId, challenge: challenge, result: result)
+      return
+    }
+
+    // Neuen Schlüssel generieren
+    service.generateKey { keyId, error in
+      guard let keyId = keyId, error == nil else {
+        result(FlutterError(code: "KEY_GEN_FAIL", message: error?.localizedDescription, details: nil))
+        return
+      }
+      self.saveKeyIdToKeychain(keyId)
+      self.attestKey(keyId: keyId, challenge: challenge, result: result)
+    }
+  }
+
+  private func attestKey(keyId: String, challenge: String, result: @escaping FlutterResult) {
+    let service = DCAppAttestService.shared
+    let challengeData = Data(challenge.utf8)
+    let hash = SHA256.hash(data: challengeData)
+    let hashData = Data(hash)
+
+    service.attestKey(keyId, clientDataHash: hashData) { attestation, error in
+      guard let attestation = attestation, error == nil else {
+        result(FlutterError(code: "ATTEST_FAIL", message: error?.localizedDescription, details: nil))
+        return
+      }
+      result([
+        "platform": "ios",
+        "keyId": keyId,
+        "attestation": attestation.base64EncodedString(),
+        "challenge": challenge
+      ])
+    }
+  }
+
+  private func generateAssertion(payload: String, result: @escaping FlutterResult) {
+    let service = DCAppAttestService.shared
+    guard let keyId = readKeyIdFromKeychain() else {
+      result(FlutterError(code: "NO_KEY", message: "Kein attestierter Schlüssel gefunden", details: nil))
+      return
+    }
+
+    let payloadData = Data(payload.utf8)
+    let hash = SHA256.hash(data: payloadData)
+    let hashData = Data(hash)
+
+    service.generateAssertion(keyId, clientDataHash: hashData) { assertion, error in
+      guard let assertion = assertion, error == nil else {
+        result(FlutterError(code: "ASSERT_FAIL", message: error?.localizedDescription, details: nil))
+        return
+      }
+      result([
+        "platform": "ios",
+        "keyId": keyId,
+        "assertion": assertion.base64EncodedString(),
+        "payload": payload
+      ])
+    }
+  }
+
+  // ------------------------------------------------------------
+  // Keychain-Hilfsfunktionen
+  // ------------------------------------------------------------
+
+  private func saveKeyIdToKeychain(_ keyId: String) {
+    let data = Data(keyId.utf8)
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrAccount as String: keyIdKeychainKey,
+      kSecValueData as String: data
+    ]
+    SecItemDelete(query as CFDictionary)
+    SecItemAdd(query as CFDictionary, nil)
+  }
+
+  private func readKeyIdFromKeychain() -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrAccount as String: keyIdKeychainKey,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
   }
 
   func didInitializeImplicitFlutterEngine(
@@ -535,5 +668,6 @@ import Security
     privacyCoverView?.removeFromSuperview()
     privacyCoverView = nil
   }
+
 
 }

@@ -69,7 +69,6 @@ class BackupImportValidationResult {
   }
 }
 
-
 void main() {
   test('rejects empty container file before decryption', () {
     final result = BackupImportValidationResult.validate(

@@ -6,7 +6,7 @@ STRIP_STYLE=non-global
 DEAD_CODE_STRIPPING=NO
 STRIP_INSTALLED_PRODUCT=NO
 
-OTHER_LDFLAGS = $(inherited) -force_load "$(PODS_ROOT)/../libshadowspeak_core.a" -Wl,-export_dynamic
+OTHER_LDFLAGS = $(inherited) -Wl,-export_dynamic
 DEAD_CODE_STRIPPING = NO
 STRIP_STYLE = non-global
 STRIP_INSTALLED_PRODUCT = NO

@@ -54,16 +54,23 @@ class _MailboxSettingsPageState extends State<MailboxSettingsPage> {
             initialValue: _blockBytes,
             decoration: const InputDecoration(labelText: 'Bucket size'),
             items: const [
-              DropdownMenuItem(value: MailboxPadding.bucketSmall, child: Text('1024 B (Small)')),
-              DropdownMenuItem(value: MailboxPadding.bucketMedium, child: Text('4096 B (Medium)')),
-              DropdownMenuItem(value: MailboxPadding.bucketLarge, child: Text('16384 B (Large)')),
+              DropdownMenuItem(
+                  value: MailboxPadding.bucketSmall,
+                  child: Text('1024 B (Small)')),
+              DropdownMenuItem(
+                  value: MailboxPadding.bucketMedium,
+                  child: Text('4096 B (Medium)')),
+              DropdownMenuItem(
+                  value: MailboxPadding.bucketLarge,
+                  child: Text('16384 B (Large)')),
             ],
             onChanged: (v) => setState(() => _blockBytes = v ?? _blockBytes),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
             initialValue: _dummyCount,
-            decoration: const InputDecoration(labelText: 'Dummy frames per query'),
+            decoration:
+                const InputDecoration(labelText: 'Dummy frames per query'),
             items: const [
               DropdownMenuItem(value: 1, child: Text('1')),
               DropdownMenuItem(value: 2, child: Text('2')),
@@ -72,7 +79,8 @@ class _MailboxSettingsPageState extends State<MailboxSettingsPage> {
             onChanged: (v) => setState(() => _dummyCount = v ?? _dummyCount),
           ),
           const SizedBox(height: 24),
-          FilledButton(onPressed: _apply, child: const Text('Apply & Restart Fetcher')),
+          FilledButton(
+              onPressed: _apply, child: const Text('Apply & Restart Fetcher')),
         ],
       ),
     );

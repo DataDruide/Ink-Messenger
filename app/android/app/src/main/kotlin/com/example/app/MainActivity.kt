@@ -8,6 +8,7 @@ import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,6 +20,8 @@ class MainActivity : FlutterActivity() {
     private companion object {
         const val PRIVACY_PREFERENCES = "shadowspeak_secure"
         const val SCREENSHOT_PROTECTION_KEY = "screenshot_protection_enabled"
+        const val SCREENSAVER_TIMEOUT_KEY = "screensaver_timeout_seconds"
+        const val PANIC_GUARD_KEY = "panic_guard_active"
     }
 
     private val privacyPreferences by lazy {
@@ -27,20 +30,55 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        applyEffectiveSecureMode()
+    }
 
-        // Die dauerhafte Benutzereinstellung beim Activity-Start anwenden.
-        val enabled = privacyPreferences.getBoolean(
+    override fun onResume() {
+        super.onResume()
+        // Der persistente Panic-Zustand wird bei jedem Resume erneut erzwungen.
+        applyEffectiveSecureMode()
+    }
+
+    private fun applyEffectiveSecureMode() {
+        val screenshotProtection = privacyPreferences.getBoolean(
             SCREENSHOT_PROTECTION_KEY,
             true,
         )
-        applySecureMode(enabled)
-    }
+        val panicGuard = privacyPreferences.getBoolean(
+            PANIC_GUARD_KEY,
+            false,
+        )
 
-    private fun applySecureMode(enabled: Boolean) {
-        if (enabled) {
+        if (screenshotProtection || panicGuard) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun hasValidV3Vault(): Boolean {
+        return try {
+            val base = noBackupFilesDir.canonicalFile
+            val directory = File(base, "epoka_vault").canonicalFile
+            val vault = File(directory, "shadow_vault.v3")
+
+            if (directory.parentFile != base ||
+                !directory.isDirectory ||
+                !vault.isFile ||
+                vault.length() < 204L
+            ) {
+                return false
+            }
+
+            val magic = ByteArray(8)
+            val read = vault.inputStream().use { input ->
+                input.read(magic)
+            }
+
+            read == 8 &&
+                magic.contentEquals("SHDWV003".toByteArray(Charsets.US_ASCII))
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -51,6 +89,123 @@ class MainActivity : FlutterActivity() {
             "shadowspeak/privacy",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "activatePanicGuard" -> {
+                    try {
+                        // commit() ist absichtlich synchron: erst persistieren,
+                        // dann FLAG_SECURE setzen und Erfolg melden.
+                        val saved = privacyPreferences.edit()
+                            .putBoolean(PANIC_GUARD_KEY, true)
+                            .commit()
+
+                        if (!saved) {
+                            throw IllegalStateException(
+                                "Panic-Guard konnte nicht gespeichert werden."
+                            )
+                        }
+
+                        runOnUiThread {
+                            try {
+                                applyEffectiveSecureMode()
+                                result.success(true)
+                            } catch (error: Exception) {
+                                result.error(
+                                    "panic_guard_activation",
+                                    error.message,
+                                    null
+                                )
+                            }
+                        }
+                    } catch (error: Exception) {
+                        result.error(
+                            "panic_guard_storage",
+                            error.message,
+                            null
+                        )
+                    }
+                }
+                "clearPanicGuardAfterVaultSetup" -> {
+                    try {
+                        if (!hasValidV3Vault()) {
+                            throw IllegalStateException(
+                                "Kein gültiger neu eingerichteter V3-Tresor gefunden."
+                            )
+                        }
+
+                        val saved = privacyPreferences.edit()
+                            .putBoolean(PANIC_GUARD_KEY, false)
+                            .commit()
+
+                        if (!saved) {
+                            throw IllegalStateException(
+                                "Panic-Guard konnte nicht aufgehoben werden."
+                            )
+                        }
+
+                        runOnUiThread {
+                            try {
+                                applyEffectiveSecureMode()
+                                result.success(true)
+                            } catch (error: Exception) {
+                                // Die persistente Einstellung ist bereits
+                                // zurückgesetzt; erneute Aktivierung ist fail-closed.
+                                privacyPreferences.edit()
+                                    .putBoolean(PANIC_GUARD_KEY, true)
+                                    .commit()
+                                applyEffectiveSecureMode()
+                                result.error(
+                                    "panic_guard_clear",
+                                    error.message,
+                                    null
+                                )
+                            }
+                        }
+                    } catch (error: Exception) {
+                        result.error(
+                            "panic_guard_clear",
+                            error.message,
+                            null
+                        )
+                    }
+                }
+                "loadScreensaverTimeout" -> {
+                    try {
+                        result.success(
+                            privacyPreferences.getInt(
+                                SCREENSAVER_TIMEOUT_KEY,
+                                120,
+                            )
+                        )
+                    } catch (error: Exception) {
+                        result.error(
+                            "preference_storage_error",
+                            "Inaktivitäts-Timeout konnte nicht geladen werden.",
+                            error.message,
+                        )
+                    }
+                }
+                "storeScreensaverTimeout" -> {
+                    val seconds = call.argument<Int>("seconds")
+                    if (seconds == null || seconds !in setOf(0, 30, 60, 300, 900)) {
+                        result.error(
+                            "invalid_preference",
+                            "seconds fehlt oder ist ungültig.",
+                            null,
+                        )
+                    } else {
+                        try {
+                            val saved = privacyPreferences.edit()
+                                .putInt(SCREENSAVER_TIMEOUT_KEY, seconds)
+                                .commit()
+                            result.success(saved)
+                        } catch (error: Exception) {
+                            result.error(
+                                "preference_storage_error",
+                                "Inaktivitäts-Timeout konnte nicht gespeichert werden.",
+                                error.message,
+                            )
+                        }
+                    }
+                }
                 "loadScreenshotProtection" -> {
                     result.success(
                         privacyPreferences.getBoolean(
@@ -72,6 +227,10 @@ class MainActivity : FlutterActivity() {
                             val saved = privacyPreferences.edit()
                                 .putBoolean(SCREENSHOT_PROTECTION_KEY, enabled)
                                 .commit()
+
+                            if (saved) {
+                                applyEffectiveSecureMode()
+                            }
                             result.success(saved)
                         } catch (error: Exception) {
                             result.error(
@@ -93,7 +252,9 @@ class MainActivity : FlutterActivity() {
                     } else {
                         runOnUiThread {
                             try {
-                                applySecureMode(enabled)
+                                // Die normale Benutzereinstellung darf
+                                // einen aktiven Panic-Guard nicht überstimmen.
+                                applyEffectiveSecureMode()
                                 result.success(true)
                             } catch (error: Exception) {
                                 result.error(
@@ -117,6 +278,36 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     result.success(true)
+                }
+                "getV3VaultDirectory" -> {
+                    try {
+                        val base = noBackupFilesDir.canonicalFile
+                        val directory = File(base, "epoka_vault")
+
+                        if (!directory.exists() && !directory.mkdirs()) {
+                            throw IllegalStateException(
+                                "V3-Verzeichnis konnte nicht erstellt werden."
+                            )
+                        }
+
+                        val canonicalDirectory = directory.canonicalFile
+
+                        if (canonicalDirectory.parentFile != base ||
+                            !canonicalDirectory.isDirectory
+                        ) {
+                            throw IllegalStateException(
+                                "V3-Verzeichnis ist ungültig."
+                            )
+                        }
+
+                        result.success(canonicalDirectory.path)
+                    } catch (error: Exception) {
+                        result.error(
+                            "v3_vault_directory",
+                            "V3-Verzeichnis ist nicht verfügbar.",
+                            error.message
+                        )
+                    }
                 }
                 "excludeFromBackup" -> result.success(
                     call.argument<String>("path") != null

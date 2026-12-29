@@ -4,6 +4,7 @@ import 'package:shadowspeak_app/services/panic_wipe_sequence.dart';
 Future<void> _runSequence(
   List<String> events, {
   String? failAt,
+  bool includeGuard = false,
 }) {
   Future<void> step(String name) async {
     events.add(name);
@@ -13,9 +14,8 @@ Future<void> _runSequence(
   }
 
   return runPanicWipeSequence(
-    invalidateSessions: () => step('invalidate'),
-    cryptoShred: () => step('shred'),
-    removeVaultFile: () => step('remove'),
+    activatePanicGuard: includeGuard ? () => step('guard') : null,
+    wipeVault: () => step('wipe'),
     deleteIdentitySeed: () => step('identity'),
     deleteScreenSaverVerifier: () => step('screensaver'),
     deleteBackendSecureStorage: () => step('backend'),
@@ -25,15 +25,13 @@ Future<void> _runSequence(
 
 void main() {
   group('runPanicWipeSequence', () {
-    test('führt alle Schritte in der vorgesehenen Reihenfolge aus', () async {
+    test('führt den nativen Wipe vor allen Begleitlöschungen aus', () async {
       final events = <String>[];
 
       await _runSequence(events);
 
       expect(events, <String>[
-        'invalidate',
-        'shred',
-        'remove',
+        'wipe',
         'identity',
         'screensaver',
         'backend',
@@ -41,35 +39,44 @@ void main() {
       ]);
     });
 
-    test('überspringt Shred und Remove bei fehlgeschlagener Invalidierung',
+    test('aktiviert zuerst den persistenten Panic-Guard', () async {
+      final events = <String>[];
+
+      await _runSequence(events, includeGuard: true);
+
+      expect(events, <String>[
+        'guard',
+        'wipe',
+        'identity',
+        'screensaver',
+        'backend',
+        'alias',
+      ]);
+    });
+
+    test('bricht bei fehlgeschlagenem Panic-Guard vor jeder Löschung ab',
         () async {
       final events = <String>[];
 
       await expectLater(
-        _runSequence(events, failAt: 'invalidate'),
+        _runSequence(events, failAt: 'guard', includeGuard: true),
         throwsA(isA<StateError>()),
       );
 
-      expect(events, <String>[
-        'invalidate',
-        'identity',
-        'screensaver',
-        'backend',
-        'alias',
-      ]);
+      expect(events, <String>['guard']);
     });
 
-    test('überspringt Remove bei fehlgeschlagenem Crypto-Shred', () async {
+    test('versucht alle Begleitlöschungen trotz fehlgeschlagenem Vault-Wipe',
+        () async {
       final events = <String>[];
 
       await expectLater(
-        _runSequence(events, failAt: 'shred'),
+        _runSequence(events, failAt: 'wipe'),
         throwsA(isA<StateError>()),
       );
 
       expect(events, <String>[
-        'invalidate',
-        'shred',
+        'wipe',
         'identity',
         'screensaver',
         'backend',
@@ -77,7 +84,8 @@ void main() {
       ]);
     });
 
-    test('versucht alle Begleitlöschungen trotz eines Fehlers', () async {
+    test('versucht alle Begleitlöschungen trotz eines Begleitfehlers',
+        () async {
       final events = <String>[];
 
       await expectLater(
@@ -86,29 +94,7 @@ void main() {
       );
 
       expect(events, <String>[
-        'invalidate',
-        'shred',
-        'remove',
-        'identity',
-        'screensaver',
-        'backend',
-        'alias',
-      ]);
-    });
-
-    test('führt Begleitlöschungen auch nach fehlgeschlagenem Remove aus',
-        () async {
-      final events = <String>[];
-
-      await expectLater(
-        _runSequence(events, failAt: 'remove'),
-        throwsA(isA<StateError>()),
-      );
-
-      expect(events, <String>[
-        'invalidate',
-        'shred',
-        'remove',
+        'wipe',
         'identity',
         'screensaver',
         'backend',

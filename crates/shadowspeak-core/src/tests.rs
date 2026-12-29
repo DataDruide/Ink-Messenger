@@ -81,18 +81,19 @@ fn proof_real_pin_unlocks_and_fake_pin_preserves_vault() {
 }
 
 #[test]
-fn proof_inactivity_kill_after_threshold() {
+fn proof_inactivity_threshold_does_not_delete_vault() {
     let dir = temp_dir("inactivity");
     let vault = SecureVault::new(&dir);
     vault.init("1234", "9999", b"daten").unwrap();
 
-    let killed_early = vault.enforce_inactivity_kill(345_599, 345_600).unwrap();
-    assert!(!killed_early);
+    assert!(!SecureVault::inactivity_limit_reached(345_599, 345_600));
     assert!(vault.exists());
 
-    let killed_now = vault.enforce_inactivity_kill(345_600, 345_600).unwrap();
-    assert!(killed_now);
-    assert!(!vault.exists());
+    assert!(SecureVault::inactivity_limit_reached(345_600, 345_600));
+    assert!(vault.exists());
+
+    assert!(SecureVault::inactivity_limit_reached(400_000, 345_600));
+    assert!(vault.exists());
 
     let _ = fs::remove_dir_all(&dir);
 }

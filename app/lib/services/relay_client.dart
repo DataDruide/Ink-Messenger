@@ -322,7 +322,6 @@ class HybridHandshake {
   }
 }
 
-
 // ---------------------------------------------------------------------------
 // Native bindings: session AEAD + ratchet
 // ---------------------------------------------------------------------------
@@ -829,14 +828,14 @@ DynamicLibrary _openLibrary(String probeSymbol) {
           Directory.current.path, '../target/debug/libshadowspeak_core.dylib')),
       p.normalize(p.join(Directory.current.path,
           '../target/release/deps/libshadowspeak_core.dylib')),
-      p.normalize(p.join(
-          Directory.current.path, '../target/release/libshadowspeak_core.dylib')),
+      p.normalize(p.join(Directory.current.path,
+          '../target/release/libshadowspeak_core.dylib')),
       p.normalize(p.join(Directory.current.path,
           'target/debug/deps/libshadowspeak_core.dylib')),
       p.normalize(p.join(
           Directory.current.path, 'target/debug/libshadowspeak_core.dylib')),
-      p.normalize(p.join(Directory.current.path,
-          'target/release/libshadowspeak_core.dylib')),
+      p.normalize(p.join(
+          Directory.current.path, 'target/release/libshadowspeak_core.dylib')),
     ];
     for (final path in candidates) {
       if (File(path).existsSync()) {
@@ -888,6 +887,7 @@ class EphemeralChannelSession {
     _zeroizeBytes(signalBundle);
     _zeroizeBytes(expectedPeerIdentity);
   }
+
   int? _hybridKeypairHandle;
   bool _inviteConsumed = false;
   bool _disposed = false;
@@ -1194,7 +1194,8 @@ class EncryptedRelaySession {
         _relayTrace('[EncryptedRelaySession] Abonniere WebSocket-Stream...');
       }
       if (kDebugMode) {
-        _relayTrace('[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
+        _relayTrace(
+            '[EncryptedRelaySession] ${DateTime.now().toIso8601String()} Rufe websocket.listen auf...');
       }
       _channelSubscription = websocket
           .asyncMap<void>((event) => _handleIncomingEvent(event))
@@ -1209,11 +1210,12 @@ class EncryptedRelaySession {
         },
         onDone: () {
           if (kDebugMode) {
-            _relayTrace('[EncryptedRelaySession] onDone: Verbindung geschlossen '
-              '(ready=$_ready, closed=$_closed, '
-              'readyState=${websocket.readyState}, '
-              'closeCode=${websocket.closeCode}, '
-              'closeReason=${websocket.closeReason}');
+            _relayTrace(
+                '[EncryptedRelaySession] onDone: Verbindung geschlossen '
+                '(ready=$_ready, closed=$_closed, '
+                'readyState=${websocket.readyState}, '
+                'closeCode=${websocket.closeCode}, '
+                'closeReason=${websocket.closeReason}');
           }
 
           _remoteClosed = true;
@@ -1520,7 +1522,8 @@ class EncryptedRelaySession {
 
   void _sendControl(int type, Uint8List handshakeId, Uint8List payload) {
     if (kDebugMode) {
-      _relayTrace('[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed');
+      _relayTrace(
+          '[EncryptedRelaySession] _sendControl: type=$type, payloadLen=${payload.length}, closed=$_closed');
     }
     if (handshakeId.length != 16 ||
         type < _initControl ||
@@ -1579,7 +1582,8 @@ class EncryptedRelaySession {
 
   Uint8List buildFramedPayload(Uint8List plaintext, {bool rotate = false}) {
     if (kDebugMode) {
-      _relayTrace('[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
+      _relayTrace(
+          '[EncryptedRelaySession] buildFramedPayload aufgerufen (ready=$_ready, closed=$_closed)');
     }
     if (!_ready || _closed || _remoteClosed) {
       throw StateError(
@@ -1731,7 +1735,8 @@ class EncryptedRelaySession {
 
   Future<void> _closeInternal() async {
     if (kDebugMode) {
-      _relayTrace('[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
+      _relayTrace(
+          '[EncryptedRelaySession] close() aufgerufen (cleanupComplete=$_cleanupComplete, closed=$_closed)');
     }
     if (_cleanupComplete) return;
     _closed = true;
@@ -2183,7 +2188,8 @@ class RelayClient {
   Future<EncryptedRelaySession> openEncryptedSession(
       EphemeralChannelSession session) async {
     if (kDebugMode) {
-      _relayTrace('[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
+      _relayTrace(
+          '[openEncryptedSession] channelId=${session.channelId}, secretLen=${session.joinSecret.length}');
     }
     final ws = await WebSocket.connect(
       session.wsUri.toString(),
@@ -2196,7 +2202,8 @@ class RelayClient {
     _activeSessions[session.channelId] = session;
     ws.pingInterval = const Duration(seconds: 15);
     if (kDebugMode) {
-      _relayTrace('[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
+      _relayTrace(
+          '[openEncryptedSession] WebSocket verbunden: readyState=${ws.readyState}, protocol=${ws.protocol}, pingInterval=${ws.pingInterval}');
     }
     return EncryptedRelaySession(
       session: session,

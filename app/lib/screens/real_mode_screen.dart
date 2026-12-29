@@ -15,6 +15,7 @@ class RealModeScreen extends StatefulWidget {
   final VoidCallback onLock;
   final VaultController? controller;
   final String? realPin;
+  final VaultV3Session? v3Session;
   final RelayClient? relayClient;
   final ContactStore? contactStore;
   final GroupStore? groupStore;
@@ -25,6 +26,7 @@ class RealModeScreen extends StatefulWidget {
     required this.onLock,
     this.controller,
     this.realPin,
+    this.v3Session,
     this.relayClient,
     this.contactStore,
     this.groupStore,
@@ -106,12 +108,14 @@ class _RealModeScreenState extends State<RealModeScreen>
                         padding: const EdgeInsets.all(16),
                         child: DashboardPanel(
                           hasSession: _ctrl.hasSession,
+                          isReady: _ctrl.isReady,
                           contacts: _ctrl.contactStore.contacts,
                           verifiedCount: _ctrl.verifiedCount,
                           inactivityThresholdSecs:
                               widget.inactivityThresholdSecs,
                           rotateOnSend: _ctrl.rotateOnSend,
                           busy: _ctrl.busy,
+                          isVerified: _ctrl.isSignalVerifiedContact,
                           onOpenChat: (contact) =>
                               _ctrl.openChannel(forContactId: contact.id),
                         ),

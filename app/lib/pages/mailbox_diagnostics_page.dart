@@ -34,8 +34,10 @@ class MailboxDiagnosticsPage extends StatelessWidget {
                 subtitle: Text(t.running ? 'Active' : 'Stopped'),
                 trailing: SegmentedButton<FetchMode>(
                   segments: const [
-                    ButtonSegment(value: FetchMode.wakeOnly, label: Text('Wake')),
-                    ButtonSegment(value: FetchMode.erebosPoll, label: Text('Poll')),
+                    ButtonSegment(
+                        value: FetchMode.wakeOnly, label: Text('Wake')),
+                    ButtonSegment(
+                        value: FetchMode.erebosPoll, label: Text('Poll')),
                   ],
                   selected: {t.mode},
                   onSelectionChanged: (s) => coordinator.setMode(s.first),

@@ -217,12 +217,8 @@ pub fn derive_contacts_session_key(
     pin: &str,
     vault_salt: &[u8; 16],
 ) -> Result<SessionKey, CryptoError> {
-    let key = crate::kdf::derive_key(
-        pin.as_bytes(),
-        vault_salt,
-        crate::kdf::DOMAIN_CONTACTS_KEY,
-    );
-    Ok(SessionKey(key))
+    let key = crate::kdf::derive_key(pin.as_bytes(), vault_salt, crate::kdf::DOMAIN_CONTACTS_KEY);
+    Ok(SessionKey(*key))
 }
 
 /// Leitet einen eigenen Ed25519-Geräteschlüssel aus dem lokalen

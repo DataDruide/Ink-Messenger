@@ -37,9 +37,8 @@ class ShadowspeakRelayMailboxClient implements RelayMailboxClient {
       );
     }
 
-    final trimmed = bucketTags
-        .map((tag) => tag.trim())
-        .where((tag) => tag.isNotEmpty);
+    final trimmed =
+        bucketTags.map((tag) => tag.trim()).where((tag) => tag.isNotEmpty);
 
     final normalizedTags = deduplicateTags
         ? trimmed.toSet().toList(growable: false)

@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:clock/clock.dart';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -39,8 +41,13 @@ class RealModeController extends ChangeNotifier {
 
   StreamSubscription<DecodedRelayFrame>? _frameSub;
   EncryptedRelaySession? _encryptedSession;
+  VaultV3Session? _v3Session;
+  Future<void>? _v3SessionCloseFuture;
   Timer? _screenSaverTimer;
   OverlayEntry? _screenSaverOverlayEntry;
+
+  DateTime _lastActivityAt = clock.now().toUtc();
+  DateTime? _backgroundStartedAt;
 
   final TextEditingController messageController = TextEditingController();
   final TextEditingController aliasController = TextEditingController();
@@ -91,6 +98,7 @@ class RealModeController extends ChangeNotifier {
   RealModeController(
       {required this.widget, required this.onLock, required this.context}) {
     _controller = (widget as dynamic).controller ?? VaultBridge();
+    _v3Session = (widget as dynamic).v3Session as VaultV3Session?;
     _relay = (widget as dynamic).relayClient ?? RelayClient();
     final realPin = (widget as dynamic).realPin as String?;
     _contactStore =
@@ -98,6 +106,42 @@ class RealModeController extends ChangeNotifier {
     _groupStore =
         (widget as dynamic).groupStore ?? GroupStore(vaultPin: realPin);
     unawaited(_bootstrap());
+  }
+
+  Future<void> _closeOwnedV3Session() {
+    final session = _v3Session;
+    if (session == null || session.isClosed) {
+      _v3Session = null;
+      return Future<void>.value();
+    }
+
+    final pending = _v3SessionCloseFuture;
+    if (pending != null) return pending;
+
+    final controller = _controller;
+    if (controller is! VaultV3SessionCloser) {
+      return Future<void>.error(
+        StateError(
+          'Der Controller kann die eigene V3-Session nicht schließen.',
+        ),
+      );
+    }
+
+    final closer = controller as VaultV3SessionCloser;
+
+    late final Future<void> closeFuture;
+    closeFuture = closer.closeV3Session(session).then((_) {
+      if (identical(_v3Session, session)) {
+        _v3Session = null;
+      }
+    }).whenComplete(() {
+      if (identical(_v3SessionCloseFuture, closeFuture)) {
+        _v3SessionCloseFuture = null;
+      }
+    });
+
+    _v3SessionCloseFuture = closeFuture;
+    return closeFuture;
   }
 
   ContactStore get contactStore => _contactStore;
@@ -150,6 +194,25 @@ class RealModeController extends ChangeNotifier {
     if (_disposed) return;
 
     try {
+      screensaverTimeoutSeconds = await PrivacyBridge.loadScreensaverTimeout();
+    } catch (error) {
+      if (!_disposed) {
+        screenSaverLoadError =
+            'Inaktivitäts-Timeout konnte nicht geladen werden: $error';
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (_disposed) return;
+
+    // Der Screensaver-Verifier wird früh geladen. Die Lifecycle-Prüfung
+    // darf nicht auf die Initialisierung von Kontakten oder Gruppen warten.
+    await loadScreenSaverVerifier();
+
+    if (_disposed) return;
+
+    try {
       await _loadSavedAlias();
     } catch (_) {}
     try {
@@ -159,8 +222,6 @@ class RealModeController extends ChangeNotifier {
     // Gruppenmetadaten unabhängig vom 1:1-Chat initialisieren.
     // Ein Fehler hier darf den normalen Messenger nicht blockieren.
     await _initGroupStore();
-
-    await loadScreenSaverVerifier();
   }
 
   Future<File> _aliasFile() async {
@@ -304,9 +365,40 @@ class RealModeController extends ChangeNotifier {
   void handleAppLifecycleState(AppLifecycleState state) {
     if (_disposed || isLocked) return;
 
-    if (state == AppLifecycleState.resumed) {
-      syncScreenProtectionOnResume();
+    if (state != AppLifecycleState.resumed) {
+      // Mehrere Lifecycle-Wechsel dürfen den Start nicht zurücksetzen.
+      _backgroundStartedAt ??= clock.now().toUtc();
+
+      _screenSaverTimer?.cancel();
+      _screenSaverTimer = null;
+      return;
     }
+
+    _backgroundStartedAt = null;
+    syncScreenProtectionOnResume();
+    unawaited(_enforceInactivityOnResume());
+  }
+
+  Future<void> _enforceInactivityOnResume() async {
+    if (_disposed || isLocked) return;
+
+    final timeoutSeconds = screensaverTimeoutSeconds;
+    if (timeoutSeconds <= 0) {
+      _scheduleScreenSaver();
+      return;
+    }
+
+    var inactiveFor = clock.now().toUtc().difference(_lastActivityAt);
+    if (inactiveFor.isNegative) {
+      inactiveFor = Duration.zero;
+    }
+
+    if (inactiveFor >= Duration(seconds: timeoutSeconds)) {
+      await lockRealMode();
+      return;
+    }
+
+    _scheduleScreenSaver();
   }
 
   @override
@@ -317,18 +409,16 @@ class RealModeController extends ChangeNotifier {
     _backendAuth.dispose();
     _screenSaverTimer?.cancel();
     _frameSub?.cancel();
-    if (_controller is VaultV3LifecycleController) {
-      unawaited(
-        (_controller as VaultV3LifecycleController)
-            .invalidateV3Sessions()
-            .catchError((Object error) {
-          if (kDebugMode) {
-            debugPrint(
-                'V3-Sessions beim Beenden nicht invalidiert: <redacted>');
-          }
-        }),
-      );
-    }
+    unawaited(
+      _closeOwnedV3Session().catchError((Object error) {
+        if (kDebugMode) {
+          debugPrint(
+            'Eigene V3-Session konnte beim Beenden nicht '
+            'geschlossen werden: $error',
+          );
+        }
+      }),
+    );
     final activeSession = _encryptedSession;
     _encryptedSession = null;
     if (activeSession != null) {
@@ -345,6 +435,7 @@ class RealModeController extends ChangeNotifier {
   void touchActivity() {
     if (isScreenSaverVisible || isLocked || _disposed) return;
 
+    _lastActivityAt = clock.now().toUtc();
     _scheduleScreenSaver();
   }
 
@@ -385,7 +476,7 @@ class RealModeController extends ChangeNotifier {
     final id = List<int>.generate(16, (_) => random.nextInt(256))
         .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
         .join();
-    final now = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final now = clock.now().toUtc().millisecondsSinceEpoch ~/ 1000;
 
     final group = GroupConversation(
       id: id,
@@ -438,14 +529,30 @@ class RealModeController extends ChangeNotifier {
     if (_disposed ||
         isLocked ||
         isScreenSaverVisible ||
+        _backgroundStartedAt != null ||
         screenSaverSetupBlocksScreen ||
         screenSaverVerifier == null ||
         screensaverTimeoutSeconds <= 0) {
       return;
     }
 
-    final timeout = Duration(seconds: screensaverTimeoutSeconds);
-    _screenSaverTimer = Timer(timeout, _showScreenSaver);
+    var inactiveFor = clock.now().toUtc().difference(_lastActivityAt);
+    if (inactiveFor.isNegative) {
+      inactiveFor = Duration.zero;
+    }
+
+    final remaining =
+        Duration(seconds: screensaverTimeoutSeconds) - inactiveFor;
+
+    if (remaining <= Duration.zero) {
+      _showScreenSaver();
+      return;
+    }
+
+    _screenSaverTimer = Timer(remaining, () {
+      if (_disposed || isLocked || _backgroundStartedAt != null) return;
+      _showScreenSaver();
+    });
   }
 
   Future<void> loadScreenSaverVerifier() async {
@@ -521,6 +628,8 @@ class RealModeController extends ChangeNotifier {
         _screenSaverOverlayEntry?.remove();
         _screenSaverOverlayEntry = null;
 
+        // Erfolgreicher Unlock beginnt einen neuen Inaktivitätszeitraum.
+        _lastActivityAt = clock.now().toUtc();
         _scheduleScreenSaver();
       } else {
         screenSaverError = 'Das Passwort ist falsch.';
@@ -1446,11 +1555,16 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<void> lockRealMode() async {
+    if (_disposed || isLocked) return;
+
+    _screenSaverTimer?.cancel();
+    _screenSaverTimer = null;
+
     unawaited(_screenProtection.clearClipboard());
     isLocked = true;
 
     Object? shutdownError;
-    Object? v3InvalidationError;
+    Object? v3CloseError;
 
     try {
       await _shutdownSession();
@@ -1458,13 +1572,10 @@ class RealModeController extends ChangeNotifier {
       shutdownError = error;
     }
 
-    if (_controller is VaultV3LifecycleController) {
-      try {
-        await (_controller as VaultV3LifecycleController)
-            .invalidateV3Sessions();
-      } catch (error) {
-        v3InvalidationError = error;
-      }
+    try {
+      await _closeOwnedV3Session();
+    } catch (error) {
+      v3CloseError = error;
     }
 
     try {
@@ -1480,18 +1591,20 @@ class RealModeController extends ChangeNotifier {
       shutdownError ??= error;
     }
 
+    // Gemeinsamen Salt-Cache erst nach dem Sperren beider Stores löschen.
+    VaultCrypto.clearCachedVaultSalt();
+
     onLock();
 
-    if ((shutdownError != null || v3InvalidationError != null) &&
-        context.mounted) {
+    if ((shutdownError != null || v3CloseError != null) && context.mounted) {
       await AppDialogs.showMessage(
         context,
         title: 'Sperren: Sicherheitswarnung',
-        message: v3InvalidationError != null
-            ? 'Die App wurde gesperrt, aber die V3-Sessions konnten nicht '
-                'sicher invalidiert werden. Schlüssel könnten noch im '
-                'Speicher liegen. Beende die App vollständig. '
-                'Technischer Fehler: $v3InvalidationError'
+        message: v3CloseError != null
+            ? 'Die App wurde gesperrt, aber die eigene V3-Session konnte '
+                'nicht sicher geschlossen werden. Schlüssel könnten noch '
+                'im Speicher liegen. Beende die App vollständig. '
+                'Technischer Fehler: $v3CloseError'
             : 'Die App wurde gesperrt, aber das Herunterfahren der Sitzung '
                 'war nicht vollständig erfolgreich. '
                 'Technischer Fehler: $shutdownError',
@@ -1501,10 +1614,18 @@ class RealModeController extends ChangeNotifier {
   }
 
   Future<void> triggerPanicMode() async {
-    unawaited(PrivacyController.instance.setSecureMode(true));
     unawaited(_screenProtection.clearClipboard());
 
     isLocked = true;
+
+    // Der persistente native Guard muss vor dem Session-Shutdown bestätigt
+    // sein. Bei einem Fehler darf kein Löschvorgang beginnen.
+    Object? panicGuardError;
+    try {
+      await _controller.activatePanicGuard();
+    } catch (error) {
+      panicGuardError = error;
+    }
 
     Object? shutdownError;
     try {
@@ -1526,13 +1647,18 @@ class RealModeController extends ChangeNotifier {
       shutdownError ??= error;
     }
 
+    // Salt-Cache vor dem Panic-Wipe aus dem Dart-Prozessspeicher entfernen.
+    VaultCrypto.clearCachedVaultSalt();
+
     // Der Löschvorgang wird auch dann ausgeführt, wenn das Herunterfahren
     // der Sitzung oder das Sperren des Kontaktstores fehlgeschlagen ist.
-    Object? wipeError;
-    try {
-      await _controller.triggerPanicWipe();
-    } catch (error) {
-      wipeError = error;
+    Object? wipeError = panicGuardError;
+    if (panicGuardError == null) {
+      try {
+        await _controller.triggerPanicWipe();
+      } catch (error) {
+        wipeError = error;
+      }
     }
 
     onLock();
@@ -2024,54 +2150,68 @@ class RealModeController extends ChangeNotifier {
       }
 
       final containerBytes = await file.readAsBytes();
-      if (containerBytes.isEmpty) {
-        if (!context.mounted) return;
-        await AppDialogs.showMessage(
-          context,
-          title: 'Backup-Import',
-          message: 'Die ausgewählte Backup-Datei ist leer.',
-          tone: AppDialogTone.warning,
-        );
-        return;
+
+      try {
+        if (containerBytes.isEmpty) {
+          if (!context.mounted) return;
+          await AppDialogs.showMessage(
+            context,
+            title: 'Backup-Import',
+            message: 'Die ausgewählte Backup-Datei ist leer.',
+            tone: AppDialogTone.warning,
+          );
+          return;
+        }
+
+        List<int>? plainBytes;
+
+        try {
+          plainBytes = await _controller.importEncryptedBackup(
+            passphrase: passphrase,
+            containerBytes: containerBytes,
+          );
+
+          if (!context.mounted) return;
+
+          if (plainBytes == null || plainBytes.isEmpty) {
+            await AppDialogs.showMessage(
+              context,
+              title: 'Backup-Import fehlgeschlagen',
+              message: 'Passphrase ungültig oder Container beschädigt.',
+              tone: AppDialogTone.warning,
+            );
+            return;
+          }
+
+          final decoded = jsonDecode(utf8.decode(plainBytes));
+          final format =
+              decoded is Map<String, dynamic> ? decoded['format'] : null;
+
+          if (format != 'shadowspeak-vault-backup-v1') {
+            await AppDialogs.showMessage(
+              context,
+              title: 'Unbekanntes Backup-Format',
+              message:
+                  'Erwartet wurde shadowspeak-vault-backup-v1, erhalten: $format.',
+              tone: AppDialogTone.warning,
+            );
+            return;
+          }
+
+          final exportedAt = decoded['exportedAtUtc'] ?? 'unbekannt';
+          await AppDialogs.showMessage(
+            context,
+            title: 'Backup erfolgreich entschlüsselt',
+            message: 'Format: $format\nExportiert (UTC): $exportedAt\n'
+                'Payload-Größe: ${plainBytes.length} Bytes.',
+            tone: AppDialogTone.info,
+          );
+        } finally {
+          plainBytes?.fillRange(0, plainBytes.length, 0);
+        }
+      } finally {
+        containerBytes.fillRange(0, containerBytes.length, 0);
       }
-
-      final plainBytes = await _controller.importEncryptedBackup(
-        passphrase: passphrase,
-        containerBytes: containerBytes,
-      );
-      if (!context.mounted) return;
-
-      if (plainBytes == null || plainBytes.isEmpty) {
-        await AppDialogs.showMessage(
-          context,
-          title: 'Backup-Import fehlgeschlagen',
-          message: 'Passphrase ungültig oder Container beschädigt.',
-          tone: AppDialogTone.warning,
-        );
-        return;
-      }
-
-      final decoded = jsonDecode(utf8.decode(plainBytes));
-      final format = decoded is Map<String, dynamic> ? decoded['format'] : null;
-      if (format != 'shadowspeak-vault-backup-v1') {
-        await AppDialogs.showMessage(
-          context,
-          title: 'Unbekanntes Backup-Format',
-          message:
-              'Erwartet wurde shadowspeak-vault-backup-v1, erhalten: $format.',
-          tone: AppDialogTone.warning,
-        );
-        return;
-      }
-
-      final exportedAt = decoded['exportedAtUtc'] ?? 'unbekannt';
-      await AppDialogs.showMessage(
-        context,
-        title: 'Backup erfolgreich entschlüsselt',
-        message: 'Format: $format\nExportiert (UTC): $exportedAt\n'
-            'Payload-Größe: ${plainBytes.length} Bytes.',
-        tone: AppDialogTone.info,
-      );
     } catch (e) {
       if (!context.mounted) return;
       await AppDialogs.showMessage(
@@ -2238,6 +2378,27 @@ class RealModeController extends ChangeNotifier {
     }
   }
 
+  Future<void> _updateScreensaverTimeout(int seconds) async {
+    if (isLocked || _disposed) return;
+
+    try {
+      await PrivacyBridge.storeScreensaverTimeout(seconds);
+
+      if (_disposed || isLocked) return;
+
+      screensaverTimeoutSeconds = seconds;
+      screenSaverLoadError = null;
+      notifyListeners();
+      _scheduleScreenSaver();
+    } catch (error) {
+      if (_disposed) return;
+
+      screenSaverLoadError =
+          'Inaktivitäts-Timeout konnte nicht gespeichert werden: $error';
+      notifyListeners();
+    }
+  }
+
   Widget buildSettingsTab() {
     return SettingsScreen(
       busy: busy,
@@ -2267,9 +2428,7 @@ class RealModeController extends ChangeNotifier {
         notifyListeners();
       },
       onScreensaverTimeoutChanged: (seconds) {
-        screensaverTimeoutSeconds = seconds;
-        notifyListeners();
-        _scheduleScreenSaver();
+        unawaited(_updateScreensaverTimeout(seconds));
       },
       onBiometricUnlockChanged: (v) {
         unawaited(_handleBiometricUnlockChanged(v));

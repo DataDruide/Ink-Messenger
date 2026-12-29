@@ -3,6 +3,7 @@ pub mod crypto;
 pub mod signal_session;
 pub mod vault;
 pub mod vault_v3;
+pub mod vault_v3_data_store;
 mod vault_v3_session;
 pub mod vault_v3_store;
 
@@ -212,34 +213,6 @@ pub unsafe extern "C" fn shadowspeak_vault_migrate(
 
     match vault.migrate_legacy(real_str, fake_str) {
         Ok(()) => 1,
-        Err(_) => 0,
-    }
-}
-
-/// # Safety
-/// base_dir muss auf einen gültigen, nullterminierten und lesbaren C-String zeigen.
-#[no_mangle]
-pub unsafe extern "C" fn shadowspeak_vault_enforce_inactivity(
-    base_dir: *const c_char,
-    last_activity_unix_secs: u64,
-    now_unix_secs: u64,
-) -> i32 {
-    if base_dir.is_null() {
-        return 0;
-    }
-    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
-        return 0;
-    };
-    let vault = SecureVault::new(Path::new(dir_str));
-    let elapsed_secs = now_unix_secs.saturating_sub(last_activity_unix_secs);
-    match vault.enforce_inactivity_kill(elapsed_secs, 60) {
-        Ok(shredded) => {
-            if shredded {
-                1
-            } else {
-                0
-            }
-        }
         Err(_) => 0,
     }
 }
@@ -1251,6 +1224,7 @@ pub unsafe extern "C" fn shadowspeak_v3_session_encrypt(
     let domain = match domain {
         1 => vault_v3_session::VaultV3DataDomain::Contacts,
         2 => vault_v3_session::VaultV3DataDomain::Groups,
+        3 => vault_v3_session::VaultV3DataDomain::Profile,
         _ => return 0,
     };
 
@@ -1315,6 +1289,7 @@ pub unsafe extern "C" fn shadowspeak_v3_session_decrypt(
     let domain = match domain {
         1 => vault_v3_session::VaultV3DataDomain::Contacts,
         2 => vault_v3_session::VaultV3DataDomain::Groups,
+        3 => vault_v3_session::VaultV3DataDomain::Profile,
         _ => return 0,
     };
 
@@ -1372,6 +1347,251 @@ pub extern "C" fn shadowspeak_v3_sessions_invalidate_all() -> i32 {
     match vault_v3_session::invalidate_all() {
         Ok(()) => 1,
         Err(_) => 0,
+    }
+}
+
+/// Maximale Größe eines verschlüsselten V3-Datensatzes.
+const MAX_V3_DATA_CIPHERTEXT_BYTES: usize = 16 * 1024 * 1024 + 28;
+
+fn v3_data_domain_from_ffi(domain: u32) -> Option<vault_v3_data_store::V3DataDomain> {
+    match domain {
+        1 => Some(vault_v3_data_store::V3DataDomain::Contacts),
+        2 => Some(vault_v3_data_store::V3DataDomain::Groups),
+        3 => Some(vault_v3_data_store::V3DataDomain::Profile),
+        _ => None,
+    }
+}
+
+/// Liest einen verschlüsselten V3-Datensatz.
+///
+/// Rückgabewerte:
+///  1 = Datensatz erfolgreich gelesen
+///  2 = Datensatz existiert nicht
+///  0 = Fehler oder ungültige Eingabe
+/// -1 = Ausgabepuffer zu klein
+///
+/// # Safety
+/// base_dir muss ein gültiger nullterminierter C-String sein.
+/// handle zeigt auf 16 lesbare Bytes.
+/// output zeigt auf output_capacity beschreibbare Bytes.
+/// output_len zeigt auf einen beschreibbaren u32.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_data_read(
+    base_dir: *const c_char,
+    handle: *const u8,
+    domain: u32,
+    output: *mut u8,
+    output_capacity: u32,
+    output_len: *mut u32,
+) -> i32 {
+    if !output_len.is_null() {
+        unsafe { *output_len = 0 };
+    }
+
+    if base_dir.is_null() || handle.is_null() || output.is_null() || output_len.is_null() {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let Some(domain) = v3_data_domain_from_ffi(domain) else {
+        return 0;
+    };
+
+    let mut session_handle = [0u8; 16];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), session_handle.len());
+    }
+
+    let result = vault_v3_session::with_active_session(&session_handle, || {
+        vault_v3_data_store::read(Path::new(dir_str), domain)
+    });
+
+    session_handle.zeroize();
+
+    match result {
+        Ok(Ok(None)) => 2,
+        Ok(Ok(Some(mut encrypted))) => {
+            if encrypted.len() > MAX_V3_DATA_CIPHERTEXT_BYTES {
+                encrypted.zeroize();
+                return 0;
+            }
+
+            if encrypted.len() > output_capacity as usize {
+                encrypted.zeroize();
+                return -1;
+            }
+
+            if !encrypted.is_empty() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(encrypted.as_ptr(), output, encrypted.len());
+                }
+            }
+
+            unsafe {
+                *output_len = encrypted.len() as u32;
+            }
+
+            encrypted.zeroize();
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Speichert einen bereits verschlüsselten V3-Datensatz atomar.
+///
+/// domain: 1 = Contacts, 2 = Groups.
+///
+/// # Safety
+/// base_dir muss ein gültiger nullterminierter C-String sein.
+/// handle zeigt auf 16 lesbare Bytes.
+/// encrypted zeigt auf encrypted_len lesbare Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_data_write(
+    base_dir: *const c_char,
+    handle: *const u8,
+    domain: u32,
+    encrypted: *const u8,
+    encrypted_len: u32,
+) -> i32 {
+    if base_dir.is_null()
+        || handle.is_null()
+        || encrypted.is_null()
+        || encrypted_len < 28
+        || encrypted_len as usize > MAX_V3_DATA_CIPHERTEXT_BYTES
+    {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let Some(domain) = v3_data_domain_from_ffi(domain) else {
+        return 0;
+    };
+
+    let mut session_handle = [0u8; 16];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), session_handle.len());
+    }
+
+    let encrypted_data = unsafe { slice::from_raw_parts(encrypted, encrypted_len as usize) };
+
+    let result = vault_v3_session::with_active_session(&session_handle, || {
+        vault_v3_data_store::write(Path::new(dir_str), domain, encrypted_data)
+    });
+
+    session_handle.zeroize();
+
+    match result {
+        Ok(Ok(())) => 1,
+        _ => 0,
+    }
+}
+
+/// Löscht genau einen V3-Datensatz.
+///
+/// domain: 1 = Contacts, 2 = Groups.
+///
+/// # Safety
+/// base_dir muss ein gültiger nullterminierter C-String sein.
+/// handle zeigt auf 16 lesbare Bytes.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_data_delete(
+    base_dir: *const c_char,
+    handle: *const u8,
+    domain: u32,
+) -> i32 {
+    if base_dir.is_null() || handle.is_null() {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let Some(domain) = v3_data_domain_from_ffi(domain) else {
+        return 0;
+    };
+
+    let mut session_handle = [0u8; 16];
+    unsafe {
+        std::ptr::copy_nonoverlapping(handle, session_handle.as_mut_ptr(), session_handle.len());
+    }
+
+    let result = vault_v3_session::with_active_session(&session_handle, || {
+        vault_v3_data_store::delete(Path::new(dir_str), domain)
+    });
+
+    session_handle.zeroize();
+
+    match result {
+        Ok(Ok(())) => 1,
+        _ => 0,
+    }
+}
+
+/// Entfernt die V3-Datensätze und exakt passende temporäre Dateien.
+///
+/// Diese Funktion benötigt absichtlich keinen Session-Handle.
+/// Sie kann nur ausgeführt werden, wenn die Session-Registry leer ist.
+/// Während des Wipes verhindert die Registry-Sperre neue Registrierungen.
+///
+/// # Safety
+/// base_dir muss ein gültiger nullterminierter C-String sein.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_data_wipe(base_dir: *const c_char) -> i32 {
+    if base_dir.is_null() {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let result =
+        vault_v3_session::with_no_active_sessions(|| vault_v3_data_store::wipe(Path::new(dir_str)));
+
+    match result {
+        Ok(Ok(())) => 1,
+        _ => 0,
+    }
+}
+
+/// Invalidiert alle V3-Sessions und entfernt anschließend V3-Daten
+/// sowie die Vault-Datei unter derselben exklusiven Registry-Sperre.
+///
+/// Die Registry wird zuerst geleert. Auch wenn die Datenbereinigung
+/// fehlschlägt, wird das Entfernen der Vault-Datei noch versucht.
+///
+/// # Safety
+/// base_dir muss ein gültiger nullterminierter C-String sein.
+#[no_mangle]
+pub unsafe extern "C" fn shadowspeak_v3_panic_wipe(base_dir: *const c_char) -> i32 {
+    if base_dir.is_null() {
+        return 0;
+    }
+
+    let Ok(dir_str) = (unsafe { CStr::from_ptr(base_dir) }).to_str() else {
+        return 0;
+    };
+
+    let base = Path::new(dir_str);
+
+    let result = vault_v3_session::invalidate_all_and(|| {
+        let data_ok = vault_v3_data_store::wipe(base).is_ok();
+        let vault_ok = vault_v3_store::VaultV3Store::new(base).remove().is_ok();
+
+        data_ok && vault_ok
+    });
+
+    match result {
+        Ok(true) => 1,
+        _ => 0,
     }
 }
 
@@ -1773,13 +1993,123 @@ mod tests {
 
         fs::remove_dir_all(&base_dir).unwrap();
     }
+
+    #[test]
+    fn v3_ffi_panic_wipe_reports_failure_and_invalidates_sessions() {
+        use std::ffi::CString;
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let _ = shadowspeak_v3_sessions_invalidate_all();
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+
+        let base_dir = std::env::temp_dir().join(format!(
+            "shadowspeak-v3-panic-ffi-{}-{unique}",
+            std::process::id()
+        ));
+        let outside_dir = std::env::temp_dir().join(format!(
+            "shadowspeak-v3-panic-outside-{}-{unique}",
+            std::process::id()
+        ));
+
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let outside_file = outside_dir.join("must-survive.txt");
+        fs::write(&outside_file, b"outside-data-must-survive").unwrap();
+
+        let dir = CString::new(base_dir.to_str().unwrap()).unwrap();
+        let real_pin = CString::new("real-1234").unwrap();
+        let payload = b"Panic wipe failure-path payload";
+
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_vault_init(
+                    dir.as_ptr(),
+                    real_pin.as_ptr(),
+                    CString::new("decoy-9876").unwrap().as_ptr(),
+                    payload.as_ptr(),
+                    payload.len() as u32,
+                )
+            },
+            1
+        );
+
+        let vault_path = base_dir.join("shadow_vault.v3");
+        assert!(vault_path.is_file());
+
+        let mut handle = [0u8; 16];
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_vault_unlock(
+                    dir.as_ptr(),
+                    real_pin.as_ptr(),
+                    handle.as_mut_ptr(),
+                    handle.len() as u32,
+                )
+            },
+            1
+        );
+        assert_ne!(handle, [0u8; 16]);
+
+        // Ein Symlink als v3_data-Verzeichnis muss die Datenbereinigung
+        // fail-closed abbrechen, ohne das externe Ziel anzutasten.
+        symlink(&outside_dir, base_dir.join("v3_data")).unwrap();
+
+        let wipe_result = unsafe { shadowspeak_v3_panic_wipe(dir.as_ptr()) };
+        assert_eq!(
+            wipe_result, 0,
+            "Fehlerhafte Datenbereinigung muss 0 liefern"
+        );
+
+        // Auch bei fehlgeschlagener Datenbereinigung muss die Session
+        // invalidiert worden sein.
+        let mut read_buffer = [0u8; 128];
+        let mut read_len = 0u32;
+        assert_eq!(
+            unsafe {
+                shadowspeak_v3_session_read_payload(
+                    handle.as_ptr(),
+                    read_buffer.as_mut_ptr(),
+                    read_buffer.len() as u32,
+                    &mut read_len,
+                )
+            },
+            0,
+            "Panic-Wipe muss die Session auch bei Fehler invalidieren"
+        );
+
+        // Die Vault-Datei wird unabhängig vom Fehler der Datenbereinigung
+        // weiterhin entfernt.
+        assert!(
+            !vault_path.exists(),
+            "Vault-Datei muss trotz fehlgeschlagener Datenbereinigung entfernt werden"
+        );
+
+        // Weder der externe Ordner noch seine Inhalte dürfen verändert werden.
+        assert_eq!(
+            fs::read(&outside_file).unwrap(),
+            b"outside-data-must-survive"
+        );
+        assert!(fs::symlink_metadata(base_dir.join("v3_data"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        fs::remove_dir_all(&base_dir).unwrap();
+        fs::remove_dir_all(&outside_dir).unwrap();
+    }
 }
 
 #[cfg(test)]
 #[path = "tests.rs"]
 mod integration_tests;
 pub mod kdf;
-
 
 /// Verschlüsselt Kontaktdaten mit einem Argon2id-abgeleiteten Schlüssel.
 ///
@@ -1799,13 +2129,19 @@ pub unsafe extern "C" fn shadowspeak_contacts_encrypt(
     output_len: *mut u32,
 ) -> i32 {
     if !output_len.is_null() {
-        unsafe { *output_len = 0; }
+        unsafe {
+            *output_len = 0;
+        }
     }
     if plaintext_len == 0 || plaintext_len > MAX_FFI_PAYLOAD_BYTES {
         return 0;
     }
-    if pin.is_null() || vault_salt.is_null() || aad.is_null()
-        || plaintext.is_null() || output.is_null() || output_len.is_null()
+    if pin.is_null()
+        || vault_salt.is_null()
+        || aad.is_null()
+        || plaintext.is_null()
+        || output.is_null()
+        || output_len.is_null()
     {
         return 0;
     }
@@ -1819,7 +2155,9 @@ pub unsafe extern "C" fn shadowspeak_contacts_encrypt(
         return 0;
     };
     let salt: [u8; 16] = unsafe {
-        std::slice::from_raw_parts(vault_salt, 16).try_into().unwrap()
+        std::slice::from_raw_parts(vault_salt, 16)
+            .try_into()
+            .unwrap()
     };
     let Ok(key) = crypto::derive_contacts_session_key(pin_str, &salt) else {
         return 0;
@@ -1838,7 +2176,6 @@ pub unsafe extern "C" fn shadowspeak_contacts_encrypt(
     1
 }
 
-
 /// Liest den 16-Byte-Salt des Real-Slots aus `shadow_vault.v2`.
 ///
 /// Der Salt wird für die Argon2id-Ableitung des Kontakt-Schlüssels benötigt.
@@ -1850,7 +2187,9 @@ pub unsafe extern "C" fn shadowspeak_vault_get_salt(
     output_len: *mut u32,
 ) -> i32 {
     if !output_len.is_null() {
-        unsafe { *output_len = 0; }
+        unsafe {
+            *output_len = 0;
+        }
     }
     if base_dir.is_null() || output.is_null() || output_len.is_null() {
         return 0;
@@ -1875,7 +2214,6 @@ pub unsafe extern "C" fn shadowspeak_vault_get_salt(
     1
 }
 
-
 /// Entschlüsselt Kontaktdaten mit einem Argon2id-abgeleiteten Schlüssel.
 ///
 /// Gegenstück zu `shadowspeak_contacts_encrypt`.
@@ -1892,13 +2230,19 @@ pub unsafe extern "C" fn shadowspeak_contacts_decrypt(
     output_len: *mut u32,
 ) -> i32 {
     if !output_len.is_null() {
-        unsafe { *output_len = 0; }
+        unsafe {
+            *output_len = 0;
+        }
     }
     if ciphertext_len == 0 || ciphertext_len > MAX_FFI_PAYLOAD_BYTES + 28 {
         return 0;
     }
-    if pin.is_null() || vault_salt.is_null() || aad.is_null()
-        || ciphertext.is_null() || output.is_null() || output_len.is_null()
+    if pin.is_null()
+        || vault_salt.is_null()
+        || aad.is_null()
+        || ciphertext.is_null()
+        || output.is_null()
+        || output_len.is_null()
     {
         return 0;
     }
@@ -1912,13 +2256,18 @@ pub unsafe extern "C" fn shadowspeak_contacts_decrypt(
         return 0;
     };
     let salt: [u8; 16] = unsafe {
-        std::slice::from_raw_parts(vault_salt, 16).try_into().unwrap()
+        std::slice::from_raw_parts(vault_salt, 16)
+            .try_into()
+            .unwrap()
     };
     let Ok(key) = crypto::derive_contacts_session_key(pin_str, &salt) else {
         return 0;
     };
-    let ciphertext_slice = unsafe { std::slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
-    let Ok(plaintext) = crypto::decrypt_aead(&key, aad_str.as_bytes(), ciphertext_slice) else {
+    let ciphertext_slice =
+        unsafe { std::slice::from_raw_parts(ciphertext, ciphertext_len as usize) };
+    let Ok(plaintext) =
+        crypto::decrypt_aead(&key, aad_str.as_bytes(), ciphertext_slice).map(Zeroizing::new)
+    else {
         return 0;
     };
     if plaintext.len() > output_capacity as usize {

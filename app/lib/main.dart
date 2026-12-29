@@ -216,6 +216,10 @@ class _StartupScreenState extends State<StartupScreen> {
       );
     }
 
+    if (_vaultFormat == VaultFormat.v3) {
+      return PinGateScreen(controller: widget.controller);
+    }
+
     if (_vaultFormat == VaultFormat.legacy) {
       return VaultMigrationScreen(
         controller: widget.controller,

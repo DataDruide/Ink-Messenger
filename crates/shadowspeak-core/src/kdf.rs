@@ -9,6 +9,7 @@
 //! Migrationslogik existiert.
 
 use argon2::{Algorithm, Argon2, Params, Version};
+use zeroize::Zeroizing;
 
 /// Argon2id Memory-Kosten in KiB (64 MiB).
 pub const KDF_MEMORY_KIB: u32 = 65_536;
@@ -28,8 +29,13 @@ pub const DOMAIN_CONTACTS_KEY: &[u8] = b"shadowspeak-contacts-key-v1";
 
 /// Erzeugt einen Argon2id-Parametersatz mit den projektweiten Konstanten.
 pub fn kdf_params() -> Params {
-    Params::new(KDF_MEMORY_KIB, KDF_ITERATIONS, KDF_PARALLELISM, Some(KDF_OUTPUT_LEN))
-        .expect("projektweite Argon2id-Parameter müssen gültig sein")
+    Params::new(
+        KDF_MEMORY_KIB,
+        KDF_ITERATIONS,
+        KDF_PARALLELISM,
+        Some(KDF_OUTPUT_LEN),
+    )
+    .expect("projektweite Argon2id-Parameter müssen gültig sein")
 }
 
 /// Leitet einen 32-Byte-Schlüssel aus PIN, Salt und Domain ab.
@@ -37,16 +43,22 @@ pub fn kdf_params() -> Params {
 /// Die Domain wird als zusätzlicher Kontext in den Salt gemischt, damit
 /// derselbe PIN mit demselben Salt für verschiedene Zwecke unterschiedliche
 /// Schlüssel erzeugt.
-pub fn derive_key(pin: &[u8], salt: &[u8; KDF_SALT_LEN], domain: &[u8]) -> [u8; KDF_OUTPUT_LEN] {
-    let mut context = Vec::with_capacity(salt.len() + domain.len());
+pub fn derive_key(
+    pin: &[u8],
+    salt: &[u8; KDF_SALT_LEN],
+    domain: &[u8],
+) -> Zeroizing<[u8; KDF_OUTPUT_LEN]> {
+    let mut context = Zeroizing::new(Vec::with_capacity(salt.len() + domain.len()));
     context.extend_from_slice(salt);
     context.extend_from_slice(domain);
 
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, kdf_params());
-    let mut out = [0u8; KDF_OUTPUT_LEN];
+    let mut out = Zeroizing::new([0u8; KDF_OUTPUT_LEN]);
+
     argon2
-        .hash_password_into(pin, &context, &mut out)
+        .hash_password_into(pin, &context[..], &mut out[..])
         .expect("Argon2id-Ableitung mit gültigen Parametern darf nicht fehlschlagen");
+
     out
 }
 

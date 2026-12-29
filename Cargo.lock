@@ -2865,6 +2865,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-executor",
  "hkdf 0.12.4",
+ "libc",
  "libsignal-protocol",
  "ml-kem",
  "rand 0.9.5",

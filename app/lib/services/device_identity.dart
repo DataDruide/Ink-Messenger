@@ -107,12 +107,12 @@ class DeviceIdentity {
           overrideLib.trim(),
         p.normalize(p.join(Directory.current.path,
             '../target/debug/deps/libshadowspeak_core.dylib')),
-        p.normalize(p.join(
-            Directory.current.path, '../target/debug/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/debug/libshadowspeak_core.dylib')),
         p.normalize(p.join(Directory.current.path,
             '../target/release/deps/libshadowspeak_core.dylib')),
-        p.normalize(p.join(
-            Directory.current.path, '../target/release/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/release/libshadowspeak_core.dylib')),
         p.normalize(p.join(Directory.current.path,
             'target/debug/deps/libshadowspeak_core.dylib')),
         p.normalize(p.join(

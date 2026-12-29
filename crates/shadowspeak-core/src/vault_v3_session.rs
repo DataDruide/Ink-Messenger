@@ -22,6 +22,7 @@ pub(crate) type VaultSessionHandle = [u8; HANDLE_LEN];
 pub(crate) enum VaultV3DataDomain {
     Contacts,
     Groups,
+    Profile,
 }
 
 impl VaultV3DataDomain {
@@ -29,6 +30,7 @@ impl VaultV3DataDomain {
         match self {
             Self::Contacts => "contacts",
             Self::Groups => "groups",
+            Self::Profile => "profile",
         }
     }
 }
@@ -37,6 +39,8 @@ impl VaultV3DataDomain {
 pub(crate) enum VaultSessionError {
     #[error("session not found")]
     InvalidHandle,
+    #[error("active sessions prevent this operation")]
+    ActiveSessions,
     #[error("session registry was poisoned and has been cleared")]
     RegistryPoisoned,
     #[error("cryptographic operation failed")]
@@ -78,6 +82,68 @@ fn lock_registry(
             Err(VaultSessionError::RegistryPoisoned)
         }
     }
+}
+
+/// Führt eine Operation nur mit einer aktiven Session aus.
+///
+/// Die Registry-Sperre bleibt während der gesamten Operation bestehen.
+/// Dadurch kann invalidate_all() die Session nicht entfernen, während
+/// eine geschützte native Dateioperation noch läuft.
+///
+/// Das Closure darf keine Funktion aufrufen, die selbst lock_registry()
+/// verwendet, da dies zu einem Deadlock führen würde.
+pub(crate) fn with_active_session<T>(
+    handle: &VaultSessionHandle,
+    operation: impl FnOnce() -> T,
+) -> Result<T, VaultSessionError> {
+    let sessions = lock_registry()?;
+
+    if !sessions.contains_key(handle) {
+        return Err(VaultSessionError::InvalidHandle);
+    }
+
+    let result = operation();
+
+    drop(sessions);
+
+    Ok(result)
+}
+
+/// Führt eine exklusive Operation nur aus, wenn keine V3-Session aktiv ist.
+///
+/// Die Registry-Sperre bleibt während der gesamten Operation bestehen.
+/// Dadurch können weder neue Sessions registriert noch bestehende Sessions
+/// parallel verändert werden, während beispielsweise ein Panic-Wipe läuft.
+pub(crate) fn with_no_active_sessions<T>(
+    operation: impl FnOnce() -> T,
+) -> Result<T, VaultSessionError> {
+    let sessions = lock_registry()?;
+
+    if !sessions.is_empty() {
+        return Err(VaultSessionError::ActiveSessions);
+    }
+
+    let result = operation();
+
+    drop(sessions);
+
+    Ok(result)
+}
+
+/// Invalidiert alle Sessions und hält die Registry während der
+/// anschließenden exklusiven Operation gesperrt.
+///
+/// Das Leeren gibt DEKs und entschlüsselte Payloads frei.
+/// Während operation läuft, können weder neue Sessions registriert
+/// noch andere Session-Operationen ausgeführt werden.
+pub(crate) fn invalidate_all_and<T>(operation: impl FnOnce() -> T) -> Result<T, VaultSessionError> {
+    let mut sessions = lock_registry()?;
+    sessions.clear();
+
+    let result = operation();
+
+    drop(sessions);
+    Ok(result)
 }
 
 pub(crate) fn register(
@@ -217,6 +283,9 @@ pub(crate) fn invalidate_all() -> Result<(), VaultSessionError> {
 mod tests {
     use super::*;
     use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -230,6 +299,182 @@ mod tests {
             payload: Zeroizing::new(b"vault payload".to_vec()),
             vault_id: [7u8; 16],
         }
+    }
+
+    #[test]
+    fn with_active_session_allows_active_handle() {
+        let _serial = serial_test_guard();
+        let handle = register(test_material()).unwrap();
+
+        let result = with_active_session(&handle, || 42).unwrap();
+
+        assert_eq!(result, 42);
+        close(&handle).unwrap();
+    }
+
+    #[test]
+    fn with_active_session_rejects_closed_handle() {
+        let _serial = serial_test_guard();
+        let handle = register(test_material()).unwrap();
+        close(&handle).unwrap();
+
+        assert!(matches!(
+            with_active_session(&handle, || ()),
+            Err(VaultSessionError::InvalidHandle)
+        ));
+    }
+
+    #[test]
+    fn invalidate_all_and_clears_sessions_before_operation() {
+        let _serial = serial_test_guard();
+        let handle = register(test_material()).unwrap();
+
+        let result = invalidate_all_and(|| 42).unwrap();
+
+        assert_eq!(result, 42);
+        assert!(matches!(
+            read_payload(&handle),
+            Err(VaultSessionError::InvalidHandle)
+        ));
+    }
+
+    #[test]
+    fn exclusive_operation_rejects_active_sessions() {
+        let _serial = serial_test_guard();
+        let handle = register(test_material()).unwrap();
+        let operation_called = std::sync::atomic::AtomicBool::new(false);
+
+        let result = with_no_active_sessions(|| {
+            operation_called.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        assert!(
+            matches!(result, Err(VaultSessionError::ActiveSessions)),
+            "Exklusive Operation hätte aktive Sessions ablehnen müssen."
+        );
+        assert!(
+            !operation_called.load(std::sync::atomic::Ordering::SeqCst),
+            "Die exklusive Operation wurde trotz aktiver Session ausgeführt."
+        );
+
+        close(&handle).unwrap();
+    }
+
+    #[test]
+    fn exclusive_operation_blocks_new_session_registration() {
+        let _serial = serial_test_guard();
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (registration_started_tx, registration_started_rx) = mpsc::channel();
+        let (registration_done_tx, registration_done_rx) = mpsc::channel();
+
+        let operation_thread = thread::spawn(move || {
+            with_no_active_sessions(|| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Exklusive Operation wurde nicht gestartet.");
+
+        let registration_thread = thread::spawn(move || {
+            registration_started_tx.send(()).unwrap();
+            let result = register(test_material());
+            registration_done_tx.send(result).unwrap();
+        });
+
+        registration_started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Registrierungsversuch wurde nicht gestartet.");
+
+        assert!(
+            registration_done_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "Neue Session wurde registriert, obwohl die exklusive Operation lief."
+        );
+
+        release_tx.send(()).unwrap();
+
+        let handle = registration_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Registrierung wurde nach Freigabe nicht abgeschlossen.")
+            .expect("Session-Registrierung ist fehlgeschlagen.");
+
+        assert!(
+            operation_thread.join().unwrap().is_ok(),
+            "Exklusive Operation ist fehlgeschlagen."
+        );
+        registration_thread.join().unwrap();
+
+        close(&handle).unwrap();
+    }
+
+    #[test]
+    fn invalidation_waits_for_active_protected_operation() {
+        let _serial = serial_test_guard();
+        let handle = register(test_material()).unwrap();
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (operation_done_tx, operation_done_rx) = mpsc::channel();
+        let (invalidation_done_tx, invalidation_done_rx) = mpsc::channel();
+
+        let operation_handle = handle;
+
+        let operation_thread = thread::spawn(move || {
+            let result = with_active_session(&operation_handle, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            });
+
+            operation_done_tx.send(result.is_ok()).unwrap();
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Geschützte Operation wurde nicht gestartet.");
+
+        let invalidation_thread = thread::spawn(move || {
+            let result = invalidate_all();
+            invalidation_done_tx.send(result.is_ok()).unwrap();
+        });
+
+        // Solange die geschützte Operation läuft, darf die Invalidierung
+        // die Registry-Sperre nicht erhalten.
+        assert!(
+            invalidation_done_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "Invalidierung lief trotz aktiver geschützter Operation durch."
+        );
+
+        release_tx.send(()).unwrap();
+
+        assert!(
+            operation_done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("Geschützte Operation wurde nicht beendet."),
+            "Geschützte Operation ist fehlgeschlagen."
+        );
+
+        assert!(
+            invalidation_done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("Invalidierung wurde nicht abgeschlossen."),
+            "Session-Invalidierung ist fehlgeschlagen."
+        );
+
+        operation_thread.join().unwrap();
+        invalidation_thread.join().unwrap();
+
+        assert!(matches!(
+            read_payload(&handle),
+            Err(VaultSessionError::InvalidHandle)
+        ));
     }
 
     #[test]

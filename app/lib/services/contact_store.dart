@@ -135,6 +135,7 @@ class VaultCrypto {
   static _ContactDecryptDart? _decrypt;
   static _VaultGetSaltDart? _vaultGetSalt;
   static Uint8List? _cachedVaultSalt;
+  static String? _cachedVaultBaseDir;
   static const bool _allowTestVaultSaltFallback =
       bool.fromEnvironment('ALLOW_TEST_VAULT_SALT', defaultValue: false);
 
@@ -179,12 +180,12 @@ class VaultCrypto {
           overrideLib.trim(),
         p.normalize(p.join(Directory.current.path,
             '../target/debug/deps/libshadowspeak_core.dylib')),
-        p.normalize(p.join(
-            Directory.current.path, '../target/debug/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/debug/libshadowspeak_core.dylib')),
         p.normalize(p.join(Directory.current.path,
             '../target/release/deps/libshadowspeak_core.dylib')),
-        p.normalize(p.join(
-            Directory.current.path, '../target/release/libshadowspeak_core.dylib')),
+        p.normalize(p.join(Directory.current.path,
+            '../target/release/libshadowspeak_core.dylib')),
         p.normalize(p.join(Directory.current.path,
             'target/debug/deps/libshadowspeak_core.dylib')),
         p.normalize(p.join(
@@ -237,8 +238,22 @@ class VaultCrypto {
   ///
   /// Muss einmalig nach dem Entsperren des Vaults aufgerufen werden,
   /// bevor `encrypt`/`decrypt` genutzt werden.
+  static void clearCachedVaultSalt() {
+    final cached = _cachedVaultSalt;
+    if (cached != null) {
+      cached.fillRange(0, cached.length, 0);
+    }
+    _cachedVaultSalt = null;
+    _cachedVaultBaseDir = null;
+  }
+
   static Future<void> cacheVaultSalt(String baseDir) async {
-    if (_cachedVaultSalt != null) return;
+    if (_cachedVaultSalt != null && _cachedVaultBaseDir == baseDir) {
+      return;
+    }
+
+    // Ein Wechsel des Vault-Verzeichnisses darf keinen alten Salt behalten.
+    clearCachedVaultSalt();
     _open();
     final saltPtr = calloc<Uint8>(16);
     final saltLenPtr = calloc<Uint32>();
@@ -247,6 +262,7 @@ class VaultCrypto {
       final ok = _vaultGetSalt!(baseDirPtr, saltPtr, saltLenPtr);
       if (ok == 1 && saltLenPtr.value == 16) {
         _cachedVaultSalt = Uint8List.fromList(saltPtr.asTypedList(16));
+        _cachedVaultBaseDir = baseDir;
       } else {
         if (!kDebugMode && !_allowTestVaultSaltFallback) {
           throw StateError(
@@ -264,6 +280,7 @@ class VaultCrypto {
           fallback[i] = (hash >> ((i % 4) * 8)) & 0xff;
         }
         _cachedVaultSalt = fallback;
+        _cachedVaultBaseDir = baseDir;
       }
     } finally {
       zeroAndFreeNativeBytes(saltPtr, 16);
@@ -437,7 +454,8 @@ class VaultCrypto {
       // Vault-Salt aus dem Cache nutzen (gesetzt von ContactStore.unlockForRealMode)
       final cachedSalt = _cachedVaultSalt;
       if (cachedSalt == null || cachedSalt.length != 16) {
-        throw StateError('Vault-Salt nicht gecacht – cacheVaultSalt zuerst aufrufen.');
+        throw StateError(
+            'Vault-Salt nicht gecacht – cacheVaultSalt zuerst aufrufen.');
       }
       saltPtr.asTypedList(16).setAll(0, cachedSalt);
 

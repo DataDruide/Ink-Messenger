@@ -7,25 +7,40 @@ import '../chat_helpers.dart';
 
 class DashboardPanel extends StatelessWidget {
   final bool hasSession;
-  final List<VaultContact> contacts;
-  final int verifiedCount;
-  final int inactivityThresholdSecs;
-  final bool rotateOnSend;
-  final bool busy;
 
-  /// Öffnet den Chat für den übergebenen Kontakt.
+  /// true bedeutet: Der PQXDH-Handshake wurde erfolgreich abgeschlossen.
+  final bool isReady;
+
+  final List<VaultContact> contacts;
+
+  /// Aus Kompatibilitätsgründen vorhanden.
+  /// Die Dashboard-Anzeige berechnet den Schlüsselstatus selbst.
+  final int verifiedCount;
+
+  /// Konfiguriertes Zeitlimit, keine Aussage über die tatsächliche
+  /// Ausführung eines Hintergrund- oder Lifecycle-Timers.
+  final int inactivityThresholdSecs;
+
+  /// Diese Einstellung wird derzeit nicht in buildFramedPayload umgesetzt.
+  final bool rotateOnSend;
+
+  final bool busy;
   final ValueChanged<VaultContact> onOpenChat;
 
-  // Optionale Callbacks – falls nicht übergeben, werden sie ausgeblendet.
   final VoidCallback? onAddContact;
   final VoidCallback? onShareProfile;
   final VoidCallback? onLockVault;
   final ValueChanged<bool>? onRotateOnSendChanged;
+
+  /// Prüft die lokale Chat-Berechtigung für einen Kontakt.
+  /// Das Ergebnis ist ausdrücklich kein Nachweis eines persönlichen
+  /// Sicherheitscode-Abgleichs.
   final bool Function(VaultContact)? isVerified;
 
   const DashboardPanel({
     super.key,
     required this.hasSession,
+    required this.isReady,
     required this.contacts,
     required this.verifiedCount,
     required this.inactivityThresholdSecs,
@@ -39,120 +54,82 @@ class DashboardPanel extends StatelessWidget {
     this.isVerified,
   });
 
-  int get _securityScore {
-    var score = 0;
-    if (hasSession) score += 30;
-    if (contacts.isNotEmpty && verifiedCount == contacts.length) {
-      score += 25;
-    } else if (contacts.isNotEmpty) {
-      score += (25 * verifiedCount / contacts.length).round();
-    } else {
-      score += 10; // keine Kontakte = neutral
-    }
-    if (rotateOnSend) score += 20;
-    if (inactivityThresholdSecs > 0 && inactivityThresholdSecs <= 300) {
-      score += 20;
-    } else if (inactivityThresholdSecs > 0) {
-      score += 10;
-    }
-    score += 5; // Basis
-    return score.clamp(0, 100);
+  bool _hasUsableSignalKey(VaultContact contact) {
+    return contact.verified &&
+        RegExp(r'^[A-Fa-f0-9]{66}$').hasMatch(contact.signalIdentityKey);
   }
 
-  Color _scoreColor(int score) {
-    if (score >= 80) return const Color(0xFF4CAF50);
-    if (score >= 50) return MysticPalette.emberGold;
-    return MysticPalette.crimsonRune;
+  bool _canOpenChat(VaultContact contact) {
+    return isVerified?.call(contact) ?? _hasUsableSignalKey(contact);
   }
 
-  String _scoreLabel(int score) {
-    if (score >= 80) return 'Stark';
-    if (score >= 50) return 'Solide';
-    return 'Schwach';
+  int get _signalKeyCount {
+    return contacts.where(_canOpenChat).length;
   }
 
-  List<_ActivityItem> _buildActivities() {
-    final items = <_ActivityItem>[];
-    if (hasSession) {
-      items.add(const _ActivityItem(
-        icon: Icons.lock_open_rounded,
-        label: 'Session aktiv',
-        time: 'jetzt',
-        color: MysticPalette.astralCyan,
-      ));
-    }
-    if (contacts.isNotEmpty) {
-      items.add(_ActivityItem(
-        icon: Icons.people_outline_rounded,
-        label: '$verifiedCount von ${contacts.length} Kontakten verifiziert',
-        time: 'aktuell',
-        color: MysticPalette.emberGold,
-      ));
-    }
-    if (rotateOnSend) {
-      items.add(const _ActivityItem(
-        icon: Icons.autorenew_rounded,
-        label: 'Epoch-Rotation aktiv',
-        time: 'bei jeder Nachricht',
-        color: MysticPalette.astralCyan,
-      ));
-    }
-    if (inactivityThresholdSecs > 0) {
-      items.add(_ActivityItem(
-        icon: Icons.timer_outlined,
-        label: 'Bildschirmschoner nach ${inactivityThresholdSecs}s',
-        time: 'automatisch',
-        color: MysticPalette.mist,
-      ));
-    }
-    return items;
+  String get _connectionStatus {
+    if (isReady) return 'Handshake bestätigt';
+    if (hasSession) return 'Verbindung wird geprüft';
+    return 'Kein aktiver Chat-Kanal';
+  }
+
+  IconData get _connectionIcon {
+    if (isReady) return Icons.verified_user_rounded;
+    if (hasSession) return Icons.sync_rounded;
+    return Icons.link_off_rounded;
+  }
+
+  Color get _connectionColor {
+    if (isReady) return MysticPalette.astralCyan;
+    if (hasSession) return MysticPalette.mist;
+    return MysticPalette.emberGold;
   }
 
   @override
   Widget build(BuildContext context) {
-    final score = _securityScore;
-    final activities = _buildActivities();
+    final signalKeyCount = _signalKeyCount;
 
     return ListView(
       padding: EdgeInsets.zero,
       children: [
-        // Sicherheits-Score
-        _ScoreCard(
-          score: score,
-          color: _scoreColor(score),
-          label: _scoreLabel(score),
+        _ConnectionOverviewCard(
+          status: _connectionStatus,
+          icon: _connectionIcon,
+          accent: _connectionColor,
+          isReady: isReady,
+          hasSession: hasSession,
         ),
         const SizedBox(height: 12),
 
-        // Status-Karten
+        // Aktuelle Verbindungs- und Kontaktübersicht
         Row(
           children: [
             Expanded(
               child: DashboardStatusCard(
-                icon: hasSession
-                    ? Icons.lock_open_rounded
-                    : Icons.lock_outline_rounded,
+                icon: _connectionIcon,
                 label: 'Chat',
-                value: hasSession ? 'Aktiv' : 'Bereit',
-                accent: hasSession
-                    ? MysticPalette.astralCyan
-                    : MysticPalette.emberGold,
+                value: isReady
+                    ? 'Bereit'
+                    : hasSession
+                        ? 'Prüfung'
+                        : 'Getrennt',
+                accent: _connectionColor,
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: DashboardStatusCard(
-                icon: Icons.people_outline_rounded,
-                label: 'Kontakte',
-                value: '$verifiedCount/${contacts.length}',
-                accent: MysticPalette.emberGold,
+                icon: Icons.key_rounded,
+                label: 'Signal-Schlüssel',
+                value: '$signalKeyCount/${contacts.length}',
+                accent: MysticPalette.astralCyan,
               ),
             ),
           ],
         ),
         const SizedBox(height: 12),
 
-        // Quick Actions
+        // Bestehende Schnellaktionen
         _QuickActionsRow(
           busy: busy,
           onAddContact: onAddContact,
@@ -161,65 +138,85 @@ class DashboardPanel extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // Schutz-Checkliste
+        // Tatsächliche Zustände statt künstlichem Sicherheits-Score
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      'Aktueller Schutz',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    if (onRotateOnSendChanged != null)
-                      Switch(
-                        value: rotateOnSend,
-                        activeTrackColor: MysticPalette.emberGold,
-                        onChanged: busy ? null : onRotateOnSendChanged,
-                      ),
-                  ],
+                Text(
+                  'Aktueller Schutzstatus',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 14),
+                ProtectionRow(
+                  icon: Icons.lock_outline_rounded,
+                  label: 'PQXDH-Handshake',
+                  value: isReady
+                      ? 'Bestätigt'
+                      : hasSession
+                          ? 'Noch nicht bestätigt'
+                          : 'Keine aktive Sitzung',
                 ),
                 const SizedBox(height: 8),
-                const ProtectionRow(
-                  icon: Icons.shield_outlined,
-                  label: 'Hybrid-Verschlüsselung',
-                  value: 'Aktiv',
+                ProtectionRow(
+                  icon: Icons.enhanced_encryption_outlined,
+                  label: 'Nachrichtenverschlüsselung',
+                  value: isReady
+                      ? 'Signal-Sitzung bereit'
+                      : 'Keine sendebereite Sitzung',
                 ),
                 const SizedBox(height: 8),
                 ProtectionRow(
                   icon: Icons.timer_outlined,
-                  label: 'Bildschirmschoner',
+                  label: 'Bildschirmschoner-Zeitlimit',
                   value: inactivityThresholdSecs > 0
-                      ? '${inactivityThresholdSecs}s'
-                      : 'Aus',
+                      ? '${inactivityThresholdSecs}s konfiguriert'
+                      : 'Deaktiviert',
+                ),
+                const SizedBox(height: 8),
+                ProtectionRow(
+                  icon: Icons.people_outline_rounded,
+                  label: 'Kontakte mit nutzbarem Signal-Schlüssel',
+                  value: '$signalKeyCount von ${contacts.length}',
                 ),
                 const SizedBox(height: 8),
                 ProtectionRow(
                   icon: Icons.autorenew_rounded,
-                  label: 'Epoch-Rotation',
-                  value: rotateOnSend ? 'Aktiv' : 'Aus',
+                  label: 'Zusätzliche manuelle Rotation',
+                  value: rotateOnSend
+                      ? 'Eingeschaltet, derzeit ohne Wirkung'
+                      : 'Ausgeschaltet',
                 ),
                 const Divider(height: 24),
                 _CheckRow(
-                  label: 'Session aktiv',
-                  ok: hasSession,
+                  label: 'PQXDH-Handshake erfolgreich',
+                  ok: isReady,
                 ),
                 _CheckRow(
-                  label: 'Alle Kontakte verifiziert',
-                  ok: contacts.isNotEmpty && verifiedCount == contacts.length,
+                  label: 'Aktive Signal-Sitzung vorhanden',
+                  ok: hasSession && isReady,
                 ),
                 _CheckRow(
-                  label: 'Rotation aktiv',
-                  ok: rotateOnSend,
+                  label: 'Mindestens ein nutzbarer Signal-Schlüssel',
+                  ok: signalKeyCount > 0,
                 ),
                 _CheckRow(
-                  label: 'Screensaver ≤ 5 Min.',
-                  ok: inactivityThresholdSecs > 0 &&
-                      inactivityThresholdSecs <= 300,
+                  label: 'Automatisches Zeitlimit konfiguriert',
+                  ok: inactivityThresholdSecs > 0,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Hinweis: Diese Übersicht zeigt den bekannten '
+                  'Konfigurations- und Verbindungsstatus. Sie ist kein '
+                  'unabhängiger Sicherheitsaudit und ersetzt keine '
+                  'Prüfung des Geräts oder der Implementierung.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: MysticPalette.parchment.withValues(alpha: 0.62),
+                  ),
                 ),
               ],
             ),
@@ -227,7 +224,7 @@ class DashboardPanel extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // Kontakt-Vorschau
+        // Kontaktvorschau
         if (contacts.isNotEmpty) ...[
           Card(
             child: Padding(
@@ -239,43 +236,61 @@ class DashboardPanel extends StatelessWidget {
                     'Kontakte',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 8),
-                  ...contacts.take(3).map((c) {
-                    final verified = isVerified?.call(c) ?? c.verified;
+                  const SizedBox(height: 4),
+                  Text(
+                    'Ein gespeicherter Schlüssel ist noch kein '
+                    'persönlicher Sicherheitscode-Abgleich.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.4,
+                      color: MysticPalette.parchment.withValues(alpha: 0.62),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ...contacts.take(3).map((contact) {
+                    final canOpenChat = _canOpenChat(contact);
+
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       dense: true,
                       leading: CircleAvatar(
-                        radius: 16,
-                        backgroundColor: verified
-                            ? MysticPalette.astralCyan.withValues(alpha: 0.2)
+                        radius: 17,
+                        backgroundColor: canOpenChat
+                            ? MysticPalette.astralCyan.withValues(alpha: 0.16)
                             : MysticPalette.slateNight,
                         child: Icon(
-                          verified
-                              ? Icons.verified_user
-                              : Icons.shield_outlined,
-                          size: 16,
-                          color: verified
+                          canOpenChat
+                              ? Icons.key_rounded
+                              : Icons.person_outline_rounded,
+                          size: 17,
+                          color: canOpenChat
                               ? MysticPalette.astralCyan
-                              : MysticPalette.emberGold,
+                              : MysticPalette.mist,
                         ),
                       ),
                       title: Text(
-                        c.alias,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        contact.alias,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       subtitle: Text(
-                        'Prüfcode: ${c.safetyCode}',
+                        canOpenChat
+                            ? 'Signal-Schlüssel vorhanden'
+                            : 'Kein nutzbarer Signal-Schlüssel hinterlegt',
                         style: const TextStyle(fontSize: 11),
                       ),
-                      trailing: verified
+                      trailing: canOpenChat
                           ? IconButton(
+                              tooltip: 'Chat öffnen',
                               icon: const Icon(
-                                Icons.chat_bubble_outline,
-                                size: 18,
-                                color: MysticPalette.emberGold,
+                                Icons.chat_bubble_outline_rounded,
+                                size: 19,
+                                color: MysticPalette.astralCyan,
                               ),
-                              onPressed: busy ? null : () => onOpenChat(c),
+                              onPressed: busy || !isReady
+                                  ? null
+                                  : () => onOpenChat(contact),
                             )
                           : null,
                     );
@@ -284,7 +299,7 @@ class DashboardPanel extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        '+${contacts.length - 3} weitere',
+                        '+${contacts.length - 3} weitere Kontakte',
                         style: TextStyle(
                           fontSize: 12,
                           color: MysticPalette.parchment.withValues(alpha: 0.6),
@@ -298,7 +313,7 @@ class DashboardPanel extends StatelessWidget {
           const SizedBox(height: 12),
         ],
 
-        // Aktivitäts-Feed
+        // Echte Statusübersicht statt fingiertem Aktivitäts-Feed
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -306,44 +321,36 @@ class DashboardPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Letzte Aktivität',
+                  'Systemstatus',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 12),
-                if (activities.isEmpty)
-                  Text(
-                    'Noch keine Aktivität.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: MysticPalette.parchment.withValues(alpha: 0.6),
-                    ),
-                  )
-                else
-                  ...activities.map(
-                    (a) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        children: [
-                          Icon(a.icon, size: 18, color: a.color),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              a.label,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          Text(
-                            a.time,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: MysticPalette.parchment
-                                  .withValues(alpha: 0.5),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                _StatusLine(
+                  icon: _connectionIcon,
+                  color: _connectionColor,
+                  label: _connectionStatus,
+                ),
+                _StatusLine(
+                  icon: Icons.people_outline_rounded,
+                  color: MysticPalette.astralCyan,
+                  label: '$signalKeyCount von ${contacts.length} '
+                      'Kontakten mit nutzbarem Signal-Schlüssel',
+                ),
+                _StatusLine(
+                  icon: Icons.timer_outlined,
+                  color: inactivityThresholdSecs > 0
+                      ? MysticPalette.astralCyan
+                      : MysticPalette.mist,
+                  label: inactivityThresholdSecs > 0
+                      ? 'Zeitlimit: $inactivityThresholdSecs Sekunden'
+                      : 'Automatisches Zeitlimit deaktiviert',
+                ),
+                const _StatusLine(
+                  icon: Icons.autorenew_rounded,
+                  color: MysticPalette.mist,
+                  label: 'Signal-Ratchet wird durch das Signal-Protokoll '
+                      'verwaltet',
+                ),
               ],
             ),
           ),
@@ -354,206 +361,126 @@ class DashboardPanel extends StatelessWidget {
   }
 }
 
-class _ActivityItem {
+class _ConnectionOverviewCard extends StatelessWidget {
+  final String status;
   final IconData icon;
-  final String label;
-  final String time;
-  final Color color;
+  final Color accent;
+  final bool isReady;
+  final bool hasSession;
 
-  const _ActivityItem({
+  const _ConnectionOverviewCard({
+    required this.status,
     required this.icon,
-    required this.label,
-    required this.time,
-    required this.color,
+    required this.accent,
+    required this.isReady,
+    required this.hasSession,
   });
+
+  @override
+  Widget build(BuildContext context) {
+    final description = isReady
+        ? 'Die Gegenstelle wurde im PQXDH-Handshake bestätigt. '
+            'Die Signal-Sitzung ist sendebereit.'
+        : hasSession
+            ? 'Eine Sitzung ist vorhanden. Der Handshake ist noch '
+                'nicht erfolgreich abgeschlossen.'
+            : 'Es besteht derzeit keine aktive Chat-Sitzung.';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: MysticPalette.obsidian,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.35),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: accent.withValues(alpha: 0.13),
+              border: Border.all(
+                color: accent.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Icon(icon, color: accent, size: 25),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Verbindungsstatus',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  status,
+                  style: TextStyle(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  description,
+                  style: TextStyle(
+                    color: MysticPalette.parchment.withValues(alpha: 0.68),
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _ScoreCard extends StatelessWidget {
-  final int score;
+class _StatusLine extends StatelessWidget {
+  final IconData icon;
   final Color color;
   final String label;
 
-  const _ScoreCard({
-    required this.score,
+  const _StatusLine({
+    required this.icon,
     required this.color,
     required this.label,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final clamped = score.clamp(0, 100);
-
-    return Semantics(
-      label: 'Sicherheits-Score: $clamped von 100, $label',
-      liveRegion: true,
-      child: Container(
-        decoration: BoxDecoration(
-          color: MysticPalette.obsidian,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: color.withValues(alpha: 0.28),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 14,
-              offset: const Offset(0, 6),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, height: 1.35),
             ),
-            BoxShadow(
-              color: color.withValues(alpha: 0.10),
-              blurRadius: 18,
-              spreadRadius: 0.5,
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Kopfzeile
-              Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: MysticPalette.emberGold.withValues(alpha: 0.12),
-                      border: Border.all(
-                        color: MysticPalette.emberGold.withValues(alpha: 0.30),
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.security_rounded,
-                      color: MysticPalette.emberGold,
-                      size: 18,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Sicherheits-Score',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: color.withValues(alpha: 0.45),
-                      ),
-                    ),
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 16),
-
-              // Score + Fortschritt animiert
-              TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: clamped.toDouble()),
-                duration: const Duration(milliseconds: 700),
-                curve: Curves.easeOutCubic,
-                builder: (context, animated, _) {
-                  final value = animated.round();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            '$value',
-                            style: TextStyle(
-                              fontSize: 40,
-                              fontWeight: FontWeight.w800,
-                              color: color,
-                              height: 1,
-                              shadows: [
-                                Shadow(
-                                  color: color.withValues(alpha: 0.35),
-                                  blurRadius: 10,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 5),
-                            child: Text(
-                              '/ 100',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: MysticPalette.parchment
-                                    .withValues(alpha: 0.6),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      // Fortschrittsbalken
-                      Stack(
-                        children: [
-                          Container(
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: MysticPalette.abyss,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                          FractionallySizedBox(
-                            widthFactor: (animated / 100).clamp(0.0, 1.0),
-                            child: Container(
-                              height: 8,
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [
-                                    color.withValues(alpha: 0.7),
-                                    color,
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(6),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: color.withValues(alpha: 0.45),
-                                    blurRadius: 8,
-                                    spreadRadius: 0.5,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
           ),
-        ),
+        ],
       ),
     );
   }
@@ -583,7 +510,7 @@ class _QuickActionsRow extends StatelessWidget {
         ),
       if (onShareProfile != null)
         _QuickAction(
-          icon: Icons.share,
+          icon: Icons.share_outlined,
           label: 'Teilen',
           onTap: onShareProfile!,
         ),
@@ -601,23 +528,23 @@ class _QuickActionsRow extends StatelessWidget {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: actions.map((a) {
+        children: actions.map((action) {
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ActionChip(
               avatar: Icon(
-                a.icon,
+                action.icon,
                 size: 18,
-                color: a.destructive
+                color: action.destructive
                     ? MysticPalette.crimsonRune
-                    : MysticPalette.emberGold,
+                    : MysticPalette.astralCyan,
               ),
-              label: Text(a.label),
+              label: Text(action.label),
               onPressed: busy
                   ? null
                   : () {
                       HapticFeedback.lightImpact();
-                      a.onTap();
+                      action.onTap();
                     },
             ),
           );
@@ -645,7 +572,10 @@ class _CheckRow extends StatelessWidget {
   final String label;
   final bool ok;
 
-  const _CheckRow({required this.label, required this.ok});
+  const _CheckRow({
+    required this.label,
+    required this.ok,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -654,9 +584,9 @@ class _CheckRow extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
+            ok ? Icons.check_circle_rounded : Icons.info_outline_rounded,
             size: 18,
-            color: ok ? const Color(0xFF4CAF50) : MysticPalette.crimsonRune,
+            color: ok ? MysticPalette.astralCyan : MysticPalette.mist,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -664,9 +594,9 @@ class _CheckRow extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 13,
-                color: ok
-                    ? MysticPalette.parchment
-                    : MysticPalette.parchment.withValues(alpha: 0.6),
+                color: MysticPalette.parchment.withValues(
+                  alpha: ok ? 0.95 : 0.65,
+                ),
               ),
             ),
           ),

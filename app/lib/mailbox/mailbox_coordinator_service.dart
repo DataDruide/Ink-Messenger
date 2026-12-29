@@ -58,14 +58,16 @@ class MailboxCoordinatorService {
     Duration dedupeTtl = const Duration(minutes: 10),
   })  : _adapter = adapter,
         _activeBucketTags = activeBucketTags,
-        _dedupeCache = NonceDedupeCache(capacity: dedupeCapacity, ttl: dedupeTtl) {
+        _dedupeCache =
+            NonceDedupeCache(capacity: dedupeCapacity, ttl: dedupeTtl) {
     _ingest = MailboxIngestService(
       dedupeCache: _dedupeCache,
       extractNonceHex: extractNonceHex,
       onPayload: onPayload,
-      onDummyDropped: () => _update((t) => t.copyWith(dummiesDropped: t.dummiesDropped + 1)),
-      onDuplicateDropped: (_) =>
-          _update((t) => t.copyWith(duplicatesDropped: t.duplicatesDropped + 1)),
+      onDummyDropped: () =>
+          _update((t) => t.copyWith(dummiesDropped: t.dummiesDropped + 1)),
+      onDuplicateDropped: (_) => _update(
+          (t) => t.copyWith(duplicatesDropped: t.duplicatesDropped + 1)),
       onFrameError: (e, _) => _recordError(e),
     );
   }
@@ -74,17 +76,19 @@ class MailboxCoordinatorService {
   final List<String> Function() _activeBucketTags;
   final NonceDedupeCache _dedupeCache;
   late final MailboxIngestService _ingest;
-  final ValueNotifier<MailboxTelemetry> telemetry = ValueNotifier(const MailboxTelemetry());
+  final ValueNotifier<MailboxTelemetry> telemetry =
+      ValueNotifier(const MailboxTelemetry());
   MailboxFetcher? _fetcher;
   bool _disposed = false;
 
   void _update(MailboxTelemetry Function(MailboxTelemetry current) fn) {
     if (_disposed) return;
-    telemetry.value = fn(telemetry.value).copyWith(dedupeCacheSize: _dedupeCache.length);
+    telemetry.value =
+        fn(telemetry.value).copyWith(dedupeCacheSize: _dedupeCache.length);
   }
 
-  void _recordError(Object error) =>
-      _update((t) => t.copyWith(errors: t.errors + 1, lastError: error.toString()));
+  void _recordError(Object error) => _update(
+      (t) => t.copyWith(errors: t.errors + 1, lastError: error.toString()));
 
   Future<void> setMode(
     FetchMode mode, {

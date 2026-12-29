@@ -9,6 +9,7 @@ import Security
   private var privacyCoverView: UIView?
 
   private let screenshotProtectionKey = "screenshot_protection_enabled"
+  private let screensaverTimeoutKey = "screensaver_timeout_seconds"
   private let privacyCoverTag = 0x53484457 // "SHDW"
 
   private let keychainService = "com.shadowspeak.secure"
@@ -75,6 +76,29 @@ import Security
     result: @escaping FlutterResult
   ) {
     switch call.method {
+    case "loadScreensaverTimeout":
+      let seconds = UserDefaults.standard.object(
+        forKey: screensaverTimeoutKey
+      ) as? Int ?? 120
+      result(seconds)
+
+    case "storeScreensaverTimeout":
+      guard let args = call.arguments as? [String: Any],
+            let seconds = args["seconds"] as? Int,
+            [0, 30, 60, 300, 900].contains(seconds) else {
+        result(FlutterError(
+          code: "bad_args",
+          message: "seconds fehlt oder ist ungültig.",
+          details: nil
+        ))
+        return
+      }
+
+      UserDefaults.standard.set(seconds, forKey: screensaverTimeoutKey)
+      result(
+        UserDefaults.standard.integer(forKey: screensaverTimeoutKey) == seconds
+      )
+
     case "loadScreenshotProtection":
       let enabled = UserDefaults.standard.object(
         forKey: screenshotProtectionKey

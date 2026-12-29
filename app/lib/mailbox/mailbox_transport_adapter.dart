@@ -10,7 +10,8 @@ abstract class RelayMailboxClient {
 }
 
 class MailboxTransportAdapter {
-  MailboxTransportAdapter(this._client, {this.defaultNextPoll = const Duration(seconds: 20)});
+  MailboxTransportAdapter(this._client,
+      {this.defaultNextPoll = const Duration(seconds: 20)});
   final RelayMailboxClient _client;
   final Duration defaultNextPoll;
 
@@ -20,6 +21,7 @@ class MailboxTransportAdapter {
       paddedBlockBytes: query.paddedBlockBytes,
       dummyCount: query.dummyCount,
     );
-    return MailboxFetchBatch(paddedFrames: frames, suggestedNextPoll: defaultNextPoll);
+    return MailboxFetchBatch(
+        paddedFrames: frames, suggestedNextPoll: defaultNextPoll);
   }
 }

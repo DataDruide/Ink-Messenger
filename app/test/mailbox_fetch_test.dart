@@ -4,7 +4,8 @@ import 'package:shadowspeak_app/mailbox/mailbox_fetch_layer.dart';
 import 'package:shadowspeak_app/mailbox/mailbox_ingest_service.dart';
 
 void main() {
-  test('pad, zeroize unpad, dummy rejection and dedupe work end-to-end', () async {
+  test('pad, zeroize unpad, dummy rejection and dedupe work end-to-end',
+      () async {
     final dummyFrame = MailboxPadding.pad(
       Uint8List(0),
       isDummy: true,
@@ -21,8 +22,10 @@ void main() {
     var dupes = 0;
 
     final ingest = MailboxIngestService(
-      dedupeCache: NonceDedupeCache(capacity: 16, ttl: const Duration(minutes: 5)),
-      extractNonceHex: (p) => '${p[0].toRadixString(16)}-${p[1].toRadixString(16)}',
+      dedupeCache:
+          NonceDedupeCache(capacity: 16, ttl: const Duration(minutes: 5)),
+      extractNonceHex: (p) =>
+          '${p[0].toRadixString(16)}-${p[1].toRadixString(16)}',
       onPayload: (p) => received.add(p),
       onDummyDropped: () => dummies++,
       onDuplicateDropped: (_) => dupes++,

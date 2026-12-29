@@ -351,17 +351,11 @@ impl SecureVault {
         }
     }
 
-    pub fn enforce_inactivity_kill(
-        &self,
-        elapsed_secs: u64,
-        max_inactive_secs: u64,
-    ) -> Result<bool, VaultError> {
-        if elapsed_secs >= max_inactive_secs {
-            self.crypto_shred()?;
-            return Ok(true);
-        }
-
-        Ok(false)
+    /// Prüft ausschließlich, ob das Inaktivitätslimit erreicht wurde.
+    ///
+    /// Diese Prüfung verändert oder löscht niemals Vault-Daten.
+    pub fn inactivity_limit_reached(elapsed_secs: u64, max_inactive_secs: u64) -> bool {
+        elapsed_secs >= max_inactive_secs
     }
 
     #[cfg(test)]

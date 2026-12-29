@@ -35,7 +35,8 @@ void main() {
     expect(await auth.authenticate(reason: 'test'), isFalse);
   });
 
-  test('biometric preference clears stale enabled flag without native channel', () async {
+  test('biometric preference clears stale enabled flag without native channel',
+      () async {
     final store = MemoryBiometricPreferenceStore();
     await store.writeBiometricUnlockEnabled(true);
     final auth = BiometricAuthService();

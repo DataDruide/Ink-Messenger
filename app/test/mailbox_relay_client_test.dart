@@ -31,7 +31,8 @@ void main() {
     expect(batch.paddedFrames, isEmpty);
   });
 
-  test('skips transport call when bucketTags contain only blank entries', () async {
+  test('skips transport call when bucketTags contain only blank entries',
+      () async {
     var called = 0;
     final client = ShadowspeakRelayMailboxClient(
       fetchRawBuckets: ({
@@ -57,7 +58,8 @@ void main() {
     expect(batch.paddedFrames, isEmpty);
   });
 
-  test('forwards bucketTags, bucket size and dummyCount to transport', () async {
+  test('forwards bucketTags, bucket size and dummyCount to transport',
+      () async {
     List<String>? seenTags;
     int? seenBlockBytes;
     int? seenDummies;
@@ -94,7 +96,8 @@ void main() {
     expect(batch.paddedFrames.length, 1);
   });
 
-  test('trims and deduplicates bucketTags when deduplicateTags is true', () async {
+  test('trims and deduplicates bucketTags when deduplicateTags is true',
+      () async {
     List<String>? seenTags;
     final client = ShadowspeakRelayMailboxClient(
       deduplicateTags: true,
@@ -109,7 +112,13 @@ void main() {
     );
 
     await client.fetchBuckets(
-      bucketTags: const <String>[' slot-a ', 'slot-a', '  ', 'slot-b', 'slot-a\n'],
+      bucketTags: const <String>[
+        ' slot-a ',
+        'slot-a',
+        '  ',
+        'slot-b',
+        'slot-a\n'
+      ],
       paddedBlockBytes: MailboxPadding.bucketSmall,
       dummyCount: 0,
     );
@@ -117,7 +126,8 @@ void main() {
     expect(seenTags, <String>['slot-a', 'slot-b']);
   });
 
-  test('trims but preserves duplicates when deduplicateTags is false', () async {
+  test('trims but preserves duplicates when deduplicateTags is false',
+      () async {
     List<String>? seenTags;
     final client = ShadowspeakRelayMailboxClient(
       deduplicateTags: false,
@@ -140,7 +150,9 @@ void main() {
     expect(seenTags, <String>['slot-a', 'slot-a', 'slot-b']);
   });
 
-  test('throws ArgumentError for invalid paddedBlockBytes without calling transport', () async {
+  test(
+      'throws ArgumentError for invalid paddedBlockBytes without calling transport',
+      () async {
     for (final invalidSize in <int>[0, -1, -4096]) {
       var called = 0;
       final client = ShadowspeakRelayMailboxClient(
@@ -166,7 +178,8 @@ void main() {
     }
   });
 
-  test('throws ArgumentError for negative dummyCount without calling transport', () async {
+  test('throws ArgumentError for negative dummyCount without calling transport',
+      () async {
     var called = 0;
     final client = ShadowspeakRelayMailboxClient(
       fetchRawBuckets: ({

@@ -4,7 +4,7 @@ use chacha20poly1305::{
 };
 use rand::RngCore;
 use std::slice;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 use crate::kdf::{derive_key, generate_salt, KDF_OUTPUT_LEN, KDF_SALT_LEN};
 
@@ -41,16 +41,21 @@ pub fn seal_backup(passphrase: &[u8], payload: &[u8]) -> Result<Vec<u8>, i32> {
     header[6..6 + KDF_SALT_LEN].copy_from_slice(&salt);
     header[6 + KDF_SALT_LEN..BACKUP_HEADER_LEN].copy_from_slice(&nonce_bytes);
 
-    let mut key = Zeroizing::new(derive_key(passphrase, &salt, DOMAIN_BACKUP_EXPORT_V1));
-    let cipher = ChaCha20Poly1305::new_from_slice(&key[..KDF_OUTPUT_LEN]).map_err(|_| ERR_CRYPTO)?;
+    let key = derive_key(passphrase, &salt, DOMAIN_BACKUP_EXPORT_V1);
+    let cipher =
+        ChaCha20Poly1305::new_from_slice(&key[..KDF_OUTPUT_LEN]).map_err(|_| ERR_CRYPTO)?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let aad = build_aad(&header);
 
     let ciphertext = cipher
-        .encrypt(nonce, Payload { msg: payload, aad: &aad })
+        .encrypt(
+            nonce,
+            Payload {
+                msg: payload,
+                aad: &aad,
+            },
+        )
         .map_err(|_| ERR_CRYPTO)?;
-
-    key.zeroize();
 
     let mut out = Vec::with_capacity(BACKUP_HEADER_LEN + ciphertext.len());
     out.extend_from_slice(&header);
@@ -74,8 +79,9 @@ pub fn open_backup(passphrase: &[u8], container: &[u8]) -> Result<Vec<u8>, i32> 
     salt.copy_from_slice(&header[6..6 + KDF_SALT_LEN]);
     let nonce_bytes = &header[6 + KDF_SALT_LEN..BACKUP_HEADER_LEN];
 
-    let mut key = Zeroizing::new(derive_key(passphrase, &salt, DOMAIN_BACKUP_EXPORT_V1));
-    let cipher = ChaCha20Poly1305::new_from_slice(&key[..KDF_OUTPUT_LEN]).map_err(|_| ERR_CRYPTO)?;
+    let key = derive_key(passphrase, &salt, DOMAIN_BACKUP_EXPORT_V1);
+    let cipher =
+        ChaCha20Poly1305::new_from_slice(&key[..KDF_OUTPUT_LEN]).map_err(|_| ERR_CRYPTO)?;
     let nonce = Nonce::from_slice(nonce_bytes);
     let aad = build_aad(&header);
 
@@ -89,7 +95,6 @@ pub fn open_backup(passphrase: &[u8], container: &[u8]) -> Result<Vec<u8>, i32> 
         )
         .map_err(|_| ERR_CRYPTO)?;
 
-    key.zeroize();
     Ok(plaintext)
 }
 

@@ -402,6 +402,13 @@ class _PinGateScreenState extends State<PinGateScreen>
     });
 
     try {
+      final vaultFormat = await widget.controller.vaultStatus();
+      if (vaultFormat == VaultFormat.v3) {
+        await _submitV3Pin(submittedPin);
+        return;
+      }
+
+      // V2 und Legacy behalten ihren bisherigen PIN-Prüfpfad.
       final mode = await widget.controller.verifyPin(submittedPin);
       _pinController.clear();
       if (!mounted) return;
@@ -453,6 +460,81 @@ class _PinGateScreenState extends State<PinGateScreen>
         _errorText = '$e';
       });
     }
+  }
+
+  Future<void> _submitV3Pin(String submittedPin) async {
+    final controller = widget.controller;
+
+    if (controller is! VaultV3Unlocker) {
+      throw StateError(
+        'Der Controller unterstützt den sicheren V3-Unlock nicht.',
+      );
+    }
+
+    final unlocker = controller as VaultV3Unlocker;
+    final result = await unlocker.unlockV3Vault(submittedPin);
+
+    _pinController.clear();
+    if (!mounted) {
+      final session = result.session;
+      if (session != null) {
+        if (controller is VaultV3SessionCloser) {
+          final closer = controller as VaultV3SessionCloser;
+          await closer.closeV3Session(session);
+        } else {
+          throw StateError(
+            'V3-Session kann nach dem Schließen des PIN-Gates '
+            'nicht sicher geschlossen werden.',
+          );
+        }
+      }
+      return;
+    }
+
+    setState(() => _isChecking = false);
+
+    if (result.status == VaultV3UnlockStatus.decoyTriggered) {
+      await _refreshVaultState();
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DecoyModeScreen(
+            onExit: () => Navigator.of(context).pop(),
+          ),
+        ),
+      );
+
+      if (mounted) {
+        setState(() {
+          _infoBanner =
+              'Decoy-Modus geöffnet – der echte Vault bleibt unverändert.';
+        });
+      }
+      return;
+    }
+
+    final session = result.session;
+    if (session == null || session.isClosed) {
+      throw StateError(
+        'Der V3-Unlock lieferte keine gültige Session.',
+      );
+    }
+
+    HapticFeedback.mediumImpact();
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RealModeScreen(
+          controller: controller,
+          realPin: null,
+          v3Session: session,
+          onLock: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
+
+    await _refreshVaultState();
   }
 
   // ---------------------------------------------------------------

@@ -35,10 +35,58 @@ enum VaultFormat {
   none,
   legacy,
   v2,
+  v3,
   corrupt,
 }
 
 enum VaultInitOutcome { ok, alreadyExists, failed }
+
+/// Fähigkeit zur ausschließlichen Initialisierung eines Vault V3.
+/// Test-Doubles können diese Schnittstelle ohne native FFI implementieren.
+abstract interface class VaultV3Initializer {
+  Future<VaultV3InitResult> initV3Vault({
+    required String realPin,
+    required String decoyPin,
+    required Uint8List payload,
+  });
+}
+
+/// Verschlüsselter Datenzugriff innerhalb einer aktiven V3-Session.
+abstract interface class VaultV3DataAccess {
+  Future<Uint8List> encryptV3Data(
+    VaultV3Session session,
+    VaultV3DataDomain domain,
+    Uint8List plaintext,
+  );
+
+  Future<Uint8List> decryptV3Data(
+    VaultV3Session session,
+    VaultV3DataDomain domain,
+    Uint8List encrypted,
+  );
+}
+
+/// Nativer, dateisystem-sicherer Speicher für verschlüsselte V3-Daten.
+abstract interface class VaultV3StorageAccess {
+  Future<Uint8List?> readV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+  });
+
+  Future<void> writeV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+    required Uint8List encrypted,
+  });
+
+  Future<void> deleteV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+  });
+}
 
 abstract class VaultController {
   Future<bool> vaultExists();
@@ -58,11 +106,6 @@ abstract class VaultController {
     required String fakePin,
   });
   Future<PinMode> verifyPin(String pin);
-  Future<bool> enforceInactivity({
-    required int lastActivityUnixSecs,
-    required int nowUnixSecs,
-  }) async =>
-      false;
   Future<String> hashScreenSaverPassword(String password) async =>
       throw UnsupportedError('Screen saver password hashing is unavailable.');
   Future<bool> verifyScreenSaverPassword(
@@ -77,7 +120,13 @@ abstract class VaultController {
       throw UnsupportedError('Screen saver secure storage is unavailable.');
   Future<void> deleteScreenSaverVerifier() async =>
       throw UnsupportedError('Screen saver secure storage is unavailable.');
-  Future<void> triggerPanicWipe() async {}
+  Future<void> activatePanicGuard() async {}
+
+  Future<void> triggerPanicWipe() async {
+    throw UnsupportedError(
+      'Panic-Wipe wird von diesem VaultController nicht unterstützt.',
+    );
+  }
 
   Future<List<int>?> importEncryptedBackup({
     required String passphrase,
@@ -176,17 +225,6 @@ typedef _VaultMigrateDart = int Function(
   Pointer<Utf8> fakePin,
 );
 
-typedef _VaultEnforceInactivityNative = Int32 Function(
-  Pointer<Utf8> baseDir,
-  Uint64 lastActivityUnixSecs,
-  Uint64 nowUnixSecs,
-);
-typedef _VaultEnforceInactivityDart = int Function(
-  Pointer<Utf8> baseDir,
-  int lastActivityUnixSecs,
-  int nowUnixSecs,
-);
-
 typedef _ScreenSaverPasswordHashNative = Int32 Function(
   Pointer<Utf8> password,
   Pointer<Uint8> output,
@@ -222,9 +260,6 @@ typedef _VaultRekeyDart = int Function(
   Pointer<Utf8> fakePin,
 );
 
-typedef _VaultCryptoShredNative = Int32 Function(Pointer<Utf8> baseDir);
-typedef _VaultCryptoShredDart = int Function(Pointer<Utf8> baseDir);
-
 enum VaultV3Status {
   absent,
   available,
@@ -233,7 +268,8 @@ enum VaultV3Status {
 
 enum VaultV3DataDomain {
   contacts(1),
-  groups(2);
+  groups(2),
+  profile(3);
 
   const VaultV3DataDomain(this.ffiValue);
 
@@ -256,7 +292,26 @@ class VaultV3Session {
 
   VaultV3Session._(this._handle);
 
+  /// Erstellt eine isolierte Session für Unit-Tests.
+  ///
+  /// Der übergebene Handle wird kopiert. Der Produktions-Unlock verwendet
+  /// weiterhin ausschließlich den privaten Konstruktor.
+  @visibleForTesting
+  factory VaultV3Session.forTesting(Uint8List handle) {
+    if (handle.length != 16) {
+      throw ArgumentError.value(
+        handle.length,
+        'handle',
+        'Ein V3-Session-Handle muss 16 Bytes lang sein.',
+      );
+    }
+    return VaultV3Session._(Uint8List.fromList(handle));
+  }
+
   bool get isClosed => _closed;
+
+  @visibleForTesting
+  void invalidateForTesting() => _invalidateLocalHandle();
 
   void _invalidateLocalHandle() {
     _handle.fillRange(0, _handle.length, 0);
@@ -367,12 +422,77 @@ typedef _V3InvalidateDart = int Function();
 typedef _V3VaultRemoveNative = Int32 Function(Pointer<Utf8> baseDir);
 typedef _V3VaultRemoveDart = int Function(Pointer<Utf8> baseDir);
 
+typedef _V3DataReadNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  Uint32 domain,
+  Pointer<Uint8> output,
+  Uint32 outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+typedef _V3DataReadDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  int domain,
+  Pointer<Uint8> output,
+  int outputCapacity,
+  Pointer<Uint32> outputLen,
+);
+
+typedef _V3DataWriteNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  Uint32 domain,
+  Pointer<Uint8> encrypted,
+  Uint32 encryptedLen,
+);
+typedef _V3DataWriteDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  int domain,
+  Pointer<Uint8> encrypted,
+  int encryptedLen,
+);
+
+typedef _V3DataDeleteNative = Int32 Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  Uint32 domain,
+);
+typedef _V3DataDeleteDart = int Function(
+  Pointer<Utf8> baseDir,
+  Pointer<Uint8> handle,
+  int domain,
+);
+
+typedef _V3DataWipeNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _V3DataWipeDart = int Function(Pointer<Utf8> baseDir);
+
+typedef _V3PanicWipeNative = Int32 Function(Pointer<Utf8> baseDir);
+typedef _V3PanicWipeDart = int Function(Pointer<Utf8> baseDir);
+
 abstract interface class VaultV3LifecycleController {
   Future<void> invalidateV3Sessions();
   Future<void> removeV3Vault();
 }
 
-class VaultBridge implements VaultController, VaultV3LifecycleController {
+abstract interface class VaultV3Unlocker {
+  Future<VaultV3UnlockResult> unlockV3Vault(String pin);
+}
+
+abstract interface class VaultV3SessionCloser {
+  Future<void> closeV3Session(VaultV3Session session);
+}
+
+class VaultBridge
+    implements
+        VaultController,
+        VaultV3LifecycleController,
+        VaultV3Unlocker,
+        VaultV3SessionCloser,
+        VaultV3Initializer,
+        VaultV3DataAccess,
+        VaultV3StorageAccess {
   @override
   Future<String?> exportEncryptedBackup({
     required String passphrase,
@@ -380,7 +500,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     if (passphrase.isEmpty) return null;
 
     final lib = _openLibrary();
-    final allocFn = lib.lookupFunction<_BackupExportAllocNative, _BackupExportAllocDart>(
+    final allocFn =
+        lib.lookupFunction<_BackupExportAllocNative, _BackupExportAllocDart>(
       'shadowspeak_backup_export_alloc',
     );
     final freeFn = lib.lookupFunction<_BackupFreeNative, _BackupFreeDart>(
@@ -393,7 +514,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     await PrivacyBridge.excludeFromBackup(backupDir.path);
 
     final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-    final outFile = File(p.join(backupDir.path, 'shadowspeak-backup-$stamp.epkb'));
+    final outFile =
+        File(p.join(backupDir.path, 'shadowspeak-backup-$stamp.epkb'));
 
     final payloadBytes = utf8.encode(jsonEncode({
       'format': 'shadowspeak-vault-backup-v1',
@@ -423,7 +545,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
         outLen,
       );
       if (rc != 0 || outPtr.value == nullptr || outLen.value <= 0) {
-        throw StateError('shadowspeak_backup_export_alloc fehlgeschlagen (rc=$rc)');
+        throw StateError(
+            'shadowspeak_backup_export_alloc fehlgeschlagen (rc=$rc)');
       }
 
       final sealedPtr = outPtr.value;
@@ -481,7 +604,8 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     if (passphrase.isEmpty || containerBytes.isEmpty) return null;
 
     final lib = _openLibrary();
-    final importFn = lib.lookupFunction<_BackupImportAllocNative, _BackupImportAllocDart>(
+    final importFn =
+        lib.lookupFunction<_BackupImportAllocNative, _BackupImportAllocDart>(
       'shadowspeak_backup_import_alloc',
     );
     final freeFn = lib.lookupFunction<_BackupFreeNative, _BackupFreeDart>(
@@ -525,8 +649,11 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       }
       rethrow;
     } finally {
+      passBytes.fillRange(0, passBytes.length, 0);
       passPtr.asTypedList(passBytes.length).fillRange(0, passBytes.length, 0);
-      containerPtr.asTypedList(containerBytes.length).fillRange(0, containerBytes.length, 0);
+      containerPtr
+          .asTypedList(containerBytes.length)
+          .fillRange(0, containerBytes.length, 0);
       zeroAndFreeNativeBytes(passPtr, passBytes.length);
       zeroAndFreeNativeBytes(containerPtr, containerBytes.length);
       zeroAndFreeNativePointerPtr(outPtr);
@@ -586,7 +713,6 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
   late final _VaultExistsDart _vaultExists;
   late final _VaultStatusDart _vaultStatus;
   late final _VaultMigrateDart _migrateVault;
-  late final _VaultEnforceInactivityDart _enforceInactivity;
   late final _ScreenSaverPasswordHashDart _hashScreenSaverPassword;
   late final _ScreenSaverPasswordVerifyDart _verifyScreenSaverPassword;
 
@@ -707,6 +833,72 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  _V3DataReadDart? _tryLookupV3DataRead() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3DataReadNative, _V3DataReadDart>(
+        'shadowspeak_v3_data_read',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3DataWriteDart? _tryLookupV3DataWrite() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3DataWriteNative, _V3DataWriteDart>(
+        'shadowspeak_v3_data_write',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3DataDeleteDart? _tryLookupV3DataDelete() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3DataDeleteNative, _V3DataDeleteDart>(
+        'shadowspeak_v3_data_delete',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _V3PanicWipeDart? _tryLookupV3PanicWipe() {
+    final lib = _lib;
+    if (lib == null) return null;
+
+    try {
+      return lib.lookupFunction<_V3PanicWipeNative, _V3PanicWipeDart>(
+        'shadowspeak_v3_panic_wipe',
+      );
+    } catch (error, stackTrace) {
+      _vaultLog(
+        'Native V3-Panic-Wipe-Symbol konnte nicht geladen werden.',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return null;
+    }
+  }
+
+  _V3DataWipeDart? _tryLookupV3DataWipe() {
+    final lib = _lib;
+    if (lib == null) return null;
+    try {
+      return lib.lookupFunction<_V3DataWipeNative, _V3DataWipeDart>(
+        'shadowspeak_v3_data_wipe',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   DynamicLibrary _openLibrary() {
     if (_lib != null) return _lib!;
 
@@ -775,8 +967,6 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     _migrateVault =
         loaded.lookupFunction<_VaultMigrateNative, _VaultMigrateDart>(
             'shadowspeak_vault_migrate');
-    _enforceInactivity = loaded.lookupFunction<_VaultEnforceInactivityNative,
-        _VaultEnforceInactivityDart>('shadowspeak_vault_enforce_inactivity');
     _hashScreenSaverPassword = loaded.lookupFunction<
         _ScreenSaverPasswordHashNative,
         _ScreenSaverPasswordHashDart>('shadowspeak_screensaver_password_hash');
@@ -813,20 +1003,57 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
   @override
   Future<VaultFormat> vaultStatus() async {
     _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
+
+    // Legacy/V2 verbleibt im bisherigen App-Support-Verzeichnis.
+    // V3 verwendet unter Android ausschließlich noBackupFilesDir.
+    final legacyDir = await _vaultDir();
+    final v3Dir = await _v3BaseDir();
+
+    final legacyDirPtr = legacyDir.toNativeUtf8(allocator: calloc);
+    final v3DirPtr = v3Dir.toNativeUtf8(allocator: calloc);
+
     try {
-      switch (_vaultStatus(dirPtr)) {
-        case 0:
-          return VaultFormat.none;
-        case 1:
-          return VaultFormat.legacy;
-        case 2:
-          return VaultFormat.v2;
-        default:
-          return VaultFormat.corrupt;
+      final legacyStatus = _vaultStatus(legacyDirPtr);
+
+      // V3 muss zuverlässig prüfbar sein. Ein fehlendes natives Symbol
+      // oder ein Fehler darf niemals als leerer Tresor gelten.
+      final v3StatusFn = _tryLookupV3VaultStatus();
+      if (v3StatusFn == null) {
+        throw StateError('Native V3-Statusfunktion fehlt.');
       }
+
+      final v3StatusCode = v3StatusFn(v3DirPtr);
+
+      final legacyFormat = switch (legacyStatus) {
+        0 => VaultFormat.none,
+        1 => VaultFormat.legacy,
+        2 => VaultFormat.v2,
+        _ => VaultFormat.corrupt,
+      };
+
+      final v3Status = switch (v3StatusCode) {
+        0 => VaultV3Status.absent,
+        1 => VaultV3Status.available,
+        _ => VaultV3Status.corruptOrUnreadable,
+      };
+
+      if (v3Status == VaultV3Status.corruptOrUnreadable) {
+        return VaultFormat.corrupt;
+      }
+
+      // Zwei vorhandene Formate sind mehrdeutig. Niemals automatisch
+      // eines davon bevorzugen oder alte Dateien verändern.
+      if (v3Status == VaultV3Status.available) {
+        if (legacyFormat != VaultFormat.none) {
+          return VaultFormat.corrupt;
+        }
+        return VaultFormat.v3;
+      }
+
+      return legacyFormat;
     } finally {
-      zeroAndFreeNativeUtf8(dirPtr, 0);
+      zeroAndFreeNativeUtf8(legacyDirPtr, 0);
+      zeroAndFreeNativeUtf8(v3DirPtr, 0);
     }
   }
 
@@ -1003,20 +1230,6 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
   }
 
   @override
-  Future<bool> enforceInactivity({
-    required int lastActivityUnixSecs,
-    required int nowUnixSecs,
-  }) async {
-    _openLibrary();
-    final dirPtr = (await _vaultDir()).toNativeUtf8(allocator: calloc);
-    try {
-      return _enforceInactivity(dirPtr, lastActivityUnixSecs, nowUnixSecs) == 1;
-    } finally {
-      zeroAndFreeNativeUtf8(dirPtr, 0);
-    }
-  }
-
-  @override
   Future<String> hashScreenSaverPassword(String password) async {
     _openLibrary();
     final passwordPtr = password.toNativeUtf8(allocator: calloc);
@@ -1098,8 +1311,37 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     pointer.cast<Uint8>().asTypedList(length).fillRange(0, length, 0);
   }
 
-  Future<String> _v3BaseDir() async => customVaultDir ?? await _vaultDir();
+  Future<String> _v3BaseDir() async {
+    // Testverzeichnisse bleiben unabhängig von nativen MethodChannels.
+    if (customVaultDir != null) {
+      final directory = Directory(customVaultDir!);
+      await directory.create(recursive: true);
+      return directory.absolute.path;
+    }
 
+    // Android-V3 liegt ausschließlich im nativen noBackupFilesDir.
+    if (Platform.isAndroid) {
+      final path = await PrivacyBridge.getV3VaultDirectory();
+      final directory = Directory(path);
+
+      await directory.create(recursive: true);
+
+      if (!await directory.exists()) {
+        throw StateError('Das native V3-Verzeichnis existiert nicht.');
+      }
+
+      return directory.absolute.path;
+    }
+
+    // iOS behält den bisherigen Application-Support-Pfad.
+    // _vaultDir() setzt dort weiterhin den nativen Backup-Ausschluss.
+    return _vaultDir();
+  }
+
+  /// Gemeinsamer Basispfad für den Dart-V3-Datenspeicher.
+  Future<String> get v3BaseDirectory => _v3BaseDir();
+
+  @override
   Future<VaultV3InitResult> initV3Vault({
     required String realPin,
     required String decoyPin,
@@ -1141,7 +1383,12 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
         payload.length,
       );
 
-      if (result == 1) return VaultV3InitResult.created;
+      if (result == 1) {
+        // Erst nach bestätigter nativer V3-Neuanlage darf der
+        // persistente Android-Panic-Guard aufgehoben werden.
+        await PrivacyBridge.clearPanicGuardAfterVaultSetup();
+        return VaultV3InitResult.created;
+      }
       if (result == 2) return VaultV3InitResult.alreadyExists;
       throw StateError('V3-Vault konnte nicht erstellt werden.');
     } finally {
@@ -1181,6 +1428,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  @override
   Future<VaultV3UnlockResult> unlockV3Vault(String pin) async {
     _ensureV3LifecycleOpen();
     final lifecycleGeneration = _v3LifecycleGeneration;
@@ -1297,6 +1545,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  @override
   Future<Uint8List> encryptV3Data(
     VaultV3Session session,
     VaultV3DataDomain domain,
@@ -1356,6 +1605,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  @override
   Future<Uint8List> decryptV3Data(
     VaultV3Session session,
     VaultV3DataDomain domain,
@@ -1419,6 +1669,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  @override
   Future<void> closeV3Session(VaultV3Session session) async {
     _openLibrary();
     final close = _tryLookupV3SessionClose();
@@ -1437,6 +1688,208 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       _activeV3Sessions.remove(session);
     } finally {
       _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+    }
+  }
+
+  @override
+
+  /// Liest ausschließlich den bereits verschlüsselten V3-Datensatz.
+  /// null bedeutet, dass der Datensatz nicht existiert.
+  Future<Uint8List?> readV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+  }) async {
+    _openLibrary();
+
+    final read = _tryLookupV3DataRead();
+    if (read == null) {
+      throw StateError('Native V3-Datenlesefunktion fehlt.');
+    }
+
+    const outputCapacity = _maxV3DataBytes + 28;
+
+    Pointer<Utf8>? dirPtr;
+    Pointer<Uint8>? handlePtr;
+    Pointer<Uint8>? output;
+    Pointer<Uint32>? outputLen;
+
+    try {
+      handlePtr = _copyV3SessionHandle(session);
+      dirPtr = baseDirectory.toNativeUtf8(allocator: calloc);
+      output = calloc<Uint8>(outputCapacity);
+      outputLen = calloc<Uint32>();
+
+      final result = read(
+        dirPtr,
+        handlePtr,
+        domain.ffiValue,
+        output,
+        outputCapacity,
+        outputLen,
+      );
+
+      if (result == 2) {
+        return null;
+      }
+
+      if (result == -1) {
+        throw StateError('V3-Datensatz-Ausgabepuffer ist zu klein.');
+      }
+
+      if (result != 1) {
+        throw StateError('V3-Datensatz konnte nativ nicht gelesen werden.');
+      }
+
+      final length = outputLen.value;
+      if (length < 28 || length > outputCapacity) {
+        throw StateError('Native V3-Datensatzlänge ist ungültig.');
+      }
+
+      return Uint8List.fromList(output.asTypedList(length));
+    } finally {
+      if (outputLen != null) {
+        outputLen.value = 0;
+        zeroAndFreeNativeUint32(outputLen);
+      }
+      if (output != null) {
+        _zeroAndFreeBytes(output, outputCapacity);
+      }
+      if (handlePtr != null) {
+        _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      }
+      if (dirPtr != null) {
+        zeroAndFreeNativeUtf8(dirPtr, 0);
+      }
+    }
+  }
+
+  @override
+
+  /// Speichert einen bereits verschlüsselten V3-Datensatz nativ und atomar.
+  Future<void> writeV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+    required Uint8List encrypted,
+  }) async {
+    if (encrypted.length < 28 || encrypted.length > _maxV3DataBytes + 28) {
+      throw ArgumentError('Ungültige V3-Chiffrat-Länge.');
+    }
+
+    _openLibrary();
+
+    final write = _tryLookupV3DataWrite();
+    if (write == null) {
+      throw StateError('Native V3-Datenschreibfunktion fehlt.');
+    }
+
+    Pointer<Utf8>? dirPtr;
+    Pointer<Uint8>? handlePtr;
+    Pointer<Uint8>? encryptedPtr;
+
+    try {
+      handlePtr = _copyV3SessionHandle(session);
+      dirPtr = baseDirectory.toNativeUtf8(allocator: calloc);
+      encryptedPtr = calloc<Uint8>(encrypted.length);
+
+      encryptedPtr.asTypedList(encrypted.length).setAll(0, encrypted);
+
+      if (write(
+            dirPtr,
+            handlePtr,
+            domain.ffiValue,
+            encryptedPtr,
+            encrypted.length,
+          ) !=
+          1) {
+        throw StateError(
+          'V3-Datensatz konnte nativ nicht gespeichert werden.',
+        );
+      }
+    } finally {
+      if (encryptedPtr != null) {
+        _zeroAndFreeBytes(encryptedPtr, encrypted.length);
+      }
+      if (handlePtr != null) {
+        _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      }
+      if (dirPtr != null) {
+        zeroAndFreeNativeUtf8(dirPtr, 0);
+      }
+    }
+  }
+
+  @override
+
+  /// Löscht gezielt einen V3-Datensatz.
+  Future<void> deleteV3StoredData({
+    required String baseDirectory,
+    required VaultV3Session session,
+    required VaultV3DataDomain domain,
+  }) async {
+    _openLibrary();
+
+    final delete = _tryLookupV3DataDelete();
+    if (delete == null) {
+      throw StateError('Native V3-Datenlöschfunktion fehlt.');
+    }
+
+    Pointer<Utf8>? dirPtr;
+    Pointer<Uint8>? handlePtr;
+
+    try {
+      handlePtr = _copyV3SessionHandle(session);
+      dirPtr = baseDirectory.toNativeUtf8(allocator: calloc);
+
+      if (delete(dirPtr, handlePtr, domain.ffiValue) != 1) {
+        throw StateError('V3-Datensatz konnte nativ nicht gelöscht werden.');
+      }
+    } finally {
+      if (handlePtr != null) {
+        _zeroAndFreeBytes(handlePtr, _v3HandleBytes);
+      }
+      if (dirPtr != null) {
+        zeroAndFreeNativeUtf8(dirPtr, 0);
+      }
+    }
+  }
+
+  /// Explizite Bereinigung des gesamten V3-Datenverzeichnisses.
+  ///
+  /// Ausschließlich für einen separat autorisierten Bereinigungs-/
+  /// Panic-Wipe-Ablauf. Niemals bei Decoy-PIN oder normalem Sperren aufrufen.
+  /// Rust verweigert den Vorgang, solange native Sessions aktiv sind.
+  Future<void> wipeV3StoredData() async {
+    if (_activeV3Sessions.isNotEmpty) {
+      throw StateError(
+        'V3-Daten können nicht mit aktiven lokalen Sessions bereinigt werden.',
+      );
+    }
+
+    _openLibrary();
+
+    final wipe = _tryLookupV3DataWipe();
+    if (wipe == null) {
+      throw StateError('Native V3-Datenbereinigungsfunktion fehlt.');
+    }
+
+    Pointer<Utf8>? dirPtr;
+
+    try {
+      final dirPath = await _v3BaseDir();
+      dirPtr = dirPath.toNativeUtf8(allocator: calloc);
+
+      if (wipe(dirPtr) != 1) {
+        throw StateError(
+          'V3-Daten konnten nicht nativ bereinigt werden; '
+          'möglicherweise existieren noch native Sessions.',
+        );
+      }
+    } finally {
+      if (dirPtr != null) {
+        zeroAndFreeNativeUtf8(dirPtr, 0);
+      }
     }
   }
 
@@ -1481,7 +1934,7 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
       );
     }
 
-    final dirPath = customVaultDir ?? await _vaultDir();
+    final dirPath = await _v3BaseDir();
     final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
     try {
       if (remove(dirPtr) != 1) {
@@ -1492,31 +1945,50 @@ class VaultBridge implements VaultController, VaultV3LifecycleController {
     }
   }
 
+  Future<void> _panicWipeV3Vault() async {
+    _openLibrary();
+
+    final wipe = _tryLookupV3PanicWipe();
+    if (wipe == null) {
+      throw StateError(
+        'Die native V3-Panic-Wipe-Funktion ist nicht verfügbar.',
+      );
+    }
+
+    final dirPath = await _v3BaseDir();
+    final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
+
+    try {
+      // Der native Aufruf invalidiert zuerst die gesamte Session-Registry.
+      // Nach seiner Rückkehr müssen daher auch alle lokalen Dart-Handles
+      // ungültig sein – selbst wenn die anschließende Dateibereinigung fehlschlug.
+      final result = wipe(dirPtr);
+
+      for (final session in _activeV3Sessions.toList(growable: false)) {
+        session._invalidateLocalHandle();
+      }
+      _activeV3Sessions.clear();
+
+      if (result != 1) {
+        throw StateError(
+          'Der native V3-Panic-Wipe konnte nicht vollständig abgeschlossen werden.',
+        );
+      }
+    } finally {
+      zeroAndFreeNativeUtf8(dirPtr, 0);
+    }
+  }
+
+  @override
+  Future<void> activatePanicGuard() => PrivacyBridge.activatePanicGuard();
+
   @override
   Future<void> triggerPanicWipe() async {
     _v3LifecycleBlocked = true;
     _v3LifecycleGeneration++;
 
     await runPanicWipeSequence(
-      invalidateSessions: invalidateV3Sessions,
-      cryptoShred: () async {
-        _openLibrary();
-        final shredFn = _lib!
-            .lookupFunction<_VaultCryptoShredNative, _VaultCryptoShredDart>(
-          'shadowspeak_vault_crypto_shred',
-        );
-
-        final dirPath = customVaultDir ?? await _vaultDir();
-        final dirPtr = dirPath.toNativeUtf8(allocator: calloc);
-        try {
-          if (shredFn(dirPtr) != 1) {
-            throw StateError('Rust-Crypto-Shred ist fehlgeschlagen.');
-          }
-        } finally {
-          zeroAndFreeNativeUtf8(dirPtr, 0);
-        }
-      },
-      removeVaultFile: _removeV3VaultFile,
+      wipeVault: _panicWipeV3Vault,
       deleteIdentitySeed: PrivacyBridge.deleteIdentitySeed,
       deleteScreenSaverVerifier: PrivacyBridge.deleteScreenSaverVerifier,
       deleteBackendSecureStorage: PrivacyBridge.deleteBackendSecureStorage,

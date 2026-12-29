@@ -15,13 +15,15 @@ class MailboxPadding {
 
   static int selectBucketSize(int payloadLength) {
     if (payloadLength < 0) {
-      throw ArgumentError.value(payloadLength, 'payloadLength', 'Darf nicht negativ sein.');
+      throw ArgumentError.value(
+          payloadLength, 'payloadLength', 'Darf nicht negativ sein.');
     }
     final total = headerBytes + payloadLength;
     if (total <= bucketSmall) return bucketSmall;
     if (total <= bucketMedium) return bucketMedium;
     if (total <= bucketLarge) return bucketLarge;
-    throw ArgumentError.value(payloadLength, 'payloadLength', 'Payload überschreitet maximale Bucket-Größe.');
+    throw ArgumentError.value(payloadLength, 'payloadLength',
+        'Payload überschreitet maximale Bucket-Größe.');
   }
 
   static Uint8List pad(
@@ -52,19 +54,24 @@ class MailboxPadding {
 
   static Uint8List? unpad(Uint8List frame, {bool zeroizeInput = false}) {
     try {
-      if (frame.length < headerBytes) throw FormatException('Frame zu kurz (${frame.length} B).');
+      if (frame.length < headerBytes) {
+        throw FormatException('Frame zu kurz (${frame.length} B).');
+      }
       final v = frame[0];
       if (v != version) throw FormatException('Unbekannte Frame-Version: $v');
       final flags = frame[1];
       final payloadLen = ByteData.sublistView(frame).getUint32(2, Endian.big);
       if ((flags & flagDummy) != 0) {
-        if (payloadLen != 0) throw const FormatException('Dummy-Frame mit payload_len != 0.');
+        if (payloadLen != 0) {
+          throw const FormatException('Dummy-Frame mit payload_len != 0.');
+        }
         return null;
       }
       if (payloadLen > frame.length - headerBytes) {
         throw FormatException('Ungültige payload_len ($payloadLen).');
       }
-      return Uint8List.fromList(frame.sublist(headerBytes, headerBytes + payloadLen));
+      return Uint8List.fromList(
+          frame.sublist(headerBytes, headerBytes + payloadLen));
     } finally {
       if (zeroizeInput) frame.fillRange(0, frame.length, 0);
     }
@@ -82,7 +89,8 @@ class NonceDedupeCache {
   final int capacity;
   final Duration ttl;
   final DateTime Function() _clock;
-  final LinkedHashMap<String, DateTime> _seen = LinkedHashMap<String, DateTime>();
+  final LinkedHashMap<String, DateTime> _seen =
+      LinkedHashMap<String, DateTime>();
 
   bool markIfNew(String nonceHex) {
     _evictExpired(_clock());
@@ -120,12 +128,14 @@ class MailboxBucketQuery {
 }
 
 class MailboxFetchBatch {
-  const MailboxFetchBatch({required this.paddedFrames, required this.suggestedNextPoll});
+  const MailboxFetchBatch(
+      {required this.paddedFrames, required this.suggestedNextPoll});
   final List<Uint8List> paddedFrames;
   final Duration suggestedNextPoll;
 }
 
-typedef MailboxTransportFetch = Future<MailboxFetchBatch> Function(MailboxBucketQuery query);
+typedef MailboxTransportFetch = Future<MailboxFetchBatch> Function(
+    MailboxBucketQuery query);
 typedef MailboxBatchHandler = FutureOr<void> Function(MailboxFetchBatch batch);
 
 abstract class MailboxFetcher {
@@ -174,7 +184,11 @@ class WakeOnlyFetchStrategy implements MailboxFetcher {
     if (_disposed) return;
     final gen = ++_generation;
     final capMs = (maxJitter ?? defaultMaxJitter).inMilliseconds;
-    if (capMs > 0) await Future<void>.delayed(Duration(milliseconds: _random.nextInt(capMs + 1)));
+    if (capMs > 0) {
+      await Future<void>.delayed(
+        Duration(milliseconds: _random.nextInt(capMs + 1)),
+      );
+    }
     if (_disposed || gen != _generation) return;
     final query = MailboxBucketQuery(
       bucketTags: _activeBucketTags(),
@@ -238,8 +252,9 @@ class ErebosPollFetchStrategy implements MailboxFetcher {
     _scheduleNext(_clamp(baseInterval));
   }
 
-  Duration _clamp(Duration d) =>
-      d < minPollInterval ? minPollInterval : (d > maxPollInterval ? maxPollInterval : d);
+  Duration _clamp(Duration d) => d < minPollInterval
+      ? minPollInterval
+      : (d > maxPollInterval ? maxPollInterval : d);
 
   Duration _backoff() {
     final shift = _failures.clamp(0, 6);
@@ -263,9 +278,11 @@ class ErebosPollFetchStrategy implements MailboxFetcher {
         ));
         if (_disposed) return;
         _failures = 0;
-        final jitterMs =
-            jitterWindow.inMilliseconds > 0 ? _random.nextInt(jitterWindow.inMilliseconds + 1) : 0;
-        _scheduleNext(_clamp(batch.suggestedNextPoll) + Duration(milliseconds: jitterMs));
+        final jitterMs = jitterWindow.inMilliseconds > 0
+            ? _random.nextInt(jitterWindow.inMilliseconds + 1)
+            : 0;
+        _scheduleNext(
+            _clamp(batch.suggestedNextPoll) + Duration(milliseconds: jitterMs));
       } catch (err, st) {
         if (_disposed) return;
         _failures++;

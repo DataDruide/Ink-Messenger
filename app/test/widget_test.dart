@@ -12,8 +12,7 @@ import 'package:shadowspeak_app/services/vault_bridge.dart';
 // Fake vault controller
 // ---------------------------------------------------------------------------
 
-class FakeVaultController implements VaultController {
-  @override
+class FakeVaultController implements VaultController, VaultV3Initializer {
   @override
   Future<String?> exportEncryptedBackup({
     required String passphrase,
@@ -35,6 +34,15 @@ class FakeVaultController implements VaultController {
 
   String get screenSaverNumericVerifierPrefix => 'numeric-v1';
 
+  // Ausschließlich für Tests: einen neuen Setup-Durchlauf simulieren.
+  // Das verändert keine produktive Vault-Implementierung.
+  void resetForTest() {
+    _exists = false;
+    _realPin = null;
+    _fakePin = null;
+    _screenSaverVerifier = null;
+  }
+
   @override
   Future<bool> vaultExists() async => _exists;
 
@@ -48,6 +56,32 @@ class FakeVaultController implements VaultController {
     required String fakePin,
   }) async =>
       false;
+
+  @override
+  Future<void> activatePanicGuard() async {}
+
+  @override
+  Future<VaultV3InitResult> initV3Vault({
+    required String realPin,
+    required String decoyPin,
+    required Uint8List payload,
+  }) async {
+    if (_exists) return VaultV3InitResult.alreadyExists;
+
+    if (realPin.length < 4 ||
+        decoyPin.length < 4 ||
+        realPin == decoyPin ||
+        payload.isEmpty) {
+      throw ArgumentError('Ungültige Test-V3-Initialisierung.');
+    }
+
+    _realPin = realPin;
+    _fakePin = decoyPin;
+    _exists = true;
+    _screenSaverVerifier = null;
+
+    return VaultV3InitResult.created;
+  }
 
   @override
   Future<bool> initVault({
@@ -77,18 +111,12 @@ class FakeVaultController implements VaultController {
     if (!_exists) return PinMode.invalid;
     if (pin == _realPin) return PinMode.real;
     if (pin == _fakePin) {
-      _exists = false;
+      // Die Tarn-PIN öffnet nur den Decoy-Modus.
+      // Der echte Tresor bleibt vollständig erhalten.
       return PinMode.decoy;
     }
     return PinMode.invalid;
   }
-
-  @override
-  Future<bool> enforceInactivity({
-    required int lastActivityUnixSecs,
-    required int nowUnixSecs,
-  }) async =>
-      false;
 
   @override
   Future<String> hashScreenSaverPassword(String password) async =>
@@ -130,6 +158,12 @@ String _testSeed(String label) {
 }
 
 void main() {
+  var storedScreensaverTimeout = 120;
+
+  setUp(() {
+    storedScreensaverTimeout = 120;
+  });
+
   setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     const channel = MethodChannel('plugins.flutter.io/path_provider');
@@ -151,6 +185,23 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(privacyChannel, (call) async {
       switch (call.method) {
+        case 'loadScreenshotProtection':
+          return true;
+        case 'storeScreenshotProtection':
+          return true;
+        case 'loadScreensaverTimeout':
+          return storedScreensaverTimeout;
+        case 'storeScreensaverTimeout':
+          final seconds =
+              (call.arguments as Map<dynamic, dynamic>?)?['seconds'];
+          if (seconds is! int || !{0, 30, 60, 300, 900}.contains(seconds)) {
+            throw PlatformException(
+              code: 'invalid_preference',
+              message: 'Ungültiger Timeout.',
+            );
+          }
+          storedScreensaverTimeout = seconds;
+          return true;
         case 'setSecureMode':
         case 'deleteIdentitySeed':
         case 'storeIdentitySeed':
@@ -331,6 +382,23 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(privacyChannel, (call) async {
       switch (call.method) {
+        case 'loadScreenshotProtection':
+          return true;
+        case 'storeScreenshotProtection':
+          return true;
+        case 'loadScreensaverTimeout':
+          return storedScreensaverTimeout;
+        case 'storeScreensaverTimeout':
+          final seconds =
+              (call.arguments as Map<dynamic, dynamic>?)?['seconds'];
+          if (seconds is! int || !{0, 30, 60, 300, 900}.contains(seconds)) {
+            throw PlatformException(
+              code: 'invalid_preference',
+              message: 'Ungültiger Timeout.',
+            );
+          }
+          storedScreensaverTimeout = seconds;
+          return true;
         case 'loadIdentitySeed':
           return null;
         case 'storeIdentitySeed':
@@ -371,24 +439,60 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
 
-    expect(find.text('Tresor einrichten'), findsOneWidget);
+    // "Los geht's" öffnet direkt die Tresor-Einrichtung.
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+
+    // Die Setup-Seite muss mit beiden PIN-Feldern und dem
+    // tatsächlichen Einrichtungsbutton sichtbar sein.
+    expect(
+      find.byKey(const ValueKey('real-pin-input')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('fake-pin-input')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Persönlichen Tresor einrichten'),
+      findsOneWidget,
+    );
+
+    // Erst jetzt dürfen die PIN-Eingabefelder vorhanden sein.
+    expect(
+      find.byKey(const ValueKey('real-pin-input')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('fake-pin-input')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Persönlichen Tresor einrichten'),
+      findsOneWidget,
+    );
 
     await tester.enterText(
       find.byKey(const ValueKey('real-pin-input')),
-      '1234',
+      '5831',
     );
     await tester.enterText(
       find.byKey(const ValueKey('fake-pin-input')),
-      '9999',
+      '9472',
     );
-    await tester.tap(find.text('Tresor einrichten'));
-    for (var i = 0; i < 100; i++) {
+    await tester.tap(find.text('Persönlichen Tresor einrichten'));
+
+    for (var i = 0; i < 120; i++) {
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('Schutz ist eingerichtet').evaluate().isNotEmpty) break;
+      if (find.text('Dein Tresor ist bereit.').evaluate().isNotEmpty) {
+        break;
+      }
     }
 
-    expect(find.text('Schutz ist eingerichtet'), findsOneWidget);
-    await tester.tap(find.text('Weiter'));
+    expect(find.text('Dein Tresor ist bereit.'), findsOneWidget);
+    expect(find.text('Weiter zu Epoka'), findsOneWidget);
+
+    await tester.tap(find.text('Weiter zu Epoka'));
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('Vault aktiv').evaluate().isNotEmpty) {
@@ -407,7 +511,7 @@ void main() {
     // First real-mode entry requires screensaver setup.
     await tester.enterText(
       find.byKey(const ValueKey('pin-gate-input')),
-      '1234',
+      '5831',
     );
     await tester.tap(find.text('Anmelden'));
 
@@ -639,18 +743,52 @@ void main() {
       AppLifecycleState.resumed,
     );
     await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      if (find.byKey(const ValueKey('pin-gate-input')).evaluate().isNotEmpty) {
+        break;
+      }
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(
+      find.byKey(const ValueKey('pin-gate-input')),
+      findsOneWidget,
+      reason: 'Nach 31 Sekunden im Hintergrund muss der gesamte Vault '
+          'direkt bei Rückkehr gesperrt sein.',
+    );
+    expect(
+      find.text('Rechnen leicht gemacht'),
+      findsNothing,
+      reason: 'Der Screensaver darf die vollständige Vault-Sperre '
+          'nicht ersetzen.',
+    );
+
+    // Für den nächsten Lifecycle-Test erneut mit der echten PIN anmelden.
+    await tester.enterText(
+      find.byKey(const ValueKey('pin-gate-input')),
+      '5831',
+    );
+    await tester.tap(find.text('Anmelden'));
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Rechnen leicht gemacht'),
-      findsOneWidget,
-      reason: 'Nach 31 Sekunden im Hintergrund muss der Screensaver '
-          'direkt bei Rückkehr erscheinen.',
+      find.byKey(const ValueKey('pin-gate-input')),
+      findsNothing,
+      reason:
+          'Nach korrekter PIN darf das PIN-Gate nicht mehr angezeigt werden.',
     );
 
-    await enterCalculatorCode('123456');
-    await tester.pumpAndSettle();
-    expect(find.text('Rechnen leicht gemacht'), findsNothing);
+    expect(
+      find.byType(NavigationBar),
+      findsOneWidget,
+      reason: 'Nach korrekter PIN muss der echte Real-Mode geöffnet sein.',
+    );
+
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+      reason: 'Nach dem Login muss das Dashboard ausgewählt sein.',
+    );
 
     // Lifecycle-Test 2: Nach 20 Sekunden Hintergrund bleiben 10 Sekunden.
     tester.binding.handleAppLifecycleStateChanged(
@@ -731,24 +869,26 @@ void main() {
     expect(find.byKey(const ValueKey('pin-gate-input')), findsOneWidget);
 
     // Re-init and test fake pin.
+    // Der Test simuliert hier ausdrücklich einen zurückgesetzten Test-Vault.
+    controller.resetForTest();
     await tester.tap(find.text('Vault neu initialisieren'));
     await tester.pumpAndSettle();
 
     await tester.enterText(
       find.byKey(const ValueKey('real-pin-input')),
-      '1234',
+      '5831',
     );
     await tester.enterText(
       find.byKey(const ValueKey('fake-pin-input')),
-      '9999',
+      '9472',
     );
-    await tester.tap(find.text('Tresor einrichten'));
-    for (var i = 0; i < 100; i++) {
+    await tester.tap(find.text('Persönlichen Tresor einrichten'));
+    for (var i = 0; i < 120; i++) {
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('Schutz ist eingerichtet').evaluate().isNotEmpty) break;
+      if (find.text('Dein Tresor ist bereit.').evaluate().isNotEmpty) break;
     }
-    expect(find.text('Schutz ist eingerichtet'), findsOneWidget);
-    await tester.tap(find.text('Weiter'));
+    expect(find.text('Dein Tresor ist bereit.'), findsOneWidget);
+    await tester.tap(find.text('Weiter zu Epoka'));
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.byKey(const ValueKey('pin-gate-input')).evaluate().isNotEmpty) {
@@ -758,12 +898,13 @@ void main() {
 
     await tester.enterText(
       find.byKey(const ValueKey('pin-gate-input')),
-      '9999',
+      '9472',
     );
     await tester.tap(find.text('Anmelden'));
     await tester.pumpAndSettle();
 
-    expect(controller._exists, isFalse);
+    expect(controller._exists, isTrue,
+        reason: 'Die Tarn-PIN darf den echten Tresor nicht löschen.');
     expect(find.text('Tagesnotizen'), findsOneWidget);
     expect(controller._screenSaverVerifier, isNull);
   });

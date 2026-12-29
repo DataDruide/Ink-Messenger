@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'privacy_controller.dart';
+
 class PrivacyBridge {
   static const MethodChannel _channel = MethodChannel('shadowspeak/privacy');
 
@@ -20,6 +21,35 @@ class PrivacyBridge {
     }
 
     await PrivacyController.instance.setSecureMode(enabled);
+  }
+
+  /// Aktiviert den persistenten nativen Panic-Schutz.
+  ///
+  /// Android speichert den Zustand synchron in SharedPreferences,
+  /// bevor FLAG_SECURE angewendet und Erfolg gemeldet wird.
+  static Future<void> activatePanicGuard() async {
+    if (kIsWeb) {
+      throw UnsupportedError('Panic-Schutz benötigt eine native Plattform.');
+    }
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    final active = await _channel.invokeMethod<bool>('activatePanicGuard');
+    _requireSuccess(active, 'activatePanicGuard');
+  }
+
+  /// Hebt den Panic-Schutz ausschließlich nach erfolgreicher V3-Neuanlage
+  /// auf. Android prüft zusätzlich die V3-Datei und ihre Kennung.
+  static Future<void> clearPanicGuardAfterVaultSetup() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    final cleared = await _channel.invokeMethod<bool>(
+      'clearPanicGuardAfterVaultSetup',
+    );
+    _requireSuccess(cleared, 'clearPanicGuardAfterVaultSetup');
   }
 
   static Future<void> clearClipboard() async {
@@ -40,6 +70,66 @@ class PrivacyBridge {
       {'path': path},
     );
     _requireSuccess(result, 'excludeFromBackup');
+  }
+
+  /// Liefert das native, von Android-Backups ausgeschlossene V3-Verzeichnis.
+  static Future<String> getV3VaultDirectory() async {
+    if (kIsWeb) {
+      throw UnsupportedError('V3-Vault benötigt nativen Dateispeicher.');
+    }
+
+    final path = await _channel.invokeMethod<String>(
+      'getV3VaultDirectory',
+    );
+
+    if (path == null || path.trim().isEmpty) {
+      throw StateError('Das native V3-Verzeichnis ist ungültig.');
+    }
+
+    return path;
+  }
+
+  static const Set<int> _screensaverTimeoutValues = {
+    0,
+    30,
+    60,
+    300,
+    900,
+  };
+
+  static Future<int> loadScreensaverTimeout() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Timeout-Speicherung benötigt eine native Plattform.');
+    }
+
+    final seconds = await _channel.invokeMethod<int>(
+      'loadScreensaverTimeout',
+    );
+
+    if (seconds == null ||
+        (seconds != 120 && !_screensaverTimeoutValues.contains(seconds))) {
+      throw StateError('Gespeicherter Inaktivitäts-Timeout ist ungültig.');
+    }
+
+    return seconds;
+  }
+
+  static Future<void> storeScreensaverTimeout(int seconds) async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+          'Timeout-Speicherung benötigt eine native Plattform.');
+    }
+    if (!_screensaverTimeoutValues.contains(seconds)) {
+      throw ArgumentError.value(seconds, 'seconds', 'Ungültiger Timeout.');
+    }
+
+    final saved = await _channel.invokeMethod<bool>(
+      'storeScreensaverTimeout',
+      {'seconds': seconds},
+    );
+
+    _requireSuccess(saved, 'storeScreensaverTimeout');
   }
 
   static Future<String?> loadIdentitySeed() async {

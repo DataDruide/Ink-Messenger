@@ -4,15 +4,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadowspeak_app/services/vault_bridge.dart';
 
 void main() {
-  group('VaultV3Session lifecycle & zeroize', () {
-    test('invalidates local handle bytes and marks session closed', () {
-      final handle = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
-      expect(handle.any((b) => b != 0), isTrue);
+  group('VaultV3Session lifecycle', () {
+    test('test factory copies the handle', () {
+      final source = Uint8List.fromList(
+        List<int>.generate(16, (i) => i + 1),
+      );
 
-      handle.fillRange(0, handle.length, 0);
-      expect(handle.every((b) => b == 0), isTrue);
+      final session = VaultV3Session.forTesting(source);
+      source.fillRange(0, source.length, 0);
 
-      expect(VaultV3DataDomain.values, isNotEmpty);
+      expect(session.isClosed, isFalse);
+    });
+
+    test('invalidated session is marked closed', () {
+      final session = VaultV3Session.forTesting(
+        Uint8List.fromList(List<int>.generate(16, (i) => i + 1)),
+      );
+
+      expect(session.isClosed, isFalse);
+
+      session.invalidateForTesting();
+
+      expect(session.isClosed, isTrue);
+    });
+
+    test('V3 data domains are distinct', () {
+      expect(
+        VaultV3DataDomain.contacts,
+        isNot(VaultV3DataDomain.groups),
+      );
+      expect(VaultV3DataDomain.contacts.ffiValue, 1);
+      expect(VaultV3DataDomain.groups.ffiValue, 2);
     });
   });
 }

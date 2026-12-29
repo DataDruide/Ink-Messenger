@@ -11,7 +11,8 @@ class MatrixPalette {
 
   // Akzentfarben: Smaragd-/Tannengrün + gedämpftes Salbei-Grau
   static const emberGold = Color(0xFF2E8B63); // Hauptakzent (Buttons / Active)
-  static const astralCyan = Color(0xFF7EC8A6); // Sekundärakzent (Labels / Links)
+  static const astralCyan =
+      Color(0xFF7EC8A6); // Sekundärakzent (Labels / Links)
   static const parchment = Color(0xFFD6E0DA); // Haupttext
   static const mist = Color(0xFF7E9188); // Sekundärtext / Inaktive Icons
   static const crimsonRune = Color(0xFFD96B52); // Warnung / Fehler (gedämpft)
@@ -117,7 +118,6 @@ ThemeData buildMatrixDarkTheme() {
     textTheme: textTheme,
     primaryTextTheme: textTheme,
     scaffoldBackgroundColor: MatrixPalette.abyss,
-
     appBarTheme: AppBarTheme(
       backgroundColor: MatrixPalette.abyss,
       foregroundColor: MatrixPalette.boneWhite,
@@ -136,7 +136,6 @@ ThemeData buildMatrixDarkTheme() {
         letterSpacing: 0.4,
       ),
     ),
-
     cardTheme: CardThemeData(
       color: MatrixPalette.obsidian,
       elevation: 0,
@@ -148,7 +147,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: MatrixPalette.slateNight,
@@ -193,7 +191,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: _kPitchEmerald,
@@ -207,7 +204,6 @@ ThemeData buildMatrixDarkTheme() {
         elevation: 0,
       ),
     ),
-
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: _kPitchEmerald,
@@ -220,7 +216,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: MatrixPalette.astralCyan,
@@ -236,7 +231,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: _kPitchSage,
@@ -246,7 +240,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     navigationBarTheme: NavigationBarThemeData(
       height: isApplePlatform ? 78 : 72,
       backgroundColor: MatrixPalette.abyss,
@@ -272,11 +265,9 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: MatrixPalette.toxicGreen,
     ),
-
     snackBarTheme: SnackBarThemeData(
       backgroundColor: MatrixPalette.obsidian,
       contentTextStyle: const TextStyle(
@@ -290,7 +281,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     dialogTheme: DialogThemeData(
       backgroundColor: MatrixPalette.obsidian,
       shape: RoundedRectangleBorder(
@@ -300,7 +290,6 @@ ThemeData buildMatrixDarkTheme() {
         ),
       ),
     ),
-
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
@@ -313,12 +302,10 @@ ThemeData buildMatrixDarkTheme() {
             : MatrixPalette.slateNight,
       ),
     ),
-
     dividerTheme: DividerThemeData(
       color: MatrixPalette.mist.withValues(alpha: 0.18),
       thickness: 1,
     ),
-
     iconTheme: const IconThemeData(
       color: MatrixPalette.parchment,
     ),

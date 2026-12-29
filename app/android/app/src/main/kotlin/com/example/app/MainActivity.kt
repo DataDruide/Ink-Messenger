@@ -14,6 +14,11 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import android.os.Build
+import android.security.keystore.StrongBoxUnavailableException
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 
 class MainActivity : FlutterActivity() {
 
@@ -22,7 +27,119 @@ class MainActivity : FlutterActivity() {
         const val SCREENSHOT_PROTECTION_KEY = "screenshot_protection_enabled"
         const val SCREENSAVER_TIMEOUT_KEY = "screensaver_timeout_seconds"
         const val PANIC_GUARD_KEY = "panic_guard_active"
+    
+    // ------------------------------------------------------------
+    // Hardware-Attestierung (Schritt 2)
+    // ------------------------------------------------------------
+
+    private val ATTESTATION_CHANNEL = "com.example.secure/attestation"
+    private val KEY_ALIAS = "shadowspeak_device_identity_v1"
+
+    private fun setupAttestationChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ATTESTATION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "generateAttestedKey" -> {
+                        val challenge = call.argument<String>("challenge")
+                        if (challenge == null) {
+                            result.error("INVALID_ARG", "challenge fehlt", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(generateAttestedKey(challenge))
+                        } catch (e: Exception) {
+                            result.error("ATTEST_FAIL", e.localizedMessage, null)
+                        }
+                    }
+                    "signWithAttestedKey" -> {
+                        val payload = call.argument<String>("payload")
+                        if (payload == null) {
+                            result.error("INVALID_ARG", "payload fehlt", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(signWithAttestedKey(payload))
+                        } catch (e: Exception) {
+                            result.error("SIGN_FAIL", e.localizedMessage, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
+
+    private fun generateAttestedKey(challenge: String): Map<String, Any> {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            keyStore.deleteEntry(KEY_ALIAS)
+        }
+
+        val challengeBytes = challenge.toByteArray(Charsets.UTF_8)
+        var usedStrongBox = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val sbSpec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+                )
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setAttestationChallenge(challengeBytes)
+                    .setIsStrongBoxBacked(true)
+                    .build()
+                KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+                    .apply { initialize(sbSpec) }
+                    .generateKeyPair()
+                usedStrongBox = true
+            } catch (e: StrongBoxUnavailableException) {
+                // Fallback auf TEE
+            } catch (e: Exception) {
+                // Andere Fehler – Fallback auf TEE
+            }
+        }
+
+        if (!usedStrongBox) {
+            val teeSpec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            )
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setAttestationChallenge(challengeBytes)
+                .build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+                .apply { initialize(teeSpec) }
+                .generateKeyPair()
+        }
+
+        val chain = keyStore.getCertificateChain(KEY_ALIAS)
+            ?: throw IllegalStateException("Keine Zertifikatskette – Attestierung nicht unterstützt?")
+        val chainBase64 = chain.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
+
+        val publicKey = keyStore.getCertificate(KEY_ALIAS).publicKey
+        val publicKeyBase64 = Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
+
+        return mapOf(
+            "platform" to "android",
+            "publicKey" to publicKeyBase64,
+            "attestationChain" to chainBase64,
+            "challenge" to challenge,
+            "strongBox" to usedStrongBox
+        )
+    }
+
+    private fun signWithAttestedKey(payload: String): String {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val entry = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry
+            ?: throw IllegalStateException("Kein attestierter Schlüssel gefunden")
+
+        val signature = Signature.getInstance("SHA256withECDSA")
+        signature.initSign(entry.privateKey)
+        signature.update(payload.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(signature.sign(), Base64.NO_WRAP)
+    }
+}
 
     private val privacyPreferences by lazy {
         getSharedPreferences(PRIVACY_PREFERENCES, Context.MODE_PRIVATE)
@@ -84,6 +201,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        setupAttestationChannel(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "shadowspeak/privacy",
